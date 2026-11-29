@@ -3360,29 +3360,30 @@ async function consumeQuota(username) {
   return newUsed;
 }
 
-async function getModelUsage(modelId) {
-  const raw = await kvGet(`chat_model_quota:${modelId}:${todayKey()}`);
+async function getModelUsage(username, modelId) {
+  const raw = await kvGet(`chat_model_quota:${username}:${modelId}:${todayKey()}`);
   return raw ? parseInt(raw, 10) || 0 : 0;
 }
-async function consumeModelUsage(modelId) {
-  const key = `chat_model_quota:${modelId}:${todayKey()}`;
-  const used = await getModelUsage(modelId);
+async function consumeModelUsage(username, modelId) {
+  const key = `chat_model_quota:${username}:${modelId}:${todayKey()}`;
+  const used = await getModelUsage(username, modelId);
   const next = used + 1;
   await kvPut(key, next, { expirationTtl: 60 * 60 * 48 });
   return next;
 }
 
-async function getModelQuotaSnapshot(cfg) {
+async function getModelQuotaSnapshot(cfg, username, isAdmin) {
   return Promise.all(AI_MODELS.map(async (m) => {
     const limit = Number((cfg.modelLimits && cfg.modelLimits[m.id]) || 0);
-    const used = await getModelUsage(m.id);
+    const used = isAdmin ? 0 : await getModelUsage(username, m.id);
     return {
       id: m.id,
       label: m.label,
       limit,
       used,
-      remaining: limit > 0 ? Math.max(0, limit - used) : null,
-      unlimited: limit <= 0,
+      remaining: isAdmin || limit <= 0 ? null : Math.max(0, limit - used),
+      unlimited: isAdmin || limit <= 0,
+      adminExempt: isAdmin,
       available: modelAvailable(m),
       disabled: !!m.disabled,
     };
@@ -3433,8 +3434,9 @@ app.get('/api/chat/quota', async (req, res) => {
   const session = await getSession(token);
   if (!session) return res.status(401).json({ error: '请先登录' });
   const cfg = await getChatConfig();
-  const models = await getModelQuotaSnapshot(cfg);
-  if (await isAdminSession(session)) {
+  const isAdmin = await isAdminSession(session);
+  const models = await getModelQuotaSnapshot(cfg, session.username, isAdmin);
+  if (isAdmin) {
     return res.json({ limit: -1, used: 0, remaining: -1, unlimited: true, models });
   }
   const limit = await getUserChatLimit(session.username);
@@ -3603,7 +3605,7 @@ app.post('/api/chat/stream', async (req, res) => {
       return res.status(503).json({ error: `模型“${primaryModel.label}”${reason}` });
     }
     const modelLimit = Number((cfg.modelLimits && cfg.modelLimits[primaryModel.id]) || 0);
-    if (!isAdmin && modelLimit > 0 && (await getModelUsage(primaryModel.id)) >= modelLimit) {
+    if (!isAdmin && modelLimit > 0 && (await getModelUsage(username, primaryModel.id)) >= modelLimit) {
       return res.status(429).json({
         error: `模型“${primaryModel.label}”今日调用次数已达上限（${modelLimit} 次）`,
         scope: 'model',
@@ -3725,7 +3727,7 @@ app.post('/api/chat/stream', async (req, res) => {
       newUsed = await consumeQuota(username);
     }
     if (!isAdmin && usedModel) {
-      await consumeModelUsage(usedModel.id);
+      await consumeModelUsage(username, usedModel.id);
     }
 
     if (sessionId && cfg.enableHistory) {
@@ -3777,7 +3779,7 @@ app.post('/api/chat/stream', async (req, res) => {
     }
 
     const finalModelLimit = usedModel ? Number((cfg.modelLimits && cfg.modelLimits[usedModel.id]) || 0) : 0;
-    const finalModelUsed = usedModel ? await getModelUsage(usedModel.id) : 0;
+    const finalModelUsed = usedModel && !isAdmin ? await getModelUsage(username, usedModel.id) : 0;
     res.write(`data: ${JSON.stringify({
       done: true,
       reply: fullResponse,
@@ -3787,7 +3789,8 @@ app.post('/api/chat/stream', async (req, res) => {
       unlimited: isAdmin,
       model: usedModel ? usedModel.id : undefined,
       modelLimit: finalModelLimit,
-      modelRemaining: finalModelLimit > 0 ? Math.max(0, finalModelLimit - finalModelUsed) : null,
+      modelRemaining: isAdmin ? null : (finalModelLimit > 0 ? Math.max(0, finalModelLimit - finalModelUsed) : null),
+      modelUnlimited: isAdmin || finalModelLimit <= 0,
     })}\n\n`);
     res.end();
 

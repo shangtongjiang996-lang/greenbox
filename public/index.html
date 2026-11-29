@@ -2205,7 +2205,7 @@
                   const q = modelQuotaFor(json.model);
                   if (q) {
                     q.limit = Number(json.modelLimit) || 0;
-                    q.unlimited = q.limit <= 0;
+                    q.unlimited = json.modelUnlimited !== undefined ? !!json.modelUnlimited : q.limit <= 0;
                     q.remaining = q.unlimited ? null : Math.max(0, Number(json.modelRemaining) || 0);
                     q.used = q.unlimited ? q.used : Math.max(0, q.limit - q.remaining);
                   }

@@ -141,6 +141,71 @@ const THEME_ICON = {
   }
 })();
 
+// ===== User cache: avoid navbar avatar flicker between pages =====
+(function () {
+  if (typeof window.fetch === 'function' && !window.__gbUserCacheFetch) {
+    window.__gbUserCacheFetch = true;
+    var originalFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      var promise = originalFetch(input, init);
+      try {
+        var url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.indexOf('/api/verify') >= 0) {
+          promise.then(function (response) {
+            if (!response || !response.ok) return;
+            response.clone().json().then(function (data) {
+              if (!data || !data.valid || !data.username) return;
+              var old = null;
+              try { old = JSON.parse(localStorage.getItem('greenbox_user') || 'null'); } catch (e) {}
+              var next = Object.assign({}, old || {}, {
+                username: data.username,
+                role: data.role || (old && old.role) || 'user',
+                displayName: data.displayName || data.username,
+                hasAvatar: data.hasAvatar === true,
+              });
+              try { localStorage.setItem('greenbox_user', JSON.stringify(next)); } catch (e) {}
+              if (next.hasAvatar) {
+                var href = '/api/user/avatar/' + encodeURIComponent(next.username) + '?t=1';
+                if (!document.querySelector('link[data-gb-avatar-preload]')) {
+                  var link = document.createElement('link');
+                  link.rel = 'preload';
+                  link.as = 'image';
+                  link.href = href;
+                  link.setAttribute('data-gb-avatar-preload', '1');
+                  document.head.appendChild(link);
+                }
+              }
+            }).catch(function () {});
+          }).catch(function () {});
+        }
+      } catch (e) {}
+      return promise;
+    };
+  }
+
+  function escapeNav(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    try {
+      var token = localStorage.getItem('greenbox_token');
+      var cached = JSON.parse(localStorage.getItem('greenbox_user') || 'null');
+      if (!token || !cached || !cached.username) return;
+      if (window.matchMedia('(display-mode: standalone)').matches) return;
+      var area = document.getElementById('userArea');
+      if (!area || area.innerHTML.trim()) return;
+      var name = cached.displayName || cached.username;
+      var avatar = cached.hasAvatar
+        ? '<img class="user-avatar-mini" src="/api/user/avatar/' + encodeURIComponent(cached.username) + '?t=1" alt="">'
+        : '';
+      area.innerHTML = avatar + '<span class="user-name">' + escapeNav(name) + '</span>';
+    } catch (e) {}
+  });
+})();
+
 // ===== 导航：个人中心常显 + “其它”入口 =====
 (function () {
   function getToken() {
@@ -810,30 +875,82 @@ const THEME_ICON = {
 
   function setupInstallPrompt() {
     var deferredPrompt = null;
-    function hide() {
+    var DISMISS_KEY = 'gb_install_prompt_dismissed';
+    function standalone() {
+      return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+    function dismissed() {
+      try { return localStorage.getItem(DISMISS_KEY) === '1'; } catch (e) { return false; }
+    }
+    function removeFixed() {
       var el = document.getElementById('gb-install-btn');
       if (el) el.remove();
     }
-    window.addEventListener('beforeinstallprompt', function (event) {
-      event.preventDefault();
-      deferredPrompt = event;
-      if (document.getElementById('gb-install-btn')) return;
+    function removeNav() {
+      var el = document.getElementById('gb-install-nav');
+      if (el) el.remove();
+    }
+    function ensureNav() {
+      if (standalone() || document.getElementById('gb-install-nav')) return;
+      var right = document.querySelector('.navbar-right');
+      if (!right) return;
+      var navBtn = document.createElement('button');
+      navBtn.id = 'gb-install-nav';
+      navBtn.className = 'nav-icon-link gb-install-nav';
+      navBtn.type = 'button';
+      navBtn.title = '安装 GreenBox';
+      navBtn.setAttribute('aria-label', '安装 GreenBox');
+      navBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="/icons.svg#download"/></svg>';
+      navBtn.addEventListener('click', function () { requestInstall(); });
+      right.insertBefore(navBtn, right.firstChild);
+    }
+    function showFixed() {
+      if (standalone() || dismissed() || document.getElementById('gb-install-btn')) return;
       var btn = document.createElement('button');
       btn.id = 'gb-install-btn';
       btn.className = 'gb-install-btn';
       btn.type = 'button';
-      btn.textContent = '安装 GreenBox';
-      btn.addEventListener('click', function () {
-        if (!deferredPrompt) { hide(); return; }
-        deferredPrompt.prompt();
-        deferredPrompt.userChoice.then(function () {
-          deferredPrompt = null;
-          hide();
-        }).catch(hide);
+      btn.innerHTML = '<span class="gb-install-label">安装 GreenBox</span><span class="gb-install-x" role="button" aria-label="关闭安装提示">×</span>';
+      btn.addEventListener('click', function (event) {
+        if (event.target && event.target.closest && event.target.closest('.gb-install-x')) {
+          event.stopPropagation();
+          try { localStorage.setItem(DISMISS_KEY, '1'); } catch (e) {}
+          removeFixed();
+          return;
+        }
+        requestInstall();
       });
       document.body.appendChild(btn);
+    }
+    function requestInstall() {
+      if (!deferredPrompt) {
+        var msg = '请使用浏览器菜单中的“安装应用”或“添加到主屏幕”。';
+        if (window.gbAlert) window.gbAlert(msg, { title: '安装 GreenBox' });
+        else alert(msg);
+        return;
+      }
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(function (choice) {
+        deferredPrompt = null;
+        removeFixed();
+        if (choice && choice.outcome === 'accepted') removeNav();
+      }).catch(function () {
+        deferredPrompt = null;
+        removeFixed();
+      });
+    }
+    window.addEventListener('beforeinstallprompt', function (event) {
+      event.preventDefault();
+      deferredPrompt = event;
+      ensureNav();
+      if (!dismissed()) showFixed();
     });
-    window.addEventListener('appinstalled', hide);
+    window.addEventListener('appinstalled', function () {
+      deferredPrompt = null;
+      removeFixed();
+      removeNav();
+    });
+    ensureNav();
   }
 
   function boot() {

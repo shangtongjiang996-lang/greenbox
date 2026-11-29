@@ -1365,7 +1365,7 @@
     if (!me) { el.innerHTML = ''; return; }
     const av = me.hasAvatar
       ? `<img class="user-avatar-mini" src="/api/user/avatar/${encodeURIComponent(me.username)}?t=${1}" onerror="this.style.display='none'">`
-      : `<div class="user-avatar-mini">${(me.username||'U').slice(0,1).toUpperCase()}</div>`;
+      : '';
       
     el.innerHTML = `
       ${av}
