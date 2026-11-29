@@ -202,7 +202,29 @@ const THEME_ICON = {
       var avatar = cached.hasAvatar
         ? '<img class="user-avatar-mini" src="/api/user/avatar/' + encodeURIComponent(cached.username) + '?t=1" alt="">'
         : '<span class="user-avatar-mini user-avatar-mini-fallback">' + escapeNav(initial) + '</span>';
-      area.innerHTML = avatar + '<span class="user-name">' + escapeNav(name) + '</span>';
+      area.innerHTML = avatar + '<span class="user-name">' + escapeNav(name) + '</span>'
+        + '<button type="button" class="btn-outline gb-cached-logout">退出</button>';
+      var cachedLogoutBtn = area.querySelector('.gb-cached-logout');
+      if (cachedLogoutBtn) {
+        cachedLogoutBtn.addEventListener('click', function () {
+          var pageLogout = window.logout || window.logoutForum || window.logoutDM || window.logoutUserPage;
+          if (typeof pageLogout === 'function') {
+            pageLogout();
+            return;
+          }
+          var currentToken = localStorage.getItem('greenbox_token');
+          var done = function () {
+            localStorage.removeItem('greenbox_token');
+            localStorage.removeItem('greenbox_user');
+            location.href = '/login.html';
+          };
+          if (currentToken) {
+            fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + currentToken } }).then(done).catch(done);
+          } else {
+            done();
+          }
+        });
+      }
     } catch (e) {}
   });
 })();
