@@ -4661,6 +4661,37 @@ async function pushSystemNotification(target, title, content, type, kind, link) 
   return notif;
 }
 
+function extractMentionedUsers(text, actor) {
+  const found = [];
+  const re = /@([a-zA-Z0-9_\u4e00-\u9fa5]{3,20})/g;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const name = m[1];
+    if (name !== actor && !found.includes(name)) found.push(name);
+    if (found.length >= 5) break;
+  }
+  return found;
+}
+
+async function notifyMentionedUsers(text, actor, actorDisplay, contextTitle, postId) {
+  const names = extractMentionedUsers(text, actor);
+  if (!names.length) return;
+  const users = await kvGet('users') || {};
+  for (const name of names) {
+    if (name !== 'admin' && !users[name]) continue;
+    try {
+      await pushSystemNotification(
+        name,
+        '有人在论坛提到了你',
+        `${actorDisplay || actor} 在《${contextTitle || '论坛帖子'}》中提到了你。`,
+        'info',
+        'forum',
+        '/forum.html?post=' + encodeURIComponent(postId)
+      );
+    } catch (e) {}
+  }
+}
+
 function genFeedbackId() {
   return 'fb_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
 }
@@ -6084,6 +6115,7 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
 
   const userScore = (await kvGet(`forum_score:${session.username}`)) || 0;
   await kvPut(`forum_score:${session.username}`, userScore + 10);
+  await notifyMentionedUsers(cleanContent, session.username, post.authorDisplay, post.title, post.id);
 
   res.json({ success: true, postId: post.id });
 });
@@ -6295,6 +6327,7 @@ app.post('/api/forum/posts/:id/comments', upload.array('images', 2), async (req,
 
   const userScore = (await kvGet(`forum_score:${session.username}`)) || 0;
   await kvPut(`forum_score:${session.username}`, userScore + 2);
+  await notifyMentionedUsers(comment.content, session.username, comment.authorDisplay, post.title, post.id);
 
   res.json({ success: true, comment });
 });
