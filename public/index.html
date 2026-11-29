@@ -1162,7 +1162,7 @@
       <div class="ai-input-area">
         <div class="ai-input-wrap">
           <textarea id="aiChatInput" placeholder="输入消息... (Enter 发送 / Shift+Enter 换行)" rows="1" maxlength="1000"></textarea>
-          <button id="aiChatSend" class="ai-send-btn" type="button" title="发送消息" aria-label="发送消息"><svg class="ico" aria-hidden="true"><use href="/icons.svg#send"/></svg></button>
+          <button id="aiChatSend" class="ai-send-btn" type="button" title="发送消息" aria-label="发送消息"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
       <button id="aiScrollBottom" class="ai-scroll-bottom" type="button" title="回到最新输出" aria-label="回到最新输出">↓</button>
@@ -1571,7 +1571,9 @@
         sendBtn.classList.toggle('sending', !!stopping);
         sendBtn.title = stopping ? '停止输出' : '发送消息';
         sendBtn.setAttribute('aria-label', stopping ? '停止输出' : '发送消息');
-        sendBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="/icons.svg#' + (stopping ? 'stop' : 'send') + '"/></svg>';
+        sendBtn.innerHTML = stopping
+          ? '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/></svg>'
+          : '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       }
 
       function isMobile() {
