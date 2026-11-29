@@ -87,6 +87,70 @@ async function mutateSiteData(mutator) {
   }, { tools: [], changelogs: [] });
 }
 
+// ===== 工具回收站：删除后保留 30 天，可恢复 =====
+const TOOL_TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TOOL_TRASH_MAX = 200;
+
+async function readToolTrash() {
+  const list = await kvGet('tool_trash');
+  if (!Array.isArray(list)) return [];
+  const now = Date.now();
+  const valid = list.filter(x => x && x.id && (now - Number(x.deletedAt || 0)) < TOOL_TRASH_TTL_MS);
+  if (valid.length !== list.length) await kvPut('tool_trash', valid);
+  return valid;
+}
+
+async function softDeleteTool(id, actor, reason) {
+  const key = `tool_content:${id}`;
+  const content = await kvGet(key);
+  const prev = await kvGet(`tool_content_prev:${id}`);
+  const siteData = (await kvGet('site_data')) || { tools: [], changelogs: [] };
+  const tool = Array.isArray(siteData.tools) ? siteData.tools.find(t => t && t.url === `/tool/${id}`) : null;
+  if (!content && !tool) return false;
+  const list = await readToolTrash();
+  const record = {
+    id,
+    tool: tool || null,
+    deletedAt: Date.now(),
+    deletedBy: actor || 'admin',
+    reason: String(reason || '').slice(0, 300),
+  };
+  await kvPut(`tool_trash_item:${id}`, {
+    html: content || '',
+    prevHtml: prev || '',
+  }, { expirationTtl: 30 * 24 * 3600 });
+  await kvPut('tool_trash', [record, ...list.filter(x => x.id !== id)].slice(0, TOOL_TRASH_MAX));
+  await kvDelete(key);
+  await kvDelete(`tool_content_prev:${id}`);
+  await mutateSiteData(data => {
+    data.tools = (data.tools || []).filter(t => !t || t.url !== `/tool/${id}`);
+  });
+  return true;
+}
+
+async function restoreToolFromTrash(id) {
+  const list = await readToolTrash();
+  const record = list.find(x => x.id === id);
+  if (!record) return false;
+  const item = await kvGet(`tool_trash_item:${id}`);
+  if (!item) return false;
+  if (item.html) await kvPut(`tool_content:${id}`, item.html);
+  if (item.prevHtml) await kvPut(`tool_content_prev:${id}`, item.prevHtml);
+  await mutateSiteData(data => {
+    data.tools = (data.tools || []).filter(t => !t || t.url !== `/tool/${id}`);
+    if (record.tool) data.tools.push(record.tool);
+  });
+  await kvDelete(`tool_trash_item:${id}`);
+  await kvPut('tool_trash', list.filter(x => x.id !== id));
+  return true;
+}
+
+async function purgeToolTrashItem(id) {
+  await kvDelete(`tool_trash_item:${id}`);
+  const list = await readToolTrash();
+  await kvPut('tool_trash', list.filter(x => x.id !== id));
+}
+
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -551,6 +615,7 @@ function adminPermissionForPath(path) {
   if (path.startsWith('/changelog')) return 'changelog';
   if (path.startsWith('/site-data')) return 'tools';
   if (path.startsWith('/files')) return 'files';
+  if (path.startsWith('/trash')) return 'files';
   if (path.startsWith('/rooms')) return 'rooms';
   if (path.startsWith('/chat')) return 'chat';
   if (path.startsWith('/notifications')) return 'notify';
@@ -561,6 +626,7 @@ function adminPermissionForPath(path) {
   if (path.startsWith('/2fa') || path.startsWith('/security')) return 'security';
   if (path.startsWith('/storage')) return 'storage';
   if (path.startsWith('/settings')) return 'settings';
+  if (path.startsWith('/openapi')) return 'settings';
   if (path.startsWith('/resource')) return 'tools';
   return null;
 }
@@ -722,17 +788,45 @@ async function checkToolUploadPassword(password) {
   const candidate = await hashPasswordPBKDF2(password, record.salt, record.iterations || Number(process.env.PBKDF2_ITERATIONS) || 600000);
   return timingSafeHex(record.hash, candidate);
 }
-async function checkToolUploadAuth(req) {
+
+const OPEN_API_SCOPES = [
+  { key: 'tool:upload', label: '上传工具' },
+  { key: 'tool:delete', label: '删除工具' },
+  { key: 'changelog:write', label: '上传更新日志' },
+];
+
+async function readOpenApiKeys() {
+  const list = await kvGet('open_api_keys');
+  return Array.isArray(list) ? list : [];
+}
+
+async function checkScopedApiKey(rawKey, scope) {
+  if (!rawKey) return null;
+  const hash = sha256Hex(rawKey);
+  const list = await readOpenApiKeys();
+  const record = list.find(k => k && k.hash && k.hash === hash);
+  if (!record) return null;
+  if (record.expiresAt && record.expiresAt < Date.now()) return null;
+  const scopes = Array.isArray(record.scopes) ? record.scopes : [];
+  if (scope && !scopes.includes(scope) && !scopes.includes('*')) return null;
+  record.lastUsedAt = Date.now();
+  await kvPut('open_api_keys', list).catch(() => {});
+  return { ok: true, via: 'scoped-key', keyId: record.id, scopes };
+}
+
+async function checkToolUploadAuth(req, scope) {
   const key = String(req.headers['x-upload-key'] || '').trim();
   if (key) {
-    const record = await kvGet('tool_upload_key');
-    if (record && record.hash && record.expiresAt > Date.now() && timingSafeHex(record.hash, sha256Hex(key))) {
-      return { ok: true, via: 'key' };
+    const legacy = await kvGet('tool_upload_key');
+    if (legacy && legacy.hash && legacy.expiresAt > Date.now() && timingSafeHex(legacy.hash, sha256Hex(key))) {
+      return { ok: true, via: 'key', scopes: ['*'] };
     }
+    const scoped = await checkScopedApiKey(key, scope);
+    if (scoped) return scoped;
   }
   const password = String(req.headers['x-upload-password'] || '').trim();
   if (password && await checkToolUploadPassword(password)) {
-    return { ok: true, via: 'password' };
+    return { ok: true, via: 'password', scopes: ['*'] };
   }
   return { ok: false };
 }
@@ -2377,7 +2471,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
   if (fails >= TOOL_UPLOAD_MAX_FAILS) {
     return res.status(429).json({ error: '尝试次数过多，请 10 分钟后再试' });
   }
-  const auth = await checkToolUploadAuth(req);
+  const auth = await checkToolUploadAuth(req, 'tool:upload');
   if (!auth.ok) {
     await bumpToolUploadFail(req);
     return res.status(401).json({ error: 'Key 或密码无效' });
@@ -2464,7 +2558,7 @@ app.delete('/api/tool/quick-delete', async (req, res) => {
   if (fails >= TOOL_UPLOAD_MAX_FAILS) {
     return res.status(429).json({ error: '尝试次数过多，请 10 分钟后再试' });
   }
-  const auth = await checkToolUploadAuth(req);
+  const auth = await checkToolUploadAuth(req, 'tool:delete');
   if (!auth.ok) {
     await bumpToolUploadFail(req);
     return res.status(401).json({ error: 'Key 或密码无效' });
@@ -2482,26 +2576,12 @@ app.delete('/api/tool/quick-delete', async (req, res) => {
   const deleted = [];
   const missing = [];
   for (const id of ids) {
-    const content = await kvGet(`tool_content:${id}`);
-    const list = (await kvGet('site_data')) || { tools: [], changelogs: [] };
-    const inList = Array.isArray(list.tools) && list.tools.some(t => t && t.url === `/tool/${id}`);
-    if (!content && !inList) {
-      missing.push(id);
-      continue;
-    }
-    await kvDelete(`tool_content:${id}`);
-    await kvDelete(`tool_content_prev:${id}`);
-    deleted.push(id);
-  }
-  if (deleted.length) {
-    await mutateSiteData(siteData => {
-      if (!Array.isArray(siteData.tools)) siteData.tools = [];
-      const remove = new Set(deleted.map(id => `/tool/${id}`));
-      siteData.tools = siteData.tools.filter(t => !t || !remove.has(t.url));
-    });
+    const removed = await softDeleteTool(id, 'api:' + auth.via, '开放接口删除');
+    if (removed) deleted.push(id);
+    else missing.push(id);
   }
   await kvDelete(`toolup:fail:${clientIp(req)}`);
-  res.json({ success: true, deleted, missing, via: auth.via });
+  res.json({ success: true, deleted, missing, via: auth.via, recoverable: true });
 });
 
 // 通过开放接口上传更新日志：与工具上传共用 Key / 密码
@@ -2510,7 +2590,7 @@ app.post('/api/changelog/quick-upload', async (req, res) => {
   if (fails >= TOOL_UPLOAD_MAX_FAILS) {
     return res.status(429).json({ error: '尝试次数过多，请 10 分钟后再试' });
   }
-  const auth = await checkToolUploadAuth(req);
+  const auth = await checkToolUploadAuth(req, 'changelog:write');
   if (!auth.ok) {
     await bumpToolUploadFail(req);
     return res.status(401).json({ error: 'Key 或密码无效' });
@@ -5250,6 +5330,62 @@ app.post('/api/admin/tool-upload/key', async (req, res) => {
   res.json({ success: true, key, expiresAt, ttlSeconds: TOOL_UPLOAD_KEY_TTL_SECONDS });
 });
 
+app.get('/api/admin/openapi/scopes', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  res.json(OPEN_API_SCOPES);
+});
+
+app.get('/api/admin/openapi/keys', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const list = await readOpenApiKeys();
+  res.json(list.map(k => ({
+    id: k.id,
+    label: k.label,
+    scopes: k.scopes || [],
+    createdAt: k.createdAt,
+    expiresAt: k.expiresAt || null,
+    lastUsedAt: k.lastUsedAt || null,
+    active: !k.expiresAt || k.expiresAt > Date.now(),
+  })));
+});
+
+app.post('/api/admin/openapi/keys', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const body = req.body || {};
+  const label = String(body.label || '').replace(/[<>]/g, '').trim().slice(0, 60) || '未命名 Key';
+  const allowed = new Set(OPEN_API_SCOPES.map(s => s.key));
+  const scopes = Array.from(new Set((Array.isArray(body.scopes) ? body.scopes : []).filter(s => allowed.has(s))));
+  if (!scopes.length) return res.status(400).json({ error: '请至少选择一个权限' });
+  const days = Number(body.expiresInDays);
+  const expiresAt = Number.isFinite(days) && days > 0 ? Date.now() + Math.min(365, Math.floor(days)) * 24 * 60 * 60 * 1000 : 0;
+  const rawKey = 'gb_' + crypto.randomBytes(18).toString('hex');
+  const record = {
+    id: 'ok_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'),
+    label,
+    hash: sha256Hex(rawKey),
+    scopes,
+    createdAt: Date.now(),
+    expiresAt: expiresAt || null,
+    lastUsedAt: null,
+    createdBy: (req.adminSession && req.adminSession.username) || 'admin',
+  };
+  const list = await readOpenApiKeys();
+  list.unshift(record);
+  await kvPut('open_api_keys', list.slice(0, 100));
+  try { await writeAudit(record.createdBy, 'openapi:key:create', record.id, label + ' · ' + scopes.join(',')); } catch (e) {}
+  res.json({ success: true, key: rawKey, record: { id: record.id, label, scopes, expiresAt: record.expiresAt } });
+});
+
+app.delete('/api/admin/openapi/keys/:id', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const list = await readOpenApiKeys();
+  const target = list.find(k => k && k.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'Key 不存在' });
+  await kvPut('open_api_keys', list.filter(k => k && k.id !== req.params.id));
+  try { await writeAudit((req.adminSession && req.adminSession.username) || 'admin', 'openapi:key:revoke', target.id, target.label || ''); } catch (e) {}
+  res.json({ success: true });
+});
+
 app.get('/api/admin/files', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const siteData = await kvGet('site_data') || { tools: [] };
@@ -5290,10 +5426,27 @@ app.put('/api/admin/tools/:id', async (req, res) => {
 app.delete('/api/admin/files/:id', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const id = req.params.id;
-  await kvDelete(`tool_content:${id}`);
-  await mutateSiteData(siteData => {
-    siteData.tools = siteData.tools.filter(t => t && t.url !== `/tool/${id}`);
-  });
+  const removed = await softDeleteTool(id, 'admin', '后台删除');
+  if (!removed) return res.status(404).json({ error: '工具不存在' });
+  res.json({ success: true, recoverable: true });
+});
+
+app.get('/api/admin/trash', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const list = await readToolTrash();
+  res.json(list);
+});
+
+app.post('/api/admin/trash/:id/restore', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const ok = await restoreToolFromTrash(req.params.id);
+  if (!ok) return res.status(404).json({ error: '回收站中没有该工具' });
+  res.json({ success: true });
+});
+
+app.delete('/api/admin/trash/:id', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  await purgeToolTrashItem(req.params.id);
   res.json({ success: true });
 });
 

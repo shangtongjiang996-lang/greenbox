@@ -704,11 +704,40 @@
             <button class="btn btn-outline btn-sm" id="quick-copy-key" type="button">复制</button>
           </div>
         </div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">
+          <h3 style="font-size:0.95rem;margin-bottom:0.3rem;">分权限 API Key</h3>
+          <p style="color:#64748b;font-size:0.82rem;margin-bottom:0.6rem;">每个 Key 只能执行勾选的权限，适合交给不同脚本使用。</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+            <div class="cfg-field" style="flex:1;min-width:180px;margin:0;">
+              <label>用途名称</label>
+              <input type="text" id="openapi-label" placeholder="例如：更新日志脚本" maxlength="60">
+            </div>
+            <div class="cfg-field" style="margin:0;min-width:150px;">
+              <label>有效期（天）</label>
+              <input type="number" id="openapi-expire" min="0" max="365" value="30">
+            </div>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin:10px 0;">
+            <label style="font-size:0.84rem;"><input type="checkbox" id="openapi-scope-tool-upload" checked> 上传工具</label>
+            <label style="font-size:0.84rem;"><input type="checkbox" id="openapi-scope-tool-delete"> 删除工具</label>
+            <label style="font-size:0.84rem;"><input type="checkbox" id="openapi-scope-changelog-write"> 上传更新日志</label>
+          </div>
+          <button class="btn btn-primary" type="button" id="openapi-create">生成分权限 Key</button>
+          <div id="openapi-created-box" style="display:none;margin-top:10px;padding:10px;border:1px dashed #86efac;border-radius:8px;background:#f0fdf4;">
+            <div style="font-size:12px;color:#166534;">新 Key 只显示这一次，请立即复制：</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+              <code id="openapi-created-value" style="font-size:13px;word-break:break-all;"></code>
+              <button class="btn btn-outline btn-sm" type="button" id="openapi-created-copy">复制</button>
+            </div>
+          </div>
+          <div id="openapi-keys-list" style="margin-top:12px;color:#94a3b8;font-size:0.84rem;">加载中...</div>
+        </div>
         <div class="hint" style="margin-top:12px;line-height:1.9;">
           POST /api/tool/quick-upload<br>
           JSON：{"name":"工具名","description":"描述","icon":"","category":"other","html":"&lt;!DOCTYPE html&gt;..."}<br><br>
           DELETE /api/tool/quick-delete<br>
-          JSON：{"id":"工具ID"} 或 {"ids":["工具ID1","工具ID2"]}<br><br>
+          JSON：{"id":"工具ID"} 或 {"ids":["工具ID1","工具ID2"]}<br>
+          删除后进入工具回收站，保留 30 天，可在后台恢复。<br><br>
           POST /api/changelog/quick-upload<br>
           JSON：{"version":"v1.2","date":"2026-11-29","changes":["新增功能","修复问题"]}<br>
           可选 id 字段更新已有日志。<br><br>
@@ -751,6 +780,11 @@
         <h2>文件管理（上传的工具 HTML）</h2>
         <div id="files-list"><p style="color:#94a3b8;">加载中...</p></div>
         <button class="btn btn-primary" onclick="loadFiles()">刷新列表</button>
+      </div>
+      <div class="card">
+        <h2>工具回收站 <span style="font-size:0.8rem;font-weight:400;color:#94a3b8;">（保留 30 天）</span></h2>
+        <div id="trash-list"><p style="color:#94a3b8;">加载中...</p></div>
+        <button class="btn btn-outline" onclick="loadTrash()">刷新回收站</button>
       </div>
     </div>
 
@@ -1199,7 +1233,7 @@ let allUsers = [];
     document.getElementById('mainContainer').style.display = 'block';
     document.getElementById('dashboard').classList.remove('hidden');
 
-    loadUsers(); loadFiles(); loadAdminRooms(); updateRoomCount();
+    loadUsers(); loadFiles(); loadTrash(); loadAdminRooms(); updateRoomCount();
     loadChatLimits(); loadChatConfig();
     loadAdminNotifications();
     loadAdminFeedback();
@@ -1240,6 +1274,7 @@ function setupTabs() {
       document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
       document.getElementById(`tab-${tabId}`).classList.add('active');
       if (tabId === 'rooms') { loadAdminRooms(); updateRoomCount(); }
+      if (tabId === 'files') { loadFiles(); loadTrash(); }
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
     });
@@ -1710,13 +1745,60 @@ window.editFile = async function(id) {
 };
 
 window.deleteFile = async function(id) {
-  if (!(await gbConfirm('确定要删除该工具文件吗？', { title: '删除工具文件', danger: true, okText: '删除' }))) return;
+  if (!(await gbConfirm('删除后会进入回收站，保留 30 天，可恢复。确定删除？', { title: '删除工具', danger: true, okText: '移入回收站' }))) return;
   try {
     const res = await fetch(`/api/admin/files/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
     const data = await res.json();
-    if (data.success) { showToast('文件已删除', 'success'); loadFiles(); const dataRes = await fetch(`/api/data`); currentData = (await dataRes.json()) || { tools: [], changelogs: [] }; renderTools(); }
+    if (data.success) { showToast('已移入回收站', 'success'); loadFiles(); loadTrash(); const dataRes = await fetch(`/api/data`); currentData = (await dataRes.json()) || { tools: [], changelogs: [] }; renderTools(); }
     else showToast('删除失败：' + data.error, 'error');
   } catch (err) { showToast('错误：' + err.message, 'error'); }
+};
+
+async function loadTrash() {
+  const container = document.getElementById('trash-list');
+  if (!container) return;
+  try {
+    const res = await fetch('/api/admin/trash', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!res.ok) { container.innerHTML = '<p style="color:#ef4444;">加载失败</p>'; return; }
+    const list = await res.json();
+    if (!list.length) { container.innerHTML = '<p style="color:#94a3b8;">回收站为空</p>'; return; }
+    container.innerHTML = list.map(item => {
+      const name = item.tool && item.tool.name ? item.tool.name : item.id;
+      const time = new Date(item.deletedAt).toLocaleString('zh-CN');
+      return `<div class="file-item">
+        <span style="display:flex;align-items:center;gap:0.4rem;"><strong>${escapeHtmlAdmin(name)}</strong><span style="color:#94a3b8;font-size:0.8rem;">(${escapeHtmlAdmin(item.id)})</span></span>
+        <span style="color:#94a3b8;font-size:0.8rem;">删除于 ${escapeHtmlAdmin(time)}</span>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" onclick="restoreTrash('${escapeHtmlAdmin(item.id)}')">恢复</button>
+          <button class="btn btn-danger btn-sm" onclick="purgeTrash('${escapeHtmlAdmin(item.id)}')">彻底删除</button>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (err) { container.innerHTML = '<p style="color:#ef4444;">加载失败：' + escapeHtmlAdmin(err.message) + '</p>'; }
+}
+
+window.restoreTrash = async function(id) {
+  try {
+    const res = await fetch(`/api/admin/trash/${encodeURIComponent(id)}/restore`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '恢复失败');
+    showToast('工具已恢复', 'success');
+    loadTrash(); loadFiles();
+    const dataRes = await fetch('/api/data');
+    currentData = (await dataRes.json()) || { tools: [], changelogs: [] };
+    renderTools();
+  } catch (err) { showToast('恢复失败：' + err.message, 'error'); }
+};
+
+window.purgeTrash = async function(id) {
+  if (!(await gbConfirm('彻底删除后无法恢复，确定继续？', { title: '彻底删除', danger: true, okText: '彻底删除' }))) return;
+  try {
+    const res = await fetch(`/api/admin/trash/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '删除失败');
+    showToast('已彻底删除', 'success');
+    loadTrash();
+  } catch (err) { showToast('删除失败：' + err.message, 'error'); }
 };
 
 // ---------- 房间管理 ----------
@@ -2019,8 +2101,77 @@ function setupQuickUpload() {
       showToast('复制失败', 'error');
     }
   });
+  const createBtn = document.getElementById('openapi-create');
+  if (createBtn) createBtn.addEventListener('click', createOpenApiKey);
+  const copyCreated = document.getElementById('openapi-created-copy');
+  if (copyCreated) copyCreated.addEventListener('click', async function () {
+    const text = document.getElementById('openapi-created-value').textContent;
+    try { await navigator.clipboard.writeText(text); showToast('已复制', 'success'); }
+    catch (e) { showToast('复制失败', 'error'); }
+  });
   loadQuickUploadStatus();
+  loadOpenApiKeys();
 }
+
+async function loadOpenApiKeys() {
+  const box = document.getElementById('openapi-keys-list');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/admin/openapi/keys', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!res.ok) { box.textContent = 'Key 列表加载失败'; return; }
+    const list = await res.json();
+    if (!list.length) { box.innerHTML = '<span style="color:#94a3b8;">暂无分权限 Key</span>'; return; }
+    box.innerHTML = list.map(k => {
+      const scopes = (k.scopes || []).map(s => ({ 'tool:upload': '上传工具', 'tool:delete': '删除工具', 'changelog:write': '更新日志' }[s] || s)).join('、');
+      const expire = k.expiresAt ? new Date(k.expiresAt).toLocaleString('zh-CN') : '永不过期';
+      return `<div class="file-item" style="margin-top:6px;">
+        <div style="min-width:0;">
+          <strong>${escapeHtmlAdmin(k.label || '未命名 Key')}</strong>
+          <div style="font-size:0.78rem;color:#64748b;margin-top:2px;">${escapeHtmlAdmin(scopes)} · ${escapeHtmlAdmin(expire)}${k.active ? '' : ' · 已过期'}</div>
+        </div>
+        <button class="btn btn-danger btn-sm" type="button" onclick="revokeOpenApiKey('${escapeHtmlAdmin(k.id)}')">撤销</button>
+      </div>`;
+    }).join('');
+  } catch (e) { box.textContent = 'Key 列表加载失败'; }
+}
+
+async function createOpenApiKey() {
+  const scopes = [];
+  if (document.getElementById('openapi-scope-tool-upload').checked) scopes.push('tool:upload');
+  if (document.getElementById('openapi-scope-tool-delete').checked) scopes.push('tool:delete');
+  if (document.getElementById('openapi-scope-changelog-write').checked) scopes.push('changelog:write');
+  if (!scopes.length) { showToast('请至少选择一个权限', 'error'); return; }
+  const label = document.getElementById('openapi-label').value.trim() || '未命名 Key';
+  const expiresInDays = Number(document.getElementById('openapi-expire').value) || 0;
+  try {
+    const res = await fetch('/api/admin/openapi/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ label, scopes, expiresInDays })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '生成失败');
+    document.getElementById('openapi-created-value').textContent = data.key;
+    document.getElementById('openapi-created-box').style.display = 'block';
+    document.getElementById('openapi-label').value = '';
+    loadOpenApiKeys();
+    showToast('分权限 Key 已生成', 'success');
+  } catch (e) { showToast('生成失败：' + e.message, 'error'); }
+}
+
+window.revokeOpenApiKey = async function(id) {
+  if (!(await gbConfirm('撤销后该 Key 立即失效，确定继续？', { title: '撤销 API Key', danger: true, okText: '撤销' }))) return;
+  try {
+    const res = await fetch('/api/admin/openapi/keys/' + encodeURIComponent(id), {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '撤销失败');
+    loadOpenApiKeys();
+    showToast('Key 已撤销', 'success');
+  } catch (e) { showToast('撤销失败：' + e.message, 'error'); }
+};
 
 async function loadAdminFeedback() {
   const box = document.getElementById('admin-feedback-list');
