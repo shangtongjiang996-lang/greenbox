@@ -686,8 +686,8 @@
         <div id="upload-status"></div>
       </div>
       <div class="card">
-        <h2>快捷上传接口 <span style="font-size:0.8rem;font-weight:400;color:#94a3b8;">（给 AI 或脚本使用）</span></h2>
-        <p style="color:#64748b;margin-bottom:1rem;">设置密码后可生成 6 位 Key。上传接口支持 Key 或密码，HTML 最大 2MB。</p>
+        <h2>开放接口 <span style="font-size:0.8rem;font-weight:400;color:#94a3b8;">（工具上传 / 删除 / 更新日志）</span></h2>
+        <p style="color:#64748b;margin-bottom:1rem;">设置密码后可生成 6 位 Key。以下三组接口共用同一套 Key 或密码，HTML 最大 2MB。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <div class="cfg-field" style="flex:1;min-width:220px;margin:0;">
             <label>接口密码</label>
@@ -706,9 +706,14 @@
         </div>
         <div class="hint" style="margin-top:12px;line-height:1.9;">
           POST /api/tool/quick-upload<br>
+          JSON：{"name":"工具名","description":"描述","icon":"","category":"other","html":"&lt;!DOCTYPE html&gt;..."}<br><br>
+          DELETE /api/tool/quick-delete<br>
+          JSON：{"id":"工具ID"} 或 {"ids":["工具ID1","工具ID2"]}<br><br>
+          POST /api/changelog/quick-upload<br>
+          JSON：{"version":"v1.2","date":"2026-11-29","changes":["新增功能","修复问题"]}<br>
+          可选 id 字段更新已有日志。<br><br>
           Header：X-Upload-Key: 123456 或 X-Upload-Password: 你的密码<br>
-          JSON：{"name":"工具名","description":"描述","icon":"","category":"other","html":"&lt;!DOCTYPE html&gt;..."}<br>
-          上传的 HTML 会以本站域名运行，请只把密码交给可信的人。
+          删除和更新日志接口使用同一组 Key / 密码。上传的 HTML 会以本站域名运行，请只把凭证交给可信的人。
         </div>
       </div>
     </div>
@@ -719,6 +724,15 @@
         <h2>更新日志</h2>
         <div id="changelogs-list"></div>
         <button class="btn btn-primary" onclick="addChangelog()">+ 添加新日志</button>
+      </div>
+      <div class="card">
+        <h2>更新日志开放接口</h2>
+        <p style="color:#64748b;margin-bottom:0.8rem;">使用“工具管理 → 开放接口”中设置的同一组 Key 或密码。</p>
+        <div class="hint" style="line-height:1.9;">
+          POST /api/changelog/quick-upload<br>
+          JSON：{"version":"v1.2","date":"2026-11-29","changes":["新增功能","修复问题"]}<br>
+          可选 id 字段更新已有日志。Header 使用 X-Upload-Key 或 X-Upload-Password。
+        </div>
       </div>
     </div>
 

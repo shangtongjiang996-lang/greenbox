@@ -114,7 +114,7 @@ app.use((req, res, next) => {
 app.use(cors({
   origin: corsOrigin,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key', 'Range'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key', 'X-Upload-Password', 'Range'],
   exposedHeaders: ['Content-Length', 'Content-Range'],
   optionsSuccessStatus: 204,
 }));
@@ -2456,6 +2456,105 @@ app.post('/api/tool/quick-upload', async (req, res) => {
   });
   await kvDelete(`toolup:fail:${clientIp(req)}`);
   res.json({ success: true, id, url: `/tool/${id}`, via: auth.via });
+});
+
+// 通过开放接口删除工具：与上传共用 Key / 密码
+app.delete('/api/tool/quick-delete', async (req, res) => {
+  const fails = await toolUploadFailCount(req);
+  if (fails >= TOOL_UPLOAD_MAX_FAILS) {
+    return res.status(429).json({ error: '尝试次数过多，请 10 分钟后再试' });
+  }
+  const auth = await checkToolUploadAuth(req);
+  if (!auth.ok) {
+    await bumpToolUploadFail(req);
+    return res.status(401).json({ error: 'Key 或密码无效' });
+  }
+  const rawIds = Array.isArray(req.body && req.body.ids)
+    ? req.body.ids
+    : [(req.body && req.body.id) || (req.query && req.query.id)];
+  const ids = Array.from(new Set(rawIds.map(v => String(v || '').trim()).filter(Boolean)));
+  if (!ids.length) return res.status(400).json({ error: '请提供工具 id' });
+  if (ids.length > 50) return res.status(400).json({ error: '一次最多删除 50 个工具' });
+  if (ids.some(id => !/^[a-zA-Z0-9_-]{1,80}$/.test(id))) {
+    return res.status(400).json({ error: '工具 id 格式错误' });
+  }
+
+  const deleted = [];
+  const missing = [];
+  for (const id of ids) {
+    const content = await kvGet(`tool_content:${id}`);
+    const list = (await kvGet('site_data')) || { tools: [], changelogs: [] };
+    const inList = Array.isArray(list.tools) && list.tools.some(t => t && t.url === `/tool/${id}`);
+    if (!content && !inList) {
+      missing.push(id);
+      continue;
+    }
+    await kvDelete(`tool_content:${id}`);
+    await kvDelete(`tool_content_prev:${id}`);
+    deleted.push(id);
+  }
+  if (deleted.length) {
+    await mutateSiteData(siteData => {
+      if (!Array.isArray(siteData.tools)) siteData.tools = [];
+      const remove = new Set(deleted.map(id => `/tool/${id}`));
+      siteData.tools = siteData.tools.filter(t => !t || !remove.has(t.url));
+    });
+  }
+  await kvDelete(`toolup:fail:${clientIp(req)}`);
+  res.json({ success: true, deleted, missing, via: auth.via });
+});
+
+// 通过开放接口上传更新日志：与工具上传共用 Key / 密码
+app.post('/api/changelog/quick-upload', async (req, res) => {
+  const fails = await toolUploadFailCount(req);
+  if (fails >= TOOL_UPLOAD_MAX_FAILS) {
+    return res.status(429).json({ error: '尝试次数过多，请 10 分钟后再试' });
+  }
+  const auth = await checkToolUploadAuth(req);
+  if (!auth.ok) {
+    await bumpToolUploadFail(req);
+    return res.status(401).json({ error: 'Key 或密码无效' });
+  }
+  const body = req.body || {};
+  const version = String(body.version || '').replace(/[<>]/g, '').trim().slice(0, 40);
+  if (!version) return res.status(400).json({ error: '缺少版本号 version' });
+  let changes = body.changes;
+  if (!Array.isArray(changes)) {
+    changes = String(changes || '').split(/\r?\n/);
+  }
+  changes = changes.map(s => String(s || '').replace(/[<>]/g, '').trim()).filter(Boolean).slice(0, 100).map(s => s.slice(0, 500));
+  if (!changes.length) return res.status(400).json({ error: '缺少更新内容 changes' });
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : todayKey();
+  const now = Date.now();
+  const entry = {
+    id: 'cl_' + now.toString(36) + crypto.randomBytes(3).toString('hex'),
+    version,
+    date,
+    changes,
+    createdAt: now,
+    source: 'api',
+  };
+  let updated = false;
+  const updateId = String(body.id || '').trim();
+  if (updateId && !/^[a-zA-Z0-9_-]{1,80}$/.test(updateId)) {
+    return res.status(400).json({ error: '日志 id 格式错误' });
+  }
+  await mutateSiteData(siteData => {
+    if (!Array.isArray(siteData.changelogs)) siteData.changelogs = [];
+    if (updateId) {
+      const idx = siteData.changelogs.findIndex(c => c && c.id === updateId);
+      if (idx >= 0) {
+        siteData.changelogs[idx] = Object.assign({}, siteData.changelogs[idx], entry, { id: updateId });
+        updated = true;
+      }
+      return;
+    }
+    siteData.changelogs.unshift(entry);
+    if (siteData.changelogs.length > 500) siteData.changelogs = siteData.changelogs.slice(0, 500);
+  });
+  if (updateId && !updated) return res.status(404).json({ error: '更新日志不存在' });
+  await kvDelete(`toolup:fail:${clientIp(req)}`);
+  res.json({ success: true, updated, entry, via: auth.via });
 });
 
 app.get('/tool/:id', async (req, res) => {
