@@ -147,8 +147,42 @@ async function restoreToolFromTrash(id) {
 
 async function purgeToolTrashItem(id) {
   await kvDelete(`tool_trash_item:${id}`);
+  const versions = await kvGet(`tool_versions:${id}`) || [];
+  for (const v of versions) {
+    if (v && v.id) await kvDelete(`tool_version:${id}:${v.id}`);
+  }
+  await kvDelete(`tool_versions:${id}`);
   const list = await readToolTrash();
   await kvPut('tool_trash', list.filter(x => x.id !== id));
+}
+
+// ===== 工具版本历史 =====
+const TOOL_VERSION_MAX = 10;
+async function saveToolVersion(id, html, meta, actor) {
+  if (!id || !html) return null;
+  const list = await kvGet(`tool_versions:${id}`) || [];
+  const version = {
+    id: 'v_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
+    savedAt: Date.now(),
+    actor: actor || 'admin',
+    name: (meta && meta.name) || '',
+    description: (meta && meta.description) || '',
+    icon: (meta && meta.icon) || '',
+    category: (meta && meta.category) || '',
+    isGame: !!(meta && meta.isGame),
+    size: Buffer.byteLength(html, 'utf8'),
+  };
+  await kvPut(`tool_version:${id}:${version.id}`, html, { expirationTtl: 90 * 24 * 3600 });
+  await kvPut(`tool_versions:${id}`, [version, ...list].slice(0, TOOL_VERSION_MAX));
+  for (const old of list.slice(TOOL_VERSION_MAX - 1)) {
+    if (old && old.id) await kvDelete(`tool_version:${id}:${old.id}`);
+  }
+  return version;
+}
+
+async function toolMetaFor(id) {
+  const site = (await kvGet('site_data')) || { tools: [] };
+  return (Array.isArray(site.tools) ? site.tools : []).find(t => t && t.url === `/tool/${id}`) || {};
 }
 
 app.disable('x-powered-by');
@@ -2566,6 +2600,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
       // 内容还在、但工具列表条目被删掉时，允许按 id 恢复入口
       const existing = await kvGet(`tool_content:${updateId}`);
       if (!existing) return res.status(404).json({ error: '工具不存在' });
+      await saveToolVersion(updateId, existing, await toolMetaFor(updateId), openApiActor(auth));
       await kvPut(`tool_content:${updateId}`, htmlContent);
       await mutateSiteData(siteData => {
         siteData.tools.push({
@@ -2581,6 +2616,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
       await writeAudit(openApiActor(auth), 'tool:api:upload', updateId, '恢复工具入口');
       return res.json({ success: true, id: updateId, url: `/tool/${updateId}`, restored: true, via: auth.via });
     }
+    await saveToolVersion(updateId, await kvGet(`tool_content:${updateId}`), await toolMetaFor(updateId), openApiActor(auth));
     await kvPut(`tool_content:${updateId}`, htmlContent);
     await mutateSiteData(siteData => {
       const index = siteData.tools.findIndex(t => t && t.url === `/tool/${updateId}`);
@@ -5494,6 +5530,25 @@ app.get('/api/admin/files/:id', async (req, res) => {
   res.set('Content-Type', 'text/plain; charset=utf-8').send(content);
 });
 
+app.get('/api/admin/files/:id/versions', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const list = await kvGet(`tool_versions:${req.params.id}`) || [];
+  res.json(Array.isArray(list) ? list : []);
+});
+
+app.post('/api/admin/files/:id/versions/:versionId/restore', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const id = req.params.id;
+  const versionId = req.params.versionId;
+  const html = await kvGet(`tool_version:${id}:${versionId}`);
+  if (html === null) return res.status(404).json({ error: '版本不存在或已过期' });
+  const old = await kvGet(`tool_content:${id}`);
+  const meta = await toolMetaFor(id);
+  if (old) await saveToolVersion(id, old, meta, (req.adminSession && req.adminSession.username) || 'admin');
+  await kvPut(`tool_content:${id}`, html, { expirationTtl: 90 * 24 * 3600 });
+  res.json({ success: true });
+});
+
 app.put('/api/admin/tools/:id', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const { name, icon, description, category } = req.body;
@@ -5547,7 +5602,9 @@ app.put('/api/admin/files/:id', upload.single('file'), async (req, res) => {
   }
   const content = file.buffer.toString('utf8');
   if (!content.trim()) return res.status(400).json({ error: '文件内容为空' });
-  await kvPut(`tool_content:${id}`, content);
+  const old = await kvGet(`tool_content:${id}`);
+  if (old) await saveToolVersion(id, old, await toolMetaFor(id), (req.adminSession && req.adminSession.username) || 'admin');
+  await kvPut(`tool_content:${id}`, content, { expirationTtl: 90 * 24 * 3600 });
   res.json({ success: true });
 });
 

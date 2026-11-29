@@ -1144,6 +1144,17 @@
   </div>
 </div>
 
+<!-- Tool version history -->
+<div id="versionsModal" class="modal">
+  <div class="modal-content" style="max-width:640px;">
+    <div class="modal-header">
+      <h3 id="versionsTitle">工具版本历史</h3>
+      <button class="modal-close" type="button" onclick="closeVersions()">✕</button>
+    </div>
+    <div id="versionsBody" style="max-height:55vh;overflow:auto;"></div>
+  </div>
+</div>
+
 <!-- Toast -->
 <div id="toast" class="toast"></div>
 
@@ -1725,6 +1736,7 @@ async function loadFiles() {
           <span style="color:#64748b;font-size:0.8rem;">类别：${f.category}</span>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
             <button class="btn btn-outline btn-sm" onclick="previewFile('${f.id}')">预览</button>
+            <button class="btn btn-outline btn-sm" onclick="showVersions('${f.id}')">版本</button>
             <button class="btn btn-outline btn-sm" onclick="editFile('${f.id}')">编辑信息</button>
             <button class="btn btn-danger btn-sm" onclick="deleteFile('${f.id}')">删除</button>
           </div>
@@ -1814,7 +1826,52 @@ window.purgeTrash = async function(id) {
     if (!res.ok) throw new Error(data.error || '删除失败');
     showToast('已彻底删除', 'success');
     loadTrash();
+    loadDashboardStats();
   } catch (err) { showToast('删除失败：' + err.message, 'error'); }
+};
+
+window.showVersions = async function(id) {
+  try {
+    const res = await fetch(`/api/admin/files/${encodeURIComponent(id)}/versions`, { headers: { 'Authorization': `Bearer ${token}` } });
+    const list = await res.json();
+    document.getElementById('versionsTitle').textContent = '工具版本历史 · ' + id;
+    const body = document.getElementById('versionsBody');
+    if (!Array.isArray(list) || !list.length) {
+      body.innerHTML = '<p style="color:#94a3b8;">暂无历史版本。下一次替换 HTML 时会自动保存当前版本。</p>';
+    } else {
+      body.innerHTML = list.map(v => {
+        const time = new Date(v.savedAt).toLocaleString('zh-CN');
+        const size = Math.max(1, Math.round((v.size || 0) / 1024));
+        return `<div class="file-item" style="align-items:center;">
+          <div style="min-width:0;">
+            <strong>${escapeHtmlAdmin(v.name || '未命名工具')}</strong>
+            <div style="font-size:0.78rem;color:#64748b;margin-top:2px;">${escapeHtmlAdmin(time)} · ${size} KB · ${escapeHtmlAdmin(v.actor || 'admin')}</div>
+          </div>
+          <button class="btn btn-primary btn-sm" type="button" onclick="restoreVersion('${escapeHtmlAdmin(id)}','${escapeHtmlAdmin(v.id)}')">恢复</button>
+        </div>`;
+      }).join('');
+    }
+    document.getElementById('versionsModal').classList.add('active');
+  } catch (e) { showToast('加载版本失败：' + e.message, 'error'); }
+};
+
+window.closeVersions = function() {
+  document.getElementById('versionsModal').classList.remove('active');
+};
+
+window.restoreVersion = async function(id, versionId) {
+  if (!(await gbConfirm('恢复后当前内容会先保存为新版本。确定恢复？', { title: '恢复工具版本', okText: '恢复' }))) return;
+  try {
+    const res = await fetch(`/api/admin/files/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '恢复失败');
+    showToast('版本已恢复', 'success');
+    closeVersions();
+    loadFiles();
+  } catch (e) { showToast('恢复失败：' + e.message, 'error'); }
 };
 
 // ---------- 房间管理 ----------
