@@ -375,7 +375,7 @@
     .ai-session-item:hover .del { opacity: 1; }
     .ai-session-item .del:hover { color: #ef4444; }
 
-    .ai-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .ai-main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
     .ai-chat-header {
       background: linear-gradient(135deg, var(--primary), var(--primary-dark));
       color: #fff; padding: 10px 14px;
@@ -411,6 +411,23 @@
     .ai-model-quota-row b { color: var(--ai-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ai-model-quota-row .remain { flex-shrink: 0; }
     .ai-model-quota-row .remain.zero { color: #dc2626; font-weight: 700; }
+    .ai-stop-btn {
+      flex-shrink: 0; height: 38px; padding: 0 12px; border-radius: 19px;
+      border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c;
+      font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+      display: none;
+    }
+    .ai-stop-btn.show { display: inline-flex; align-items: center; }
+    .ai-stop-btn:hover { background: #fee2e2; }
+    .ai-scroll-bottom {
+      position: absolute; right: 22px; bottom: 82px; z-index: 5;
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 1px solid var(--ai-border); background: var(--ai-bg); color: var(--ai-text);
+      box-shadow: 0 6px 18px rgba(15,23,42,.18); font-size: 18px; line-height: 1;
+      cursor: pointer; display: none; align-items: center; justify-content: center;
+    }
+    .ai-scroll-bottom.show { display: inline-flex; }
+    .ai-scroll-bottom:hover { border-color: var(--ai-primary); color: var(--ai-primary); }
     .ai-model-select {
       display: block; width: auto; max-width: 280px; min-width: 160px; height: 30px;
       border: 1px solid var(--ai-border); border-radius: 8px;
@@ -1150,9 +1167,11 @@
       <div class="ai-input-area">
         <div class="ai-input-wrap">
           <textarea id="aiChatInput" placeholder="输入消息... (Enter 发送 / Shift+Enter 换行)" rows="1" maxlength="1000"></textarea>
+          <button id="aiStopBtn" class="ai-stop-btn" type="button" title="停止输出">停止</button>
           <button id="aiChatSend" title="发送消息">➤</button>
         </div>
       </div>
+      <button id="aiScrollBottom" class="ai-scroll-bottom" type="button" title="回到最新输出" aria-label="回到最新输出">↓</button>
     </div>
   </div>
 
@@ -1190,7 +1209,7 @@
         const avatarUrl = `/api/user/avatar/${encodeURIComponent(user.username)}?t=` + 1;
         const avatarHtml = user.hasAvatar
           ? `<img class="user-avatar-mini" src="${avatarUrl}" alt="" onerror="this.style.display='none'">`
-          : '';
+          : `<span class="user-avatar-mini user-avatar-mini-fallback">${(user.username || '?').slice(0, 1).toUpperCase()}</span>`;
         userArea.innerHTML = `
           ${avatarHtml}
           <a href="/profile.html" class="user-name" style="text-decoration:none;color:inherit;" title="个人中心">${user.displayName || user.username}</a>
@@ -1498,6 +1517,8 @@
       const msgsEl = document.getElementById('aiChatMsgs');
       const input = document.getElementById('aiChatInput');
       const sendBtn = document.getElementById('aiChatSend');
+      const stopBtn = document.getElementById('aiStopBtn');
+      const scrollBottomBtn = document.getElementById('aiScrollBottom');
       const quotaEl = document.getElementById('aiChatQuota');
       const sidebarEl = document.getElementById('aiSidebar');
       const sidebarMask = document.getElementById('aiSidebarMask');
@@ -1530,13 +1551,27 @@
       let deepThinkEnabled = false;
       let sessions = [];
       let stickToBottom = true;
+      let streamAbort = null;
 
+      function updateScrollBottomBtn() {
+        if (!scrollBottomBtn) return;
+        const canScroll = msgsEl.scrollHeight > msgsEl.clientHeight + 20;
+        scrollBottomBtn.classList.toggle('show', canScroll && !stickToBottom);
+      }
+      function scrollToLatest() {
+        stickToBottom = true;
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+        updateScrollBottomBtn();
+      }
       function scrollIfSticky() {
         if (stickToBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
+        updateScrollBottomBtn();
       }
       msgsEl.addEventListener('scroll', function () {
         stickToBottom = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
+        updateScrollBottomBtn();
       }, { passive: true });
+      if (scrollBottomBtn) scrollBottomBtn.addEventListener('click', scrollToLatest);
 
       function isMobile() {
         return window.innerWidth <= 640;
@@ -2019,6 +2054,11 @@
         if (sending) return;
         const token = localStorage.getItem('greenbox_token');
         if (!token) { alert('请先登录后再使用 AI 助手'); return; }
+        streamAbort = new AbortController();
+        if (stopBtn) {
+          stopBtn.disabled = false;
+          stopBtn.classList.add('show');
+        }
 
         if (!currentSessionId && cfg.enableHistory) {
           await ensureSession();
@@ -2058,6 +2098,24 @@
         let hasAnswer = false;
         let finalThought = '';
         let finalAnswer = '';
+        let previewTimer = null;
+
+        function schedulePreview() {
+          if (previewTimer || !finalAnswer) return;
+          previewTimer = setTimeout(function () {
+            previewTimer = null;
+            if (!finalAnswer) return;
+            contentEl.innerHTML = renderMarkdown(finalAnswer);
+            attachCodeCopy(contentEl);
+            scrollIfSticky();
+          }, 100);
+        }
+        function clearPreviewTimer() {
+          if (previewTimer) {
+            clearTimeout(previewTimer);
+            previewTimer = null;
+          }
+        }
 
         try {
           const messagesForApi = currentMessages.slice(-20).map(m => ({
@@ -2078,6 +2136,7 @@
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${token}`
             },
+            signal: streamAbort.signal,
             body: JSON.stringify({
               encoded: true,
               data: encodeChatPayload(chatPayload),
@@ -2173,22 +2232,13 @@
                   if (!hasAnswer) { hasAnswer = true; contentEl.innerHTML = ''; }
                   if (finalAnswer !== a) {
                     finalAnswer = a;
-                    if (!contentEl._raf) {
-                      contentEl._raf = requestAnimationFrame(() => {
-                        contentEl.innerHTML = renderMarkdown(finalAnswer);
-                        attachCodeCopy(contentEl);
-                        scrollIfSticky();
-                        contentEl._raf = null;
-                      });
-                    }
+                    schedulePreview();
                   }
                 } else if (!hasThought && !answerMatch) {
                   if (!hasAnswer) { hasAnswer = true; contentEl.innerHTML = ''; }
                   finalAnswer = fullText;
-                  contentEl.innerHTML = renderMarkdown(fullText);
-                  attachCodeCopy(contentEl);
+                  schedulePreview();
                 }
-                scrollIfSticky();
               }
 
               if (json.done) {
@@ -2232,15 +2282,41 @@
             time: Date.now(),
           });
 
+          clearPreviewTimer();
           row.remove();
           appendMsgRow('assistant', finalAnswer, finalThought, currentMessages.length - 1);
 
           await saveCurrentSession();
 
         } catch (err) {
-          console.error('Send error:', err);
-          contentEl.innerHTML = `<span style="color:#ef4444;">网络错误：${escapeHtml(err.message)}</span>`;
+          clearPreviewTimer();
+          const aborted = err && (err.name === 'AbortError' || (streamAbort && streamAbort.signal.aborted));
+          if (aborted) {
+            const partial = String(finalAnswer || fullText || '').trim();
+            row.remove();
+            if (partial) {
+              currentMessages.push({
+                role: 'assistant',
+                content: partial,
+                thought: finalThought || undefined,
+                time: Date.now(),
+              });
+              appendMsgRow('assistant', partial, finalThought, currentMessages.length - 1);
+              await saveCurrentSession();
+            } else {
+              appendMsgRow('assistant', '已停止输出', null, -1);
+            }
+          } else {
+            console.error('Send error:', err);
+            contentEl.innerHTML = `<span style="color:#ef4444;">网络错误：${escapeHtml(err.message)}</span>`;
+          }
         } finally {
+          clearPreviewTimer();
+          if (stopBtn) {
+            stopBtn.classList.remove('show');
+            stopBtn.disabled = false;
+          }
+          streamAbort = null;
           sending = false;
           if (isUnlimited || remaining === null || remaining > 0) sendBtn.disabled = false;
         }
@@ -2327,6 +2403,15 @@
         input.style.height = 'auto';
         sendToAI(text);
       });
+
+      if (stopBtn) {
+        stopBtn.addEventListener('click', function () {
+          if (streamAbort) {
+            streamAbort.abort();
+            stopBtn.disabled = true;
+          }
+        });
+      }
 
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {

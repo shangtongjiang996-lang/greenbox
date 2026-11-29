@@ -1138,6 +1138,12 @@ footer { margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--border);
 }
 .gb-install-x:hover { background: var(--bg-alt); color: var(--danger, #dc2626); }
 .gb-install-nav { flex-shrink: 0; }
+.user-avatar-mini-fallback {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0; background: var(--primary); color: #fff;
+  font-size: 12px; font-weight: 700; line-height: 1; overflow: hidden;
+  text-transform: uppercase;
+}
 .gb-update-toast {
   position: fixed;
   right: 16px;

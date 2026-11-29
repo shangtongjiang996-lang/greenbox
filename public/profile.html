@@ -1130,7 +1130,7 @@
       const avatarUrl = `/api/user/avatar/${encodeURIComponent(currentUser.username)}?t=` + 1;
       const avatarHtml = currentUser.hasAvatar
         ? `<img class="user-avatar-mini" src="${avatarUrl}" alt="" onerror="this.style.display='none'">`
-        : '';
+        : `<span class="user-avatar-mini user-avatar-mini-fallback">${(currentUser.username || '?').slice(0, 1).toUpperCase()}</span>`;
       userArea.innerHTML = `
         ${avatarHtml}
         <span class="user-name">${currentUser.displayName || currentUser.username}</span>

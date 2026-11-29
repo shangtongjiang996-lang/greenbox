@@ -271,7 +271,7 @@
         // 修复：添加默认头像
         const av = user.hasAvatar 
           ? `<img class="user-avatar-mini" src="/api/user/avatar/${encodeURIComponent(user.username)}?t=${1}" onerror="this.style.display='none'">`
-          : '';
+          : `<span class="user-avatar-mini user-avatar-mini-fallback">${(user.username || '?').slice(0, 1).toUpperCase()}</span>`;
 
         document.getElementById('userArea').innerHTML = `
           ${av}

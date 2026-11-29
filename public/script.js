@@ -198,9 +198,10 @@ const THEME_ICON = {
       var area = document.getElementById('userArea');
       if (!area || area.innerHTML.trim()) return;
       var name = cached.displayName || cached.username;
+      var initial = String(name || cached.username || '?').slice(0, 1).toUpperCase();
       var avatar = cached.hasAvatar
         ? '<img class="user-avatar-mini" src="/api/user/avatar/' + encodeURIComponent(cached.username) + '?t=1" alt="">'
-        : '';
+        : '<span class="user-avatar-mini user-avatar-mini-fallback">' + escapeNav(initial) + '</span>';
       area.innerHTML = avatar + '<span class="user-name">' + escapeNav(name) + '</span>';
     } catch (e) {}
   });

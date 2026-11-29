@@ -1113,7 +1113,7 @@
         const avatarUrl = `/api/user/avatar/${encodeURIComponent(user.username)}?t=` + 1;
         const avatarHtml = user.hasAvatar
           ? `<img class="user-avatar-mini" src="${avatarUrl}" alt="" onerror="this.style.display='none'">`
-          : '';
+          : `<span class="user-avatar-mini user-avatar-mini-fallback">${(user.username || '?').slice(0, 1).toUpperCase()}</span>`;
         userArea.innerHTML = `
           ${avatarHtml}
           <a href="/profile.html" style="text-decoration:none;color:var(--text);font-weight:500;font-size:13.5px;" title="个人中心">${escapeHtml(user.displayName || user.username)}</a>
