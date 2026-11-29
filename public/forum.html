@@ -40,30 +40,6 @@
 
   @media (max-width: 900px) { .navbar { position: static !important; top: auto !important; } }
 
-  /* 约束导航栏 */
-  .navbar .container {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 10px;
-    position: relative;
-    z-index: 10;
-  }
-  .navbar-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    max-width: 100%;
-    overflow: hidden;
-  }
-  .user-area {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 38px;
-    overflow: hidden;
-  }
   .user-avatar-mini {
     width: 28px !important;
     height: 28px !important;
@@ -307,6 +283,8 @@
     border-color: #f59e0b;
     color: #f59e0b;
   }
+  .quick-btn .forum-ico { width: 16px; height: 16px; }
+  .quick-btn.quick-report:hover { border-color: #ef4444; color: #ef4444; background: #fef2f2; }
 
   .post-cover {
     width: 90px; height: 90px; border-radius: 12px;
@@ -561,6 +539,12 @@
     background: #fff7ed; color: #c2410c; border-color: #f59e0b;
   }
   .action-btn.danger:hover { border-color: #ef4444; color: #ef4444; }
+  .action-btn .forum-ico { width: 15px; height: 15px; }
+  .action-btn.report:hover { border-color: #f59e0b; color: #b45309; background: #fffbeb; }
+  .repost-opt:hover { border-color: var(--forum-primary) !important; background: var(--forum-primary-light) !important; transform: translateY(-1px); }
+  .repost-opt-icon { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: var(--forum-primary-light); color: var(--forum-primary); }
+  .repost-opt-icon .forum-ico { width: 18px; height: 18px; }
+  .repost-opt-icon.report { background: #fef3c7; color: #b45309; }
 
   .comments-title {
     font-size: 15px; font-weight: 700; color: var(--forum-text);
@@ -630,7 +614,9 @@
     background: none; border: none; color: var(--forum-muted);
     font-size: 11.5px; cursor: pointer; padding: 2px 6px;
     border-radius: 6px; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 3px;
   }
+  .comment-report .forum-ico { width: 12px; height: 12px; }
   .comment-report:hover { color: #f59e0b; background: #fef3c7; }
 
   .comment-input-area {
@@ -847,18 +833,21 @@
       <div class="modal-body">
         <div class="repost-options" style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px;">
           <button class="repost-opt" id="repostCopyLink" style="display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--bg-alt);border:1.5px solid var(--border);border-radius:12px;cursor:pointer;text-align:left;font-family:inherit;color:var(--text);width:100%;transition:all .15s;">
+            <span class="repost-opt-icon"><svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
             <div style="flex:1;">
               <div style="font-weight:700;font-size:14px;">复制链接</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px;">把帖子链接复制到剪贴板</div>
             </div>
           </button>
           <button class="repost-opt" id="repostShare" style="display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--bg-alt);border:1.5px solid var(--border);border-radius:12px;cursor:pointer;text-align:left;font-family:inherit;color:var(--text);width:100%;transition:all .15s;">
+            <span class="repost-opt-icon"><svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l4 4-4 4M20 10H10a6 6 0 0 0-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             <div style="flex:1;">
               <div style="font-weight:700;font-size:14px;">分享到...</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px;">调用系统分享或复制分享文本</div>
             </div>
           </button>
           <button class="repost-opt" id="repostWithComment" style="display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--bg-alt);border:1.5px solid var(--border);border-radius:12px;cursor:pointer;text-align:left;font-family:inherit;color:var(--text);width:100%;transition:all .15s;">
+            <span class="repost-opt-icon"><svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-5.2A8 8 0 1 1 21 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             <div style="flex:1;">
               <div style="font-weight:700;font-size:14px;">带评论转发</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px;">附上你的看法，让更多人看到</div>
@@ -928,6 +917,10 @@
     let currentRepostPostId = null;
     let myFavSet = new Set();
     const token = localStorage.getItem('greenbox_token');
+    const FORUM_ICON_SHARE = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l4 4-4 4M20 10H10a6 6 0 0 0-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const FORUM_ICON_FLAG = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const FORUM_ICON_COPY = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    const FORUM_ICON_COMMENT = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-5.2A8 8 0 1 1 21 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     // ============================================================
     //  工具函数
@@ -1268,8 +1261,8 @@
             </div>
             <div class="post-quick-actions">
               <button class="quick-btn ${isFaved ? 'active' : ''}" data-action="fav" data-post-id="${p.id}" title="收藏">${isFaved ? '★' : '☆'}</button>
-              <button class="quick-btn" data-action="repost" data-post-id="${p.id}" title="转发">转发</button>
-              <button class="quick-btn" data-report-type="post" data-report-id="${p.id}" title="举报">举报</button>
+              <button class="quick-btn" data-action="repost" data-post-id="${p.id}" title="转发帖子" aria-label="转发帖子">${FORUM_ICON_SHARE}</button>
+              <button class="quick-btn quick-report" data-report-type="post" data-report-id="${p.id}" title="举报帖子" aria-label="举报帖子">${FORUM_ICON_FLAG}</button>
             </div>
             ${coverHtml}
           </div>
@@ -1440,7 +1433,7 @@
                   <div class="comment-content">${linkify(c.content)}</div>
                   ${cImages}
                   <div class="comment-actions">
-                    <button class="comment-report" data-report-comment="${c.id}" data-report-post="${post.id}">举报</button>
+                    <button class="comment-report" data-report-comment="${c.id}" data-report-post="${post.id}">${FORUM_ICON_FLAG} 举报</button>
                     ${cCanDel ? `<button class="comment-del" data-del-comment="${c.id}">删除</button>` : ''}
                   </div>
                 </div>
@@ -1478,7 +1471,10 @@
             <span>${isFaved ? '★' : '☆'}</span> <span>${isFaved ? '已收藏' : '收藏'}</span>
           </button>
           <button class="action-btn" id="repostBtn">
-            转发
+            ${FORUM_ICON_SHARE} 转发
+          </button>
+          <button class="action-btn report" id="reportPostBtn">
+            ${FORUM_ICON_FLAG} 举报
           </button>
           <span style="display:inline-flex;align-items:center;gap:6px;color:var(--forum-muted);font-size:13px;padding:8px 12px;">
             ${post.views || 0} 浏览 · ${post.commentCount || 0} 评论
@@ -1556,6 +1552,13 @@
       const repostBtn = document.getElementById('repostBtn');
       if (repostBtn) {
         repostBtn.addEventListener('click', () => openRepostModal(post.id));
+      }
+
+      const reportPostBtn = document.getElementById('reportPostBtn');
+      if (reportPostBtn) {
+        reportPostBtn.addEventListener('click', () => {
+          location.href = '/report.html?type=post&id=' + encodeURIComponent(post.id);
+        });
       }
 
       const delBtn = document.getElementById('deletePostBtn');
