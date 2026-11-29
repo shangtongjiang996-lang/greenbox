@@ -411,16 +411,8 @@
     .ai-model-quota-row b { color: var(--ai-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ai-model-quota-row .remain { flex-shrink: 0; }
     .ai-model-quota-row .remain.zero { color: #dc2626; font-weight: 700; }
-    .ai-stop-btn {
-      flex-shrink: 0; height: 38px; padding: 0 12px; border-radius: 19px;
-      border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c;
-      font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
-      display: none;
-    }
-    .ai-stop-btn.show { display: inline-flex; align-items: center; }
-    .ai-stop-btn:hover { background: #fee2e2; }
     .ai-scroll-bottom {
-      position: absolute; right: 22px; bottom: 82px; z-index: 5;
+      position: absolute; right: 22px; bottom: 112px; z-index: 5;
       width: 34px; height: 34px; border-radius: 50%;
       border: 1px solid var(--ai-border); background: var(--ai-bg); color: var(--ai-text);
       box-shadow: 0 6px 18px rgba(15,23,42,.18); font-size: 18px; line-height: 1;
@@ -670,6 +662,9 @@
     }
     .ai-input-wrap button:hover:not(:disabled) { transform: scale(1.08); }
     .ai-input-wrap button:disabled { background: #cbd5e1; cursor: not-allowed; opacity: .5; }
+    .ai-send-btn .ico { width: 18px; height: 18px; }
+    .ai-send-btn.sending { background: #dc2626; }
+    .ai-send-btn.sending .ico { width: 16px; height: 16px; }
 
     /* ============ 全屏 & 拖动 ============ */
     .ai-chat-panel.fullscreen {
@@ -1167,8 +1162,7 @@
       <div class="ai-input-area">
         <div class="ai-input-wrap">
           <textarea id="aiChatInput" placeholder="输入消息... (Enter 发送 / Shift+Enter 换行)" rows="1" maxlength="1000"></textarea>
-          <button id="aiStopBtn" class="ai-stop-btn" type="button" title="停止输出">停止</button>
-          <button id="aiChatSend" title="发送消息">➤</button>
+          <button id="aiChatSend" class="ai-send-btn" type="button" title="发送消息" aria-label="发送消息"><svg class="ico" aria-hidden="true"><use href="/icons.svg#send"/></svg></button>
         </div>
       </div>
       <button id="aiScrollBottom" class="ai-scroll-bottom" type="button" title="回到最新输出" aria-label="回到最新输出">↓</button>
@@ -1517,7 +1511,6 @@
       const msgsEl = document.getElementById('aiChatMsgs');
       const input = document.getElementById('aiChatInput');
       const sendBtn = document.getElementById('aiChatSend');
-      const stopBtn = document.getElementById('aiStopBtn');
       const scrollBottomBtn = document.getElementById('aiScrollBottom');
       const quotaEl = document.getElementById('aiChatQuota');
       const sidebarEl = document.getElementById('aiSidebar');
@@ -1572,6 +1565,14 @@
         updateScrollBottomBtn();
       }, { passive: true });
       if (scrollBottomBtn) scrollBottomBtn.addEventListener('click', scrollToLatest);
+
+      function setSendMode(stopping) {
+        if (!sendBtn) return;
+        sendBtn.classList.toggle('sending', !!stopping);
+        sendBtn.title = stopping ? '停止输出' : '发送消息';
+        sendBtn.setAttribute('aria-label', stopping ? '停止输出' : '发送消息');
+        sendBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="/icons.svg#' + (stopping ? 'stop' : 'send') + '"/></svg>';
+      }
 
       function isMobile() {
         return window.innerWidth <= 640;
@@ -2055,10 +2056,8 @@
         const token = localStorage.getItem('greenbox_token');
         if (!token) { alert('请先登录后再使用 AI 助手'); return; }
         streamAbort = new AbortController();
-        if (stopBtn) {
-          stopBtn.disabled = false;
-          stopBtn.classList.add('show');
-        }
+        setSendMode(true);
+        sendBtn.disabled = false;
 
         if (!currentSessionId && cfg.enableHistory) {
           await ensureSession();
@@ -2091,7 +2090,7 @@
         const contentEl = row.querySelector('.msg-content');
 
         sending = true;
-        sendBtn.disabled = true;
+        sendBtn.disabled = false;
 
         let fullText = '';
         let hasThought = false;
@@ -2312,10 +2311,7 @@
           }
         } finally {
           clearPreviewTimer();
-          if (stopBtn) {
-            stopBtn.classList.remove('show');
-            stopBtn.disabled = false;
-          }
+          setSendMode(false);
           streamAbort = null;
           sending = false;
           if (isUnlimited || remaining === null || remaining > 0) sendBtn.disabled = false;
@@ -2397,25 +2393,26 @@
       });
 
       sendBtn.addEventListener('click', () => {
+        if (sending) {
+          if (streamAbort) {
+            streamAbort.abort();
+            sendBtn.disabled = true;
+          }
+          return;
+        }
         const text = input.value.trim();
-        if (!text || sending) return;
+        if (!text) return;
         input.value = '';
         input.style.height = 'auto';
         sendToAI(text);
       });
 
-      if (stopBtn) {
-        stopBtn.addEventListener('click', function () {
-          if (streamAbort) {
-            streamAbort.abort();
-            stopBtn.disabled = true;
-          }
-        });
-      }
+
 
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
+          if (sending) return;
           sendBtn.click();
         }
       });
