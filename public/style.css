@@ -132,6 +132,31 @@ main h2 { font-size: 1.3rem; font-weight: 700; margin: 2.4rem 0 0.8rem; }
   z-index: 50;
 }
 .navbar .container { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
+/* 桌面端强制单行，避免右侧操作区被挤到第二行 */
+@media (min-width: 769px) {
+  .navbar .container { flex-wrap: nowrap; gap: 0.5rem; }
+  .nav-links { flex-wrap: nowrap; min-width: 0; }
+  .navbar-right { flex-wrap: nowrap; flex-shrink: 0; }
+  .user-area { flex-wrap: nowrap; }
+  .navbar-right .nav-icon-link,
+  .navbar-right #theme-toggle { flex-shrink: 0; }
+}
+@media (min-width: 769px) and (max-width: 1400px) {
+  .nav-links { gap: 0.1rem; }
+  .nav-links a { padding: 0.42rem 0.55rem; font-size: 0.9rem; }
+  .navbar-right { gap: 0.3rem; }
+  .navbar-right .nav-icon-link { padding: 0.3rem 0.42rem; }
+  #theme-toggle { padding: 0.3rem 0.48rem; }
+  .user-area { gap: 0.35rem; }
+  .user-area .btn-outline, .user-area .btn-primary-sm { padding: 0.28rem 0.62rem; font-size: 0.8rem; }
+}
+@media (min-width: 769px) and (max-width: 1080px) {
+  .nav-links a { padding: 0.38rem 0.4rem; font-size: 0.82rem; }
+  .navbar-right { gap: 0.22rem; }
+  .navbar-right .nav-icon-link { padding: 0.26rem 0.34rem; }
+  .user-area { gap: 0.25rem; }
+  .user-area .user-name { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 /* 个人中心始终显示，未登录时点击会提示登录 */
 #profile-nav { display: list-item !important; }
 
