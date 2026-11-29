@@ -204,6 +204,7 @@ main h2 { font-size: 1.3rem; font-weight: 700; margin: 2.4rem 0 0.8rem; }
 .navbar-right { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 @media (min-width: 769px) {
   .navbar .nav-links, .navbar .navbar-right { flex-wrap: nowrap; }
+  .navbar .nav-links { flex-shrink: 0; }
   .navbar .nav-links li { flex-shrink: 0; }
   .navbar .nav-links a { white-space: nowrap; flex-shrink: 0; }
 }

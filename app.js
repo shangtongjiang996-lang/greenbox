@@ -231,6 +231,8 @@ app.use(express.static('public', {
   setHeaders(res, filePath) {
     if (/\.html?$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache');
+    } else if (/\.(css|js)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache');
     } else if (/[\\/]vendor[\\/]|[\\/]icons\.svg$|[\\/]manifest\.webmanifest$/.test(filePath)) {
       res.setHeader('Cache-Control', 'public, max-age=604800');
     } else if (/[\\/]sw\.js$/i.test(filePath)) {
