@@ -394,7 +394,23 @@
       flex-shrink: 0;
     }
     .ai-model-label { font-size: 11px; font-weight: 700; color: var(--ai-muted); }
-    .ai-model-hint { font-size: 10px; color: var(--ai-muted); opacity: .8; }
+    .ai-model-hint { font-size: 10px; color: var(--ai-muted); opacity: .85; }
+    .ai-model-quota-btn {
+      margin-left: auto; border: 1px solid var(--ai-border); background: var(--ai-bg);
+      color: var(--ai-muted); border-radius: 7px; padding: 4px 8px;
+      font-family: inherit; font-size: 10px; cursor: pointer;
+    }
+    .ai-model-quota-btn:hover { color: var(--ai-primary); border-color: var(--ai-primary); }
+    .ai-model-quota-list {
+      padding: 8px 14px; background: var(--ai-bg-soft);
+      border-bottom: 1px solid var(--ai-border);
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 4px 12px; max-height: 150px; overflow: auto; flex-shrink: 0;
+    }
+    .ai-model-quota-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ai-muted); }
+    .ai-model-quota-row b { color: var(--ai-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ai-model-quota-row .remain { flex-shrink: 0; }
+    .ai-model-quota-row .remain.zero { color: #dc2626; font-weight: 700; }
     .ai-model-select {
       display: block; width: auto; max-width: 280px; min-width: 160px; height: 30px;
       border: 1px solid var(--ai-border); border-radius: 8px;
@@ -1123,8 +1139,10 @@
       <div class="ai-model-bar">
         <span class="ai-model-label">模型</span>
         <select id="aiModelSelect" class="ai-model-select" aria-label="选择 AI 模型" title="选择 AI 模型"></select>
-        <span class="ai-model-hint">可切换不同服务商</span>
+        <span class="ai-model-hint" id="aiModelQuotaText">可切换不同服务商</span>
+        <button type="button" class="ai-model-quota-btn" id="aiModelQuotaBtn">查看各模型额度</button>
       </div>
+      <div class="ai-model-quota-list" id="aiModelQuotaList" style="display:none;"></div>
 
       <div class="ai-chat-msgs" id="aiChatMsgs"></div>
       <div class="ai-quick-row" id="aiQuickRow"></div>
@@ -1491,7 +1509,11 @@
       const clearBtn = document.getElementById('aiClearBtn');
       const quickRow = document.getElementById('aiQuickRow');
       const modelSelect = document.getElementById('aiModelSelect');
+      const modelQuotaText = document.getElementById('aiModelQuotaText');
+      const modelQuotaBtn = document.getElementById('aiModelQuotaBtn');
+      const modelQuotaList = document.getElementById('aiModelQuotaList');
       let selectedModelId = '';
+      let modelQuotas = [];
 
       let cfg = {
         welcomeMessage: '你好！我是 GreenBox 的 AI 助手',
@@ -1533,30 +1555,94 @@
         return btoa(binary);
       }
 
-      function populateModels(models, defaultModel) {
+      function modelQuotaFor(id) {
+        return (modelQuotas || []).find(q => q.id === id) || null;
+      }
+
+      function modelQuotaTextFor(q) {
+        if (!q) return '';
+        if (q.unlimited) return '不限';
+        if (q.remaining <= 0) return '已用完';
+        return '剩余 ' + q.remaining;
+      }
+
+      function updateCurrentModelQuota() {
+        const q = modelQuotaFor(selectedModelId);
+        if (modelQuotaText) {
+          modelQuotaText.textContent = q
+            ? '本模型' + (q.unlimited ? '不限次数' : (q.remaining <= 0 ? '额度已用完' : '剩余 ' + q.remaining + ' 次'))
+            : '可切换不同服务商';
+        }
+        if (modelQuotaBtn) {
+          modelQuotaBtn.textContent = modelQuotaList && modelQuotaList.style.display !== 'none'
+            ? '收起额度' : '查看各模型额度';
+        }
+      }
+
+      function renderModelQuotaPanel() {
+        if (!modelQuotaList) return;
+        if (!modelQuotas.length) {
+          modelQuotaList.innerHTML = '<div class="ai-model-quota-row"><span>暂无模型额度数据</span></div>';
+          return;
+        }
+        modelQuotaList.innerHTML = modelQuotas.map(function (q) {
+          const remain = q.unlimited ? '不限' : (q.remaining <= 0 ? '已用完' : '剩余 ' + q.remaining + ' / ' + q.limit);
+          const cls = !q.unlimited && q.remaining <= 0 ? ' remain zero' : ' remain';
+          return '<div class="ai-model-quota-row" data-model-quota="' + escapeHtml(q.id) + '">'
+            + '<b>' + escapeHtml(q.label) + '</b>'
+            + '<span class="' + cls + '">' + remain + '</span></div>';
+        }).join('');
+      }
+
+      function populateModels(models, defaultModel, quotas) {
         if (!modelSelect || !Array.isArray(models)) return;
+        if (Array.isArray(quotas)) modelQuotas = quotas;
+        const previous = selectedModelId;
         modelSelect.innerHTML = '';
         const available = models.filter(m => m.available !== false);
         models.forEach(function (m) {
+          const q = modelQuotaFor(m.id);
           const option = document.createElement('option');
           option.value = m.id;
-          option.textContent = m.label + (m.note ? ' · ' + m.note : '') + (m.unavailableReason ? '（' + m.unavailableReason + '）' : (m.available === false ? '（未配置）' : ''));
-          option.disabled = m.available === false;
+          let extra = '';
+          if (m.unavailableReason) extra = '（' + m.unavailableReason + '）';
+          else if (m.available === false) extra = '（未配置）';
+          else if (q) extra = ' · ' + modelQuotaTextFor(q);
+          option.textContent = m.label + (m.note ? ' · ' + m.note : '') + extra;
+          option.disabled = m.available === false || (q && !q.unlimited && q.remaining <= 0);
           modelSelect.appendChild(option);
+        });
+        const selectable = models.filter(function (m) {
+          const q = modelQuotaFor(m.id);
+          return m.available !== false && (!q || q.unlimited || q.remaining > 0);
         });
         let saved = '';
         try { saved = localStorage.getItem('greenbox_ai_model') || ''; } catch (e) {}
-        const savedOk = available.some(m => m.id === saved) ? saved : '';
-        const defaultOk = available.some(m => m.id === defaultModel) ? defaultModel : '';
-        selectedModelId = savedOk || defaultOk || (available[0] && available[0].id) || '';
+        const savedOk = selectable.some(m => m.id === saved) ? saved : '';
+        const defaultOk = selectable.some(m => m.id === defaultModel) ? defaultModel : '';
+        const previousOk = available.some(m => m.id === previous) ? previous : '';
+        selectedModelId = previousOk || savedOk || defaultOk || (selectable[0] && selectable[0].id) || (available[0] && available[0].id) || '';
         if (selectedModelId) modelSelect.value = selectedModelId;
         modelSelect.disabled = !available.length;
+        updateCurrentModelQuota();
+        renderModelQuotaPanel();
       }
 
       if (modelSelect) {
         modelSelect.addEventListener('change', function () {
           selectedModelId = modelSelect.value;
           try { localStorage.setItem('greenbox_ai_model', selectedModelId); } catch (e) {}
+          updateCurrentModelQuota();
+          renderModelQuotaPanel();
+        });
+      }
+
+      if (modelQuotaBtn) {
+        modelQuotaBtn.addEventListener('click', function () {
+          if (!modelQuotaList) return;
+          const show = modelQuotaList.style.display === 'none' || !modelQuotaList.style.display;
+          modelQuotaList.style.display = show ? 'grid' : 'none';
+          updateCurrentModelQuota();
         });
       }
 
@@ -1891,6 +1977,15 @@
           const res = await fetch('/api/chat/quota', { headers: { 'Authorization': `Bearer ${token}` } });
           if (!res.ok) { quotaEl.textContent = '剩余 -- 次'; return; }
           const data = await res.json();
+          if (Array.isArray(data.models)) {
+            modelQuotas = data.models;
+            if (Array.isArray(cfg.models) && cfg.models.length) {
+              populateModels(cfg.models, cfg.model || selectedModelId, modelQuotas);
+            } else {
+              renderModelQuotaPanel();
+              updateCurrentModelQuota();
+            }
+          }
           if (data.unlimited) {
             isUnlimited = true;
             quotaEl.textContent = '管理员 · 无限次数';
@@ -2004,7 +2099,24 @@
             contentEl.innerHTML = `<span style="color:#ef4444;">${escapeHtml(errMsg)}</span>`;
             sending = false;
             sendBtn.disabled = false;
-            if (res.status === 429) { remaining = 0; updateQuotaText(0, 0); }
+            if (res.status === 429) {
+              if (errData.scope === 'user') {
+                remaining = 0;
+                updateQuotaText(0, errData.limit || 0);
+              } else if (errData.scope === 'model') {
+                const q = modelQuotaFor(errData.model);
+                if (q) {
+                  q.remaining = 0;
+                  q.used = q.limit;
+                }
+                if (Array.isArray(cfg.models) && cfg.models.length) {
+                  populateModels(cfg.models, cfg.model || selectedModelId, modelQuotas);
+                } else {
+                  renderModelQuotaPanel();
+                  updateCurrentModelQuota();
+                }
+              }
+            }
             return;
           }
 
@@ -2088,6 +2200,21 @@
                 } else if (json.remaining !== undefined && json.remaining >= 0) {
                   remaining = json.remaining;
                   updateQuotaText(json.remaining, json.limit);
+                }
+                if (json.model && json.modelLimit !== undefined) {
+                  const q = modelQuotaFor(json.model);
+                  if (q) {
+                    q.limit = Number(json.modelLimit) || 0;
+                    q.unlimited = q.limit <= 0;
+                    q.remaining = q.unlimited ? null : Math.max(0, Number(json.modelRemaining) || 0);
+                    q.used = q.unlimited ? q.used : Math.max(0, q.limit - q.remaining);
+                  }
+                  if (Array.isArray(cfg.models) && cfg.models.length) {
+                    populateModels(cfg.models, cfg.model || selectedModelId, modelQuotas);
+                  } else {
+                    renderModelQuotaPanel();
+                    updateCurrentModelQuota();
+                  }
                 }
               }
             }

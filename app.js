@@ -3372,6 +3372,23 @@ async function consumeModelUsage(modelId) {
   return next;
 }
 
+async function getModelQuotaSnapshot(cfg) {
+  return Promise.all(AI_MODELS.map(async (m) => {
+    const limit = Number((cfg.modelLimits && cfg.modelLimits[m.id]) || 0);
+    const used = await getModelUsage(m.id);
+    return {
+      id: m.id,
+      label: m.label,
+      limit,
+      used,
+      remaining: limit > 0 ? Math.max(0, limit - used) : null,
+      unlimited: limit <= 0,
+      available: modelAvailable(m),
+      disabled: !!m.disabled,
+    };
+  }));
+}
+
 function getModelOutputLimit(cfg, modelId, isAdmin) {
   if (isAdmin) return null;
   const perModel = Number((cfg.modelMaxTokens && cfg.modelMaxTokens[modelId]) || 0);
@@ -3415,12 +3432,14 @@ app.get('/api/chat/quota', async (req, res) => {
   const token = getBearerToken(req);
   const session = await getSession(token);
   if (!session) return res.status(401).json({ error: '请先登录' });
+  const cfg = await getChatConfig();
+  const models = await getModelQuotaSnapshot(cfg);
   if (await isAdminSession(session)) {
-    return res.json({ limit: -1, used: 0, remaining: -1, unlimited: true });
+    return res.json({ limit: -1, used: 0, remaining: -1, unlimited: true, models });
   }
   const limit = await getUserChatLimit(session.username);
   const used = await getUsedToday(session.username);
-  res.json({ limit, used, remaining: Math.max(0, limit - used) });
+  res.json({ limit, used, remaining: Math.max(0, limit - used), unlimited: false, models });
 });
 
 app.get('/api/chat/sessions', async (req, res) => {
@@ -3549,9 +3568,9 @@ app.post('/api/chat/stream', async (req, res) => {
     const used = isAdmin ? 0 : await getUsedToday(username);
 
     if (!isAdmin) {
-      if (limit <= 0) return res.status(403).json({ error: 'AI 助手暂未开放' });
+      if (limit <= 0) return res.status(403).json({ error: 'AI 助手暂未开放', scope: 'user', limit, remaining: 0 });
       if (used >= limit) {
-        return res.status(429).json({ error: `今日对话次数已用完（${limit} 次/天），明天再来吧～` });
+        return res.status(429).json({ error: `今日对话次数已用完（${limit} 次/天），明天再来吧～`, scope: 'user', limit, used, remaining: 0 });
       }
     }
 
@@ -3585,7 +3604,14 @@ app.post('/api/chat/stream', async (req, res) => {
     }
     const modelLimit = Number((cfg.modelLimits && cfg.modelLimits[primaryModel.id]) || 0);
     if (!isAdmin && modelLimit > 0 && (await getModelUsage(primaryModel.id)) >= modelLimit) {
-      return res.status(429).json({ error: `模型“${primaryModel.label}”今日调用次数已达上限（${modelLimit} 次）` });
+      return res.status(429).json({
+        error: `模型“${primaryModel.label}”今日调用次数已达上限（${modelLimit} 次）`,
+        scope: 'model',
+        model: primaryModel.id,
+        modelLabel: primaryModel.label,
+        limit: modelLimit,
+        remaining: 0,
+      });
     }
     const modelCandidates = explicitModel
       ? (modelAvailable(primaryModel) ? [primaryModel] : [])
@@ -3750,6 +3776,8 @@ app.post('/api/chat/stream', async (req, res) => {
       }
     }
 
+    const finalModelLimit = usedModel ? Number((cfg.modelLimits && cfg.modelLimits[usedModel.id]) || 0) : 0;
+    const finalModelUsed = usedModel ? await getModelUsage(usedModel.id) : 0;
     res.write(`data: ${JSON.stringify({
       done: true,
       reply: fullResponse,
@@ -3757,6 +3785,9 @@ app.post('/api/chat/stream', async (req, res) => {
       limit: isAdmin ? -1 : limit,
       remaining: isAdmin ? -1 : Math.max(0, limit - newUsed),
       unlimited: isAdmin,
+      model: usedModel ? usedModel.id : undefined,
+      modelLimit: finalModelLimit,
+      modelRemaining: finalModelLimit > 0 ? Math.max(0, finalModelLimit - finalModelUsed) : null,
     })}\n\n`);
     res.end();
 
