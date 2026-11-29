@@ -618,6 +618,12 @@
   }
   .comment-report .forum-ico { width: 12px; height: 12px; }
   .comment-report:hover { color: #f59e0b; background: #fef3c7; }
+  .comment-quote {
+    background: none; border: none; color: var(--forum-muted);
+    font-size: 11.5px; cursor: pointer; padding: 2px 6px;
+    border-radius: 6px; font-family: inherit;
+  }
+  .comment-quote:hover { color: var(--primary); background: var(--primary-light); }
 
   .comment-input-area {
     display: flex; gap: 10px; margin-top: 16px;
@@ -804,6 +810,7 @@
         </div>
       </div>
       <div class="modal-foot">
+        <button class="action-btn" id="newPostDraft">存草稿</button>
         <button class="action-btn" id="newPostCancel">取消</button>
         <button class="comment-send" id="newPostSubmit">发布</button>
       </div>
@@ -946,6 +953,7 @@
     let myFavSet = new Set();
     const token = localStorage.getItem('greenbox_token');
     let editingPost = null;
+    const FORUM_DRAFT_KEY = 'greenbox_forum_draft';
     const FORUM_ICON_SHARE = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l4 4-4 4M20 10H10a6 6 0 0 0-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const FORUM_ICON_FLAG = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const FORUM_ICON_COPY = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
@@ -1502,6 +1510,7 @@
                   <div class="comment-content">${linkify(c.content)}</div>
                   ${cImages}
                   <div class="comment-actions">
+                    <button class="comment-quote" data-quote-comment="${c.id}">引用</button>
                     <button class="comment-report" data-report-comment="${c.id}" data-report-post="${post.id}">${FORUM_ICON_FLAG} 举报</button>
                     ${cCanDel ? `<button class="comment-del" data-del-comment="${c.id}">删除</button>` : ''}
                   </div>
@@ -1706,6 +1715,17 @@
         });
       });
 
+      document.querySelectorAll('[data-quote-comment]').forEach(b => {
+        b.addEventListener('click', () => {
+          const c = (currentComments || []).find(x => String(x.id) === String(b.dataset.quoteComment));
+          if (!c || !commentInput) return;
+          const quote = '> ' + (c.authorDisplay || c.author || '用户') + '：' + String(c.content || '').slice(0, 300) + '\n\n';
+          commentInput.value = quote + commentInput.value;
+          commentInput.focus();
+          commentInput.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        });
+      });
+
       document.querySelectorAll('[data-report-comment]').forEach(b => {
         b.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1783,20 +1803,44 @@
     // ============================================================
     //  发帖
     // ============================================================
+    function readNewPostDraft() {
+      try { return JSON.parse(localStorage.getItem(FORUM_DRAFT_KEY) || 'null'); } catch (e) { return null; }
+    }
+    function saveNewPostDraft(silent) {
+      const title = document.getElementById('newPostTitle').value.trim();
+      const content = document.getElementById('newPostContent').value.trim();
+      const tags = document.getElementById('newPostTags').value.trim();
+      if (!title && !content && !tags) {
+        localStorage.removeItem(FORUM_DRAFT_KEY);
+        if (!silent) showToast('没有可保存的草稿', 'error');
+        return;
+      }
+      try {
+        localStorage.setItem(FORUM_DRAFT_KEY, JSON.stringify({
+          title, content, tags, category: selectedPostCategory, savedAt: Date.now()
+        }));
+        if (!silent) showToast('草稿已保存', 'success');
+      } catch (e) { if (!silent) showToast('保存草稿失败', 'error'); }
+    }
+
     function openNewPost() {
       if (!currentUser) {
         showToast('请先登录后再发帖', 'error');
         setTimeout(() => { location.href = '/login.html?redirect=/forum.html'; }, 1200);
         return;
       }
-      document.getElementById('newPostTitle').value = '';
-      document.getElementById('newPostContent').value = '';
-      document.getElementById('newPostTags').value = '';
+      const draft = readNewPostDraft();
+      document.getElementById('newPostTitle').value = draft && draft.title ? draft.title : '';
+      document.getElementById('newPostContent').value = draft && draft.content ? draft.content : '';
+      document.getElementById('newPostTags').value = draft && draft.tags ? draft.tags : '';
       document.getElementById('newPostResourceId').value = '';
       document.getElementById('newPostResourcePreview').style.display = 'none';
+      if (draft && draft.category) selectedPostCategory = draft.category;
+      renderNewPostCats();
       postImages = [];
       renderPostImages();
       document.getElementById('newPostModal').classList.add('show');
+      if (draft && (draft.title || draft.content)) showToast('已恢复上次草稿', 'info');
       setTimeout(() => document.getElementById('newPostTitle').focus(), 100);
     }
     function renderPostImages() {
@@ -1869,6 +1913,7 @@
         });
         const data = await res.json();
         if (data.success) {
+          localStorage.removeItem(FORUM_DRAFT_KEY);
           showToast('发布成功', 'success');
           document.getElementById('newPostModal').classList.remove('show');
           currentPage = 1;
@@ -1904,6 +1949,16 @@
       }
     });
     document.getElementById('newPostSubmit').addEventListener('click', submitNewPost);
+    document.getElementById('newPostDraft').addEventListener('click', () => saveNewPostDraft(false));
+    let draftSaveTimer = null;
+    ['newPostTitle', 'newPostContent', 'newPostTags'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = setTimeout(() => saveNewPostDraft(true), 900);
+      });
+    });
 
     document.getElementById('editPostClose').addEventListener('click', () => {
       document.getElementById('editPostModal').classList.remove('show');
