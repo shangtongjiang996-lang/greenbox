@@ -1000,3 +1000,67 @@ const THEME_ICON = {
     boot();
   }
 })();
+
+// ===== Keep the navbar user block visually identical across all pages =====
+(function () {
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function currentUser() {
+    try {
+      var token = localStorage.getItem('greenbox_token');
+      if (!token) return null;
+      var u = JSON.parse(localStorage.getItem('greenbox_user') || 'null');
+      return u && u.username ? u : null;
+    } catch (e) { return null; }
+  }
+  function logout() {
+    var fn = window.logout || window.logoutForum || window.logoutDM || window.logoutUserPage;
+    if (typeof fn === 'function') { fn(); return; }
+    var token = localStorage.getItem('greenbox_token');
+    function done() {
+      localStorage.removeItem('greenbox_token');
+      localStorage.removeItem('greenbox_user');
+      location.href = '/login.html';
+    }
+    if (token) fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }).then(done).catch(done);
+    else done();
+  }
+  function normalize(area) {
+    if (!area || area.dataset.gbNormalized === '1') return;
+    var user = currentUser();
+    if (!user) return;
+    var nameEl = area.querySelector('.user-name') || area.querySelector('a[href="/profile.html"]');
+    var name = user.displayName || (nameEl && nameEl.textContent.trim()) || user.username;
+    var hasAvatar = user.hasAvatar === true || !!area.querySelector('img.user-avatar-mini');
+    if (hasAvatar) {
+      user.hasAvatar = true;
+      try { localStorage.setItem('greenbox_user', JSON.stringify(user)); } catch (e) {}
+    }
+    var initial = String(name || user.username || '?').slice(0, 1).toUpperCase();
+    var avatar = hasAvatar
+      ? '<img class="user-avatar-mini" src="/api/user/avatar/' + encodeURIComponent(user.username) + '?t=1" alt="">'
+      : '<span class="user-avatar-mini user-avatar-mini-fallback">' + esc(initial) + '</span>';
+    area.dataset.gbNormalized = '1';
+    area.innerHTML = avatar
+      + '<a href="/profile.html" class="user-name" style="text-decoration:none;color:inherit;">' + esc(name) + '</a>'
+      + '<button type="button" class="btn-outline gb-cached-logout">退出</button>';
+    var btn = area.querySelector('.gb-cached-logout');
+    if (btn) btn.addEventListener('click', logout);
+  }
+  function start() {
+    var area = document.getElementById('userArea');
+    if (!area) return;
+    normalize(area);
+    if (typeof MutationObserver === 'undefined') return;
+    var observer = new MutationObserver(function () {
+      if (!currentUser()) return;
+      setTimeout(function () { normalize(area); }, 0);
+    });
+    observer.observe(area, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
