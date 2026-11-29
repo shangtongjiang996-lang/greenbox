@@ -202,6 +202,18 @@ main h2 { font-size: 1.3rem; font-weight: 700; margin: 2.4rem 0 0.8rem; }
 }
 
 .navbar-right { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+@media (min-width: 769px) {
+  .navbar .nav-links, .navbar .navbar-right { flex-wrap: nowrap; }
+}
+@media (min-width: 769px) and (max-width: 1080px) {
+  .navbar .nav-links { gap: 0.05rem; }
+  .navbar .nav-links a { padding: 0.32rem 0.34rem; font-size: 0.79rem; }
+  .navbar .navbar-right { gap: 0.2rem; }
+  .navbar .navbar-right .nav-icon-link { padding: 0.24rem 0.3rem; }
+  .navbar #theme-toggle { padding: 0.24rem 0.34rem; }
+  .navbar .user-area { gap: 0.22rem; }
+  .navbar .user-area .user-name { max-width: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 
 #theme-toggle {
   background: transparent;
