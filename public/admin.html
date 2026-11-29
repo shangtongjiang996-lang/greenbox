@@ -1058,7 +1058,10 @@
         <p style="color:#64748b;font-size:0.88rem;line-height:1.7;">导出包含用户、工具、通知、反馈、论坛、私信、头像等数据；不包含登录会话、棋局房间和限流计数。恢复为合并模式，不会删除现有键，恢复前请先下载当前备份。</p>
         <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin:1rem 0;">
           <button class="btn btn-primary" type="button" onclick="exportBackup()">下载备份 JSON</button>
+          <button class="btn btn-outline" type="button" onclick="runBackup()">立即备份到 B2</button>
+          <button class="btn btn-outline" type="button" onclick="loadBackupStatus()">刷新备份状态</button>
         </div>
+        <div id="backupLast" style="color:#64748b;font-size:0.82rem;margin-bottom:0.7rem;">备份状态加载中...</div>
         <hr style="border:none;border-top:1px solid #e2e8f0;margin:1rem 0;">
         <div style="display:flex;flex-direction:column;gap:0.6rem;">
           <input type="file" id="backupFile" accept=".json,application/json">
@@ -1249,6 +1252,7 @@ let allUsers = [];
 
     loadUsers(); loadFiles(); loadTrash(); loadAdminRooms(); updateRoomCount();
     loadDashboardStats();
+    loadBackupStatus();
     loadChatLimits(); loadChatConfig();
     loadAdminNotifications();
     loadAdminFeedback();
@@ -2923,6 +2927,35 @@ async function deleteStorageAccount(id) {
     showToast('删除失败：' + e.message, 'error');
   }
 }
+
+async function loadBackupStatus() {
+  const el = document.getElementById('backupLast');
+  if (!el) return;
+  try {
+    const res = await fetch('/api/admin/backup/status', { headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '读取失败');
+    if (!data.status) { el.textContent = data.configured ? '还没有执行过 B2 备份' : '未配置 B2_BUCKET_NAME，只能手动下载'; return; }
+    const s = data.status;
+    el.textContent = `最近备份：${new Date(s.lastAt).toLocaleString('zh-CN')} · ${s.keys} 个键 · ${(s.size / 1024 / 1024).toFixed(2)} MB`;
+  } catch (e) { el.textContent = '备份状态读取失败：' + e.message; }
+}
+
+window.runBackup = async function() {
+  if (!(await gbConfirm('将把完整数据上传到 B2 备份桶，确定继续？', { title: '立即备份', okText: '开始备份' }))) return;
+  const el = document.getElementById('backupLast');
+  if (el) el.textContent = '正在生成并上传备份...';
+  try {
+    const res = await fetch('/api/admin/backup/run', { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '备份失败');
+    showToast('备份成功', 'success');
+    loadBackupStatus();
+  } catch (e) {
+    if (el) el.textContent = '备份失败：' + e.message;
+    showToast('备份失败：' + e.message, 'error');
+  }
+};
 
 async function exportBackup() {
   const status = document.getElementById('backupStatus');

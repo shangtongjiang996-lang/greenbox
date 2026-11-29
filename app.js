@@ -4846,11 +4846,13 @@ function isBackupKey(key) {
   return !BACKUP_EXCLUDE_PREFIXES.some(prefix => key.startsWith(prefix));
 }
 
-app.get('/api/admin/backup/export', async (req, res) => {
-  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+async function buildBackupPayload() {
   const allKeys = (await kvScan('*', 300)).filter(isBackupKey).sort();
-  if (allKeys.length > 20000) return res.status(413).json({ error: '数据键过多，无法一次性导出' });
-
+  if (allKeys.length > 20000) {
+    const err = new Error('数据键过多，无法一次性导出');
+    err.statusCode = 413;
+    throw err;
+  }
   const keys = {};
   let total = 0;
   for (const key of allKeys) {
@@ -4858,22 +4860,82 @@ app.get('/api/admin/backup/export', async (req, res) => {
     if (value === null) continue;
     total += Buffer.byteLength(value, 'utf8');
     if (total > 80 * 1024 * 1024) {
-      return res.status(413).json({ error: '备份超过 80MB，请先清理大文件' });
+      const err = new Error('备份超过 80MB，请先清理大文件');
+      err.statusCode = 413;
+      throw err;
     }
     keys[key] = value;
   }
-
-  const payload = {
+  return {
     format: 'greenbox-backup',
     version: 1,
     createdAt: new Date().toISOString(),
     keys,
   };
+}
+
+async function uploadBackupToB2(payload) {
+  if (!process.env.B2_BUCKET_NAME) throw new Error('未配置 B2_BUCKET_NAME');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  res.set('Content-Type', 'application/json; charset=utf-8');
-  res.set('Content-Disposition', `attachment; filename="greenbox-backup-${stamp}.json"`);
-  res.set('Cache-Control', 'no-store');
-  res.send(JSON.stringify(payload));
+  const key = `backups/greenbox-${stamp}.json`;
+  const body = JSON.stringify(payload);
+  await b2Client.send(new PutObjectCommand({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Key: key,
+    Body: body,
+    ContentType: 'application/json',
+  }));
+  const status = { lastAt: Date.now(), key, size: Buffer.byteLength(body, 'utf8'), keys: Object.keys(payload.keys || {}).length };
+  await kvPut('backup_status', status);
+  return status;
+}
+
+app.get('/api/admin/backup/export', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  try {
+    const payload = await buildBackupPayload();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    res.set('Content-Type', 'application/json; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="greenbox-backup-${stamp}.json"`);
+    res.set('Cache-Control', 'no-store');
+    res.send(JSON.stringify(payload));
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ error: e.message });
+  }
+});
+
+app.get('/api/admin/backup/status', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const status = await kvGet('backup_status') || null;
+  res.json({ success: true, status, configured: !!process.env.B2_BUCKET_NAME });
+});
+
+app.post('/api/admin/backup/run', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  try {
+    const payload = await buildBackupPayload();
+    const status = await uploadBackupToB2(payload);
+    await writeAudit((req.adminSession && req.adminSession.username) || 'admin', 'backup:run', status.key, `${status.keys} 个键`);
+    res.json({ success: true, status });
+  } catch (e) {
+    res.status(500).json({ error: e.message || '备份失败' });
+  }
+});
+
+app.post('/api/internal/backup', async (req, res) => {
+  const secret = String(process.env.BACKUP_CRON_SECRET || '');
+  const provided = String(req.headers['x-backup-secret'] || '');
+  if (!secret || provided.length !== secret.length || !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(secret))) {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  try {
+    const payload = await buildBackupPayload();
+    const status = await uploadBackupToB2(payload);
+    await writeAudit('cron', 'backup:run', status.key, `${status.keys} 个键`);
+    res.json({ success: true, status });
+  } catch (e) {
+    res.status(500).json({ error: e.message || '备份失败' });
+  }
 });
 
 app.post('/api/admin/backup/restore',
