@@ -810,6 +810,34 @@
     </div>
   </div>
 
+  <!-- ========== 编辑帖子弹窗 ========== -->
+  <div class="modal-overlay" id="editPostModal">
+    <div class="modal-box" style="max-width: 640px;">
+      <div class="modal-head">
+        <h2>编辑帖子</h2>
+        <button class="modal-close" id="editPostClose">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>标题 <span style="color:#ef4444">*</span></label>
+          <input type="text" id="editPostTitle" maxlength="100">
+        </div>
+        <div class="form-field">
+          <label>内容 <span style="color:#ef4444">*</span></label>
+          <textarea id="editPostContent" rows="10" maxlength="10000"></textarea>
+        </div>
+        <div class="form-field">
+          <label>标签（可选，最多 5 个）</label>
+          <input type="text" id="editPostTags" placeholder="用逗号或空格分隔">
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="action-btn" id="editPostCancel">取消</button>
+        <button class="comment-send" id="editPostSubmit">保存修改</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ========== 帖子详情弹窗 ========== -->
   <div class="modal-overlay" id="postDetailModal">
     <div class="modal-box" style="max-width: 780px;">
@@ -917,10 +945,12 @@
     let currentRepostPostId = null;
     let myFavSet = new Set();
     const token = localStorage.getItem('greenbox_token');
+    let editingPost = null;
     const FORUM_ICON_SHARE = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l4 4-4 4M20 10H10a6 6 0 0 0-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const FORUM_ICON_FLAG = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const FORUM_ICON_COPY = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
     const FORUM_ICON_COMMENT = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-5.2A8 8 0 1 1 21 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const FORUM_ICON_EDIT = '<svg class="forum-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     // ============================================================
     //  工具函数
@@ -1376,6 +1406,45 @@
       }
     }
 
+    function openEditPost(post) {
+      editingPost = post;
+      document.getElementById('editPostTitle').value = post.title || '';
+      document.getElementById('editPostContent').value = post.content || '';
+      document.getElementById('editPostTags').value = (post.tags || []).join(' ');
+      document.getElementById('editPostModal').classList.add('show');
+      setTimeout(() => document.getElementById('editPostTitle').focus(), 50);
+    }
+
+    async function saveEditPost() {
+      if (!editingPost) return;
+      const title = document.getElementById('editPostTitle').value.trim();
+      const content = document.getElementById('editPostContent').value.trim();
+      const tags = document.getElementById('editPostTags').value.split(/[\s,，]+/).map(s => s.trim()).filter(Boolean).slice(0, 5);
+      if (!title) { showToast('标题不能为空', 'error'); return; }
+      if (!content) { showToast('内容不能为空', 'error'); return; }
+      const btn = document.getElementById('editPostSubmit');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/forum/posts/${editingPost.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ title, content, tags })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || '保存失败');
+        document.getElementById('editPostModal').classList.remove('show');
+        showToast('帖子已更新', 'success');
+        await openPostDetail(editingPost.id);
+        loadPosts();
+        editingPost = null;
+      } catch (e) {
+        showToast('保存失败：' + e.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+
     function renderPostDetail(post, comments) {
       const catMap = {};
       categories.forEach(c => catMap[c.id] = c);
@@ -1480,6 +1549,7 @@
             ${post.views || 0} 浏览 · ${post.commentCount || 0} 评论
           </span>
           ${canEdit ? `
+            <button class="action-btn" id="editPostBtn">${FORUM_ICON_EDIT} 编辑</button>
             <button class="action-btn danger" id="deletePostBtn" style="margin-left:auto;">
               删除帖子
             </button>
@@ -1559,6 +1629,11 @@
         reportPostBtn.addEventListener('click', () => {
           location.href = '/report.html?type=post&id=' + encodeURIComponent(post.id);
         });
+      }
+
+      const editBtn = document.getElementById('editPostBtn');
+      if (editBtn) {
+        editBtn.addEventListener('click', () => openEditPost(post));
       }
 
       const delBtn = document.getElementById('deletePostBtn');
@@ -1829,6 +1904,17 @@
       }
     });
     document.getElementById('newPostSubmit').addEventListener('click', submitNewPost);
+
+    document.getElementById('editPostClose').addEventListener('click', () => {
+      document.getElementById('editPostModal').classList.remove('show');
+    });
+    document.getElementById('editPostCancel').addEventListener('click', () => {
+      document.getElementById('editPostModal').classList.remove('show');
+    });
+    document.getElementById('editPostModal').addEventListener('click', (e) => {
+      if (e.target.id === 'editPostModal') document.getElementById('editPostModal').classList.remove('show');
+    });
+    document.getElementById('editPostSubmit').addEventListener('click', saveEditPost);
 
     document.getElementById('postDetailClose').addEventListener('click', () => {
       document.getElementById('postDetailModal').classList.remove('show');
