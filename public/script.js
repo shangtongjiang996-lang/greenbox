@@ -1029,7 +1029,7 @@ const THEME_ICON = {
     else done();
   }
   function normalize(area) {
-    if (!area || area.dataset.gbNormalized === '1') return;
+    if (!area || area.querySelector('.gb-cached-logout')) return;
     var user = currentUser();
     if (!user) return;
     var nameEl = area.querySelector('.user-name') || area.querySelector('a[href="/profile.html"]');
@@ -1057,6 +1057,7 @@ const THEME_ICON = {
     if (typeof MutationObserver === 'undefined') return;
     var observer = new MutationObserver(function () {
       if (!currentUser()) return;
+      if (area.querySelector('.gb-cached-logout')) return;
       setTimeout(function () { normalize(area); }, 0);
     });
     observer.observe(area, { childList: true, subtree: true });
