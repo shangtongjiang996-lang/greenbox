@@ -830,6 +830,10 @@ async function checkToolUploadAuth(req, scope) {
   }
   return { ok: false };
 }
+
+function openApiActor(auth) {
+  return auth && auth.keyId ? 'openapi:' + auth.keyId : 'openapi:' + ((auth && auth.via) || 'unknown');
+}
 async function toolUploadFailCount(req) {
   const value = parseInt(await kvGet(`toolup:fail:${clientIp(req)}`) || '0', 10);
   return isNaN(value) ? 0 : value;
@@ -2574,6 +2578,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
         if (siteData.tools.length > 500) siteData.tools = siteData.tools.slice(-500);
       });
       await kvDelete(`toolup:fail:${clientIp(req)}`);
+      await writeAudit(openApiActor(auth), 'tool:api:upload', updateId, '恢复工具入口');
       return res.json({ success: true, id: updateId, url: `/tool/${updateId}`, restored: true, via: auth.via });
     }
     await kvPut(`tool_content:${updateId}`, htmlContent);
@@ -2592,6 +2597,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
       else siteData.tools.push(entry);
     });
     await kvDelete(`toolup:fail:${clientIp(req)}`);
+    await writeAudit(openApiActor(auth), 'tool:api:upload', updateId, '更新工具');
     return res.json({ success: true, id: updateId, url: `/tool/${updateId}`, updated: true, via: auth.via });
   }
 
@@ -2609,6 +2615,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
     if (siteData.tools.length > 500) siteData.tools = siteData.tools.slice(-500);
   });
   await kvDelete(`toolup:fail:${clientIp(req)}`);
+  await writeAudit(openApiActor(auth), 'tool:api:upload', id, '新增工具');
   res.json({ success: true, id, url: `/tool/${id}`, via: auth.via });
 });
 
@@ -2641,6 +2648,7 @@ app.delete('/api/tool/quick-delete', async (req, res) => {
     else missing.push(id);
   }
   await kvDelete(`toolup:fail:${clientIp(req)}`);
+  await writeAudit(openApiActor(auth), 'tool:api:delete', deleted.join(','), '移入回收站');
   res.json({ success: true, deleted, missing, via: auth.via, recoverable: true });
 });
 
@@ -2694,6 +2702,7 @@ app.post('/api/changelog/quick-upload', async (req, res) => {
   });
   if (updateId && !updated) return res.status(404).json({ error: '更新日志不存在' });
   await kvDelete(`toolup:fail:${clientIp(req)}`);
+  await writeAudit(openApiActor(auth), 'changelog:api:upload', entry.id, (updated ? '更新 ' : '新增 ') + version);
   res.json({ success: true, updated, entry, via: auth.via });
 });
 
@@ -5371,6 +5380,25 @@ app.get('/api/admin/tool-upload/status', async (req, res) => {
     hasKey: !!(key && key.expiresAt > Date.now()),
     keyExpiresAt: key ? key.expiresAt || 0 : 0,
     maxHtml: TOOL_UPLOAD_MAX_HTML,
+  });
+});
+
+app.get('/api/admin/dashboard', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const [users, site, trash, keys, submissions, reports, feedback] = await Promise.all([
+    kvGet('users'), kvGet('site_data'), readToolTrash(), readOpenApiKeys(),
+    kvGet('tool_submissions'), kvGet('reports'), kvGet('feedback'),
+  ]);
+  const pending = (list) => (Array.isArray(list) ? list.filter(x => x && (!x.status || x.status === 'pending' || x.status === 'open')).length : 0);
+  res.json({
+    users: Object.keys(users || {}).length,
+    tools: Array.isArray(site && site.tools) ? site.tools.length : 0,
+    changelogs: Array.isArray(site && site.changelogs) ? site.changelogs.length : 0,
+    trash: Array.isArray(trash) ? trash.length : 0,
+    activeApiKeys: (keys || []).filter(k => k && (!k.expiresAt || k.expiresAt > Date.now())).length,
+    pendingSubmissions: pending(submissions),
+    pendingReports: pending(reports),
+    pendingFeedback: pending(feedback),
   });
 });
 

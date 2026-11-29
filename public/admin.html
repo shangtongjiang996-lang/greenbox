@@ -616,6 +616,9 @@
       <div class="stat-item"><div class="number" id="total-items">0</div><div class="label">总条目</div></div>
       <div class="stat-item"><div class="number" id="active-rooms">0</div><div class="label">活跃房间</div></div>
       <div class="stat-item"><div class="number" id="notif-count">0</div><div class="label">通知</div></div>
+      <div class="stat-item"><div class="number" id="trash-count">0</div><div class="label">回收站</div></div>
+      <div class="stat-item"><div class="number" id="openapi-count">0</div><div class="label">有效 API Key</div></div>
+      <div class="stat-item"><div class="number" id="pending-count">0</div><div class="label">待处理</div></div>
     </div>
 
     <div class="tab-bar">
@@ -1234,6 +1237,7 @@ let allUsers = [];
     document.getElementById('dashboard').classList.remove('hidden');
 
     loadUsers(); loadFiles(); loadTrash(); loadAdminRooms(); updateRoomCount();
+    loadDashboardStats();
     loadChatLimits(); loadChatConfig();
     loadAdminNotifications();
     loadAdminFeedback();
@@ -1442,6 +1446,18 @@ function updateStats() {
   document.getElementById('tool-count').textContent = currentData.tools.length;
   document.getElementById('log-count').textContent = currentData.changelogs.length;
   document.getElementById('total-items').textContent = currentData.tools.length + currentData.changelogs.length;
+}
+
+async function loadDashboardStats() {
+  try {
+    const res = await fetch('/api/admin/dashboard', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!res.ok) return;
+    const data = await res.json();
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('trash-count', data.trash || 0);
+    set('openapi-count', data.activeApiKeys || 0);
+    set('pending-count', (data.pendingSubmissions || 0) + (data.pendingReports || 0) + (data.pendingFeedback || 0));
+  } catch (e) {}
 }
 
 function renderTools() {
