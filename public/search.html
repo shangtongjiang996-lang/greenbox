@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>搜索 - GreenBox</title>
+<meta name="description" content="搜索 GreenBox 的工具、论坛帖子、资源与更新日志。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>
+(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();
+</script>
+<style>
+  .search-wrap { max-width: 860px; margin: 2rem auto 4rem; padding: 0 1.1rem; }
+  .search-head h1 { margin: 0 0 0.35rem; font-size: 1.8rem; }
+  .search-head p { color: var(--muted); margin: 0 0 1rem; font-size: 0.9rem; }
+  .search-box { display: flex; gap: 8px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; padding: 8px; box-shadow: var(--shadow); }
+  .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 1rem; padding: 0.55rem 0.6rem; }
+  .search-box button { border: 0; border-radius: 10px; background: var(--primary); color: #fff; font-family: inherit; font-weight: 700; padding: 0.55rem 1rem; cursor: pointer; }
+  .search-filters { display: flex; gap: 7px; flex-wrap: wrap; margin: 0.8rem 0 1rem; }
+  .search-filter { border: 1px solid var(--border); background: var(--card-bg); color: var(--muted); border-radius: 999px; padding: 0.3rem 0.7rem; font-family: inherit; font-size: 0.78rem; cursor: pointer; }
+  .search-filter.active { background: var(--primary-light); color: var(--primary-dark); border-color: var(--primary); font-weight: 700; }
+  .search-result { display: block; text-decoration: none; color: var(--text); background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem 1rem; margin-bottom: 8px; transition: all .15s; }
+  .search-result:hover { border-color: var(--primary); transform: translateY(-1px); }
+  .search-result .type { display: inline-block; font-size: 0.68rem; font-weight: 700; color: var(--primary-dark); background: var(--primary-light); border-radius: 999px; padding: 1px 7px; margin-right: 6px; }
+  .search-result h3 { display: inline; font-size: 0.98rem; margin: 0; }
+  .search-result p { color: var(--muted); font-size: 0.82rem; line-height: 1.6; margin: 0.35rem 0 0; }
+  .search-empty { color: var(--muted); text-align: center; padding: 2rem 0; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <div class="container">
+    <a href="index.html" class="logo">GreenBox</a>
+    <ul class="nav-links">
+      <li><a href="index.html">首页</a></li>
+      <li><a href="tools.html">工具</a></li>
+      <li><a href="changelog.html">更新日志</a></li>
+      <li><a href="forum.html">论坛</a></li>
+      <li><a href="messages.html">消息</a></li>
+      <li><a href="resources.html">资源中心</a></li>
+      <li id="profile-nav"><a href="/profile.html">个人中心</a></li>
+      <li id="other-nav"><a href="/other.html">其它</a></li>
+    </ul>
+    <div class="navbar-right">
+      <button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
+      <div class="user-area" id="userArea"></div>
+    </div>
+  </div>
+</nav>
+
+<main class="search-wrap">
+  <div class="search-head">
+    <h1>全站搜索</h1>
+    <p>搜索工具、论坛帖子、资源和更新日志。</p>
+  </div>
+  <div class="search-box">
+    <input id="searchInput" type="search" placeholder="输入关键词..." autocomplete="off" maxlength="80">
+    <button id="searchBtn" type="button">搜索</button>
+  </div>
+  <div class="search-filters" id="searchFilters">
+    <button class="search-filter active" data-type="all">全部</button>
+    <button class="search-filter" data-type="tool">工具</button>
+    <button class="search-filter" data-type="forum">论坛</button>
+    <button class="search-filter" data-type="resource">资源</button>
+    <button class="search-filter" data-type="changelog">更新日志</button>
+  </div>
+  <div id="searchResults"><div class="search-empty">输入关键词开始搜索</div></div>
+</main>
+
+<script src="/script.js"></script>
+<script>
+(function(){
+  const input = document.getElementById('searchInput');
+  const btn = document.getElementById('searchBtn');
+  const box = document.getElementById('searchResults');
+  const filters = document.getElementById('searchFilters');
+  let currentType = 'all';
+  let allResults = [];
+  let timer = null;
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function render() {
+    const list = currentType === 'all' ? allResults : allResults.filter(x => x.type === currentType);
+    if (!list.length) {
+      box.innerHTML = '<div class="search-empty">' + (input.value.trim() ? '没有找到匹配结果' : '输入关键词开始搜索') + '</div>';
+      return;
+    }
+    box.innerHTML = list.map(x => '<a class="search-result" href="' + escapeHtml(x.url) + '">'
+      + '<span class="type">' + escapeHtml(x.label) + '</span><h3>' + escapeHtml(x.title) + '</h3>'
+      + (x.description ? '<p>' + escapeHtml(x.description) + '</p>' : '') + '</a>').join('');
+  }
+  async function search() {
+    const q = input.value.trim();
+    if (!q) { allResults = []; render(); return; }
+    box.innerHTML = '<div class="search-empty">搜索中...</div>';
+    try {
+      const res = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const data = await res.json();
+      allResults = Array.isArray(data.results) ? data.results : [];
+      render();
+    } catch (e) {
+      box.innerHTML = '<div class="search-empty">搜索失败，请稍后再试</div>';
+    }
+  }
+  btn.addEventListener('click', search);
+  input.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(search, 280);
+  });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); search(); }
+  });
+  filters.addEventListener('click', function (e) {
+    const b = e.target.closest('[data-type]');
+    if (!b) return;
+    currentType = b.dataset.type;
+    filters.querySelectorAll('.search-filter').forEach(x => x.classList.toggle('active', x === b));
+    render();
+  });
+  const initial = new URLSearchParams(location.search).get('q') || '';
+  if (initial) { input.value = initial; search(); }
+})();
+</script>
+</body>
+</html>

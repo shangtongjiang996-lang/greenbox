@@ -835,6 +835,19 @@ const THEME_ICON = {
     var right = document.querySelector('.navbar-right');
     if (!right) return;
 
+    if (!document.getElementById('global-search-link') && !right.querySelector('a[href="/search.html"]')) {
+      var searchLink = document.createElement('a');
+      searchLink.id = 'global-search-link';
+      searchLink.className = 'nav-icon-link';
+      searchLink.href = '/search.html';
+      searchLink.title = '全站搜索';
+      searchLink.setAttribute('aria-label', '全站搜索');
+      searchLink.innerHTML = '<svg class="ico" aria-hidden="true"><use href="/icons.svg#search"/></svg>';
+      var searchAnchor = document.getElementById('gb-feedback-link') || document.getElementById('settings-link') || document.getElementById('theme-toggle');
+      if (searchAnchor && searchAnchor.parentNode === right) right.insertBefore(searchLink, searchAnchor);
+      else right.appendChild(searchLink);
+    }
+
     if (!document.getElementById('nav-notification-link') && !document.getElementById('notifBtn') && !right.querySelector('a[href^="/notifications.html"]')) {
       var bell = document.createElement('a');
       bell.id = 'nav-notification-link';

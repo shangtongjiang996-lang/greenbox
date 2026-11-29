@@ -1684,6 +1684,66 @@ app.get('/api/health', async (req, res) => {
   });
 });
 
+// 全站搜索：工具、论坛、资源、更新日志
+app.get('/api/search', async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 80);
+  if (q.length < 1) return res.json({ query: q, results: [] });
+  const needle = q.toLowerCase();
+  const results = [];
+  const hit = (value) => String(value || '').toLowerCase().includes(needle);
+  const snippet = (value) => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+
+  try {
+    const site = (await kvGet('site_data')) || { tools: [], changelogs: [] };
+    for (const tool of (site.tools || [])) {
+      if (results.length >= 30) break;
+      if (hit(tool.name) || hit(tool.description) || hit(tool.category)) {
+        results.push({
+          type: 'tool', label: '工具', title: tool.name || '未命名工具',
+          description: snippet(tool.description), url: tool.url || '/tools.html',
+        });
+      }
+    }
+    for (const log of (site.changelogs || [])) {
+      if (results.length >= 30) break;
+      if (hit(log.version) || hit(log.date) || (log.changes || []).some(hit)) {
+        results.push({
+          type: 'changelog', label: '更新日志', title: log.version || log.date || '更新日志',
+          description: snippet((log.changes || []).join(' · ')), url: '/changelog.html',
+        });
+      }
+    }
+    const forum = await getForumIndex();
+    for (const post of forum) {
+      if (results.length >= 30) break;
+      if (hit(post.title) || hit(post.excerpt) || hit(post.author)) {
+        results.push({
+          type: 'forum', label: '论坛', title: post.title || '论坛帖子',
+          description: snippet(post.excerpt), url: '/forum.html?post=' + encodeURIComponent(post.id),
+        });
+      }
+    }
+    const resourceKeys = await kvList({ prefix: 'resource_index:' });
+    for (const key of (resourceKeys.keys || [])) {
+      const ids = (await kvGet(key.name)) || [];
+      for (const id of ids.slice(0, 100)) {
+        if (results.length >= 30) break;
+        const record = await kvGet(`resource:${id}`);
+        if (!record) continue;
+        if (hit(record.title) || hit(record.description) || hit(record.uploader)) {
+          results.push({
+            type: 'resource', label: '资源', title: record.title || '未命名资源',
+            description: snippet(record.description), url: '/resource.html?id=' + encodeURIComponent(id),
+          });
+        }
+      }
+    }
+  } catch (e) {
+    console.error('/api/search error:', e.message);
+  }
+  res.json({ query: q, results });
+});
+
 // 运行状态页通过本站同源代理读取 Cloudflare Worker，避免浏览器无法直连 workers.dev
 const uptimeProxyCache = new Map();
 app.get('/api/uptime', async (req, res) => {
