@@ -1089,7 +1089,7 @@ app.get('/api/login/2fa', (req, res) => res.redirect('/login.html'));
 
 app.post('/api/login', async (req, res) => {
   const ip = clientIp(req);
-  if (!(await checkRateLimit(`rl:login:${ip}`, 10, 600))) return res.status(429).json({ error: '登录过于频繁' });
+  if (!(await checkRateLimit(`rl:login:v2:${ip}`, 20, 600))) return res.status(429).set('Retry-After', '600').json({ error: '登录尝试次数过多，请 10 分钟后再试' });
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: '用户名和密码不能为空' });
   if (username !== 'admin') {
@@ -1136,7 +1136,7 @@ app.post('/api/login', async (req, res) => {
 
 app.post('/api/login/2fa', async (req, res) => {
   const ip = clientIp(req);
-  if (!(await checkRateLimit(`rl:2fa:${ip}`, 12, 600))) return res.status(429).json({ error: '验证过于频繁' });
+  if (!(await checkRateLimit(`rl:2fa:v2:${ip}`, 20, 600))) return res.status(429).set('Retry-After', '600').json({ error: '验证次数过多，请 10 分钟后再试' });
   const { challengeId, code } = req.body || {};
   if (!challengeId || !code) return res.status(400).json({ error: '参数错误' });
   const challengeKey = `2fa_challenge:${challengeId}`;
