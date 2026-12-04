@@ -182,7 +182,7 @@ async function saveToolVersion(id, html, meta, actor) {
 
 async function toolMetaFor(id) {
   const site = (await kvGet('site_data')) || { tools: [] };
-  return (Array.isArray(site.tools) ? site.tools : []).find(t => t && t.url === `/tool/${id}`) || {};
+  return (Array.isArray(site.tools) ? site.tools : []).find(t => t && (t.url === `/tool/${id}` || t.url === `/usertool/${id}`)) || {};
 }
 
 app.disable('x-powered-by');
@@ -2605,8 +2605,9 @@ app.post('/api/tool/quick-upload', async (req, res) => {
     }
     const data = (await kvGet('site_data')) || { tools: [], changelogs: [] };
     if (!Array.isArray(data.tools)) data.tools = [];
-    const idx = data.tools.findIndex(t => t && t.url === `/tool/${updateId}`);
-    if (idx < 0) {
+    const existingIndex = data.tools.findIndex(t => t && (t.url === `/tool/${updateId}` || t.url === `/usertool/${updateId}`));
+    const existingUrl = existingIndex >= 0 ? data.tools[existingIndex].url : (updateId.startsWith('ts_') ? `/usertool/${updateId}` : `/tool/${updateId}`);
+    if (existingIndex < 0) {
       // 内容还在、但工具列表条目被删掉时，允许按 id 恢复入口
       const existing = await kvGet(`tool_content:${updateId}`);
       if (!existing) return res.status(404).json({ error: '工具不存在' });
@@ -2618,18 +2619,18 @@ app.post('/api/tool/quick-upload', async (req, res) => {
           icon: cleanIcon,
           description: cleanDesc,
           category: cleanCategory,
-          url: `/tool/${updateId}`,
+          url: existingUrl,
         });
         if (siteData.tools.length > 500) siteData.tools = siteData.tools.slice(-500);
       });
       await kvDelete(`toolup:fail:${clientIp(req)}`);
       await writeAudit(openApiActor(auth), 'tool:api:upload', updateId, '恢复工具入口');
-      return res.json({ success: true, id: updateId, url: `/tool/${updateId}`, restored: true, via: auth.via });
+      return res.json({ success: true, id: updateId, url: existingUrl, restored: true, via: auth.via });
     }
     await saveToolVersion(updateId, await kvGet(`tool_content:${updateId}`), await toolMetaFor(updateId), openApiActor(auth));
     await kvPut(`tool_content:${updateId}`, htmlContent);
     await mutateSiteData(siteData => {
-      const index = siteData.tools.findIndex(t => t && t.url === `/tool/${updateId}`);
+      const index = siteData.tools.findIndex(t => t && (t.url === `/tool/${updateId}` || t.url === `/usertool/${updateId}`));
       const existing = index >= 0 ? siteData.tools[index] : null;
       const entry = {
         name: cleanName,
@@ -2637,14 +2638,16 @@ app.post('/api/tool/quick-upload', async (req, res) => {
         description: cleanDesc,
         category: cleanCategory,
         isGame: !!(existing && existing.isGame) || isGame,
-        url: `/tool/${updateId}`,
+        url: existingUrl,
+        version: existing && existing.version ? existing.version : undefined,
+        submittedBy: existing && existing.submittedBy ? existing.submittedBy : undefined,
       };
-      if (index >= 0) siteData.tools[index] = entry;
+      if (index >= 0) siteData.tools[index] = Object.assign({}, existing, entry);
       else siteData.tools.push(entry);
     });
     await kvDelete(`toolup:fail:${clientIp(req)}`);
     await writeAudit(openApiActor(auth), 'tool:api:upload', updateId, '更新工具');
-    return res.json({ success: true, id: updateId, url: `/tool/${updateId}`, updated: true, via: auth.via });
+    return res.json({ success: true, id: updateId, url: existingUrl, updated: true, via: auth.via });
   }
 
   const id = Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
