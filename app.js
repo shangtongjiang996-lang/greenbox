@@ -2600,7 +2600,7 @@ app.post('/api/tool/quick-upload', async (req, res) => {
   // 传入 id 时更新已有工具，否则新建
   const updateId = req.body && typeof req.body.id === 'string' ? req.body.id.trim() : '';
   if (updateId) {
-    if (!/^[a-zA-Z0-9]{4,40}$/.test(updateId)) {
+    if (!/^[a-zA-Z0-9_-]{4,80}$/.test(updateId)) {
       return res.status(400).json({ error: '工具 ID 格式错误' });
     }
     const data = (await kvGet('site_data')) || { tools: [], changelogs: [] };
