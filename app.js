@@ -3872,6 +3872,13 @@ function createSystemPrompt(config, options, requirement) {
   return lines.join('\n');
 }
 
+function createMessages(config, options, requirement) {
+  return [
+    { role: 'system', content: createSystemPrompt(config, options, requirement) },
+    { role: 'user', content: '请按照系统要求生成 HTML。用户需求：' + requirement },
+  ];
+}
+
 async function getCreateLibrary(username, id) {
   const list = await kvGet(`create_libraries:${username}`) || [];
   return list.find(x => x && x.id === id) || null;
@@ -4010,7 +4017,7 @@ app.post('/api/create/generate', async (req, res) => {
     if (useOwnKey) {
       const own = await getCreateOwnKey(session.username);
       if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key' });
-      const messages = [{ role: 'system', content: createSystemPrompt(config, options, requirement) }];
+      const messages = createMessages(config, options, requirement);
       const text = await callOpenAICompatible(own.baseUrl, own.key, own.model, messages, 8000);
       html = parseModelOutput(text);
       usedModel = { id: 'own', label: own.model, maxTokens: 8000 };
@@ -4025,7 +4032,7 @@ app.post('/api/create/generate', async (req, res) => {
       if (limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
       if (used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
       const maxTokens = Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
-      const messages = [{ role: 'system', content: createSystemPrompt(config, options, requirement) }];
+      const messages = createMessages(config, options, requirement);
       const text = await callSiteCreateModel(spec, messages, maxTokens);
       html = parseModelOutput(text);
       await consumeCreateUsage(session.username, spec.id);
