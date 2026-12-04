@@ -220,6 +220,7 @@ app.use(cors({
 app.use(compression({
   filter: (req, res) => {
     if (req.path === '/api/chat/stream') return false;
+    if (req.path === '/api/create/stream') return false;
     return compression.filter(req, res);
   }
 }));
@@ -3770,10 +3771,23 @@ function normalizeCreateBaseUrl(value) {
   return url.toString().replace(/\/+$/, '');
 }
 
-async function getCreateOwnKey(username) {
-  const record = await kvGet(`create_api_key:${username}`);
+async function getCreateOwnKeys(username) {
+  const list = await kvGet(`create_api_keys:${username}`);
+  let keys = Array.isArray(list) ? list : [];
+  if (!keys.length) {
+    const legacy = await kvGet(`create_api_key:${username}`);
+    if (legacy && legacy.encrypted) {
+      keys = [Object.assign({ id: 'legacy', label: '默认 Key' }, legacy)];
+    }
+  }
+  return keys;
+}
+
+async function getCreateOwnKey(username, keyId) {
+  const keys = await getCreateOwnKeys(username);
+  const record = (keyId && keys.find(k => k && k.id === keyId)) || keys[0];
   if (!record) return null;
-  const key = decryptCreateKey(record);
+  const key = decryptCreateKey(record.encrypted || record);
   if (!key) return null;
   return { ...record, key };
 }
@@ -3812,6 +3826,32 @@ function parseModelOutput(text) {
   if (end >= 0) out = out.slice(0, end + 7);
   if (!out || out.length < 80) throw new Error('AI 没有生成完整的 HTML');
   return out;
+}
+
+function extractCreateTitle(html, fallback) {
+  const m = String(html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = m ? m[1].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : '';
+  return (title || String(fallback || '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'AI 创作').slice(0, 80);
+}
+
+async function getCreateSession(username) {
+  const data = await kvGet(`create_session:${username}`);
+  return data && typeof data === 'object' ? data : null;
+}
+
+async function saveCreateSession(username, patch) {
+  const current = (await getCreateSession(username)) || {};
+  const next = Object.assign({}, current, patch, { updatedAt: Date.now() });
+  await kvPut(`create_session:${username}`, next, { expirationTtl: 30 * 24 * 3600 });
+  return next;
+}
+
+function createReworkMessages(config, options, requirement, baseHtml) {
+  const safeBase = String(baseHtml || '').slice(0, 80000);
+  return [
+    { role: 'system', content: createSystemPrompt(config, options, requirement) + '\n\n这是用户当前的作品 HTML，请在保留可用部分的基础上按新要求修改，输出完整的新 HTML：\n' + safeBase },
+    { role: 'user', content: '修改要求：' + requirement },
+  ];
 }
 
 async function callSiteCreateModel(spec, messages, maxTokens) {
@@ -3935,22 +3975,28 @@ app.get('/api/create/status', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const config = await getCreateConfig();
-  const key = await kvGet(`create_api_key:${session.username}`);
+  const isAdmin = await isAdminSession(session);
+  const keys = await getCreateOwnKeys(session.username);
   const models = await Promise.all(AI_MODELS.map(async (m) => {
     const limit = Number(config.modelLimits[m.id] ?? CREATE_DEFAULT_LIMIT);
-    const used = await getCreateUsage(session.username, m.id);
+    const used = isAdmin ? 0 : await getCreateUsage(session.username, m.id);
     return {
       id: m.id, label: m.label, provider: AI_PROVIDERS[m.provider]?.label || m.provider,
       available: modelAvailable(m), disabled: !!m.disabled,
-      limit, used, remaining: Math.max(0, limit - used),
-      maxTokens: Number(config.modelMaxTokens[m.id] ?? CREATE_DEFAULT_MAX_TOKENS),
+      limit: isAdmin ? -1 : limit, used,
+      remaining: isAdmin ? null : Math.max(0, limit - used),
+      unlimited: isAdmin,
+      adminExempt: isAdmin,
+      maxTokens: isAdmin ? 32000 : Number(config.modelMaxTokens[m.id] ?? CREATE_DEFAULT_MAX_TOKENS),
     };
   }));
   res.json({
     enabled: config.enabled !== false,
     models,
-    hasOwnKey: !!key,
-    ownKey: key ? { baseUrl: key.baseUrl, model: key.model, updatedAt: key.updatedAt } : null,
+    isAdmin,
+    hasOwnKey: keys.length > 0,
+    keys: keys.map(k => ({ id: k.id, label: k.label || '未命名 Key', baseUrl: k.baseUrl, model: k.model, updatedAt: k.updatedAt })),
+    ownKey: keys[0] ? { id: keys[0].id, baseUrl: keys[0].baseUrl, model: keys[0].model, updatedAt: keys[0].updatedAt } : null,
     options: {
       orientations: [{ id: 'landscape', label: '横屏' }, { id: 'portrait', label: '竖屏' }, { id: 'auto', label: '自适应' }],
       themes: [{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'auto', label: '跟随系统' }],
@@ -3961,33 +4007,70 @@ app.get('/api/create/status', async (req, res) => {
 app.get('/api/create/key', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-  const record = await kvGet(`create_api_key:${session.username}`);
+  const keys = await getCreateOwnKeys(session.username);
   res.json({
-    hasKey: !!record,
-    baseUrl: record ? record.baseUrl : '',
-    model: record ? record.model : '',
-    updatedAt: record ? record.updatedAt : null,
+    hasKey: keys.length > 0,
+    keys: keys.map(k => ({ id: k.id, label: k.label || '未命名 Key', baseUrl: k.baseUrl, model: k.model, updatedAt: k.updatedAt })),
+    baseUrl: keys[0] ? keys[0].baseUrl : '',
+    model: keys[0] ? keys[0].model : '',
+    updatedAt: keys[0] ? keys[0].updatedAt : null,
   });
+});
+
+async function addCreateKey(session, body) {
+  const apiKey = String((body && body.apiKey) || '').trim();
+  if (apiKey.length < 10 || apiKey.length > 400) {
+    const err = new Error('API Key 长度不正确'); err.statusCode = 400; throw err;
+  }
+  const baseUrl = normalizeCreateBaseUrl(body && body.baseUrl);
+  if (!baseUrl) {
+    const err = new Error('Base URL 必须是 HTTPS OpenAI 兼容地址'); err.statusCode = 400; throw err;
+  }
+  const model = String((body && body.model) || '').replace(/[<>]/g, '').trim().slice(0, 120);
+  if (!model) { const err = new Error('请填写模型名称'); err.statusCode = 400; throw err; }
+  const label = String((body && body.label) || '').replace(/[<>]/g, '').trim().slice(0, 40) || '未命名 Key';
+  const keys = await getCreateOwnKeys(session.username);
+  if (keys.length >= 10) { const err = new Error('最多保存 10 个 API Key'); err.statusCode = 400; throw err; }
+  const record = {
+    id: 'ck_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
+    label, baseUrl, model, encrypted: encryptCreateKey(apiKey), updatedAt: Date.now(),
+  };
+  await kvPut(`create_api_keys:${session.username}`, [record, ...keys.filter(k => k.id !== 'legacy')]);
+  await kvDelete(`create_api_key:${session.username}`);
+  return record;
+}
+
+app.post('/api/create/key', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  try {
+    const record = await addCreateKey(session, req.body || {});
+    res.json({ success: true, key: { id: record.id, label: record.label, baseUrl: record.baseUrl, model: record.model } });
+  } catch (e) { res.status(e.statusCode || 400).json({ error: e.message }); }
 });
 
 app.put('/api/create/key', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-  const apiKey = String((req.body && req.body.apiKey) || '').trim();
-  if (apiKey.length < 10 || apiKey.length > 400) return res.status(400).json({ error: 'API Key 长度不正确' });
-  const baseUrl = normalizeCreateBaseUrl(req.body && req.body.baseUrl);
-  if (!baseUrl) return res.status(400).json({ error: 'Base URL 必须是允许的 HTTPS OpenAI 兼容地址' });
-  const model = String((req.body && req.body.model) || '').replace(/[<>]/g, '').trim().slice(0, 120);
-  if (!model) return res.status(400).json({ error: '请填写模型名称' });
-  await kvPut(`create_api_key:${session.username}`, {
-    baseUrl, model, encrypted: encryptCreateKey(apiKey), updatedAt: Date.now(),
-  });
-  res.json({ success: true, baseUrl, model });
+  try {
+    const record = await addCreateKey(session, req.body || {});
+    res.json({ success: true, key: { id: record.id, label: record.label, baseUrl: record.baseUrl, model: record.model } });
+  } catch (e) { res.status(e.statusCode || 400).json({ error: e.message }); }
+});
+
+app.delete('/api/create/key/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const keys = await getCreateOwnKeys(session.username);
+  await kvPut(`create_api_keys:${session.username}`, keys.filter(k => k.id !== req.params.id));
+  await kvDelete(`create_api_key:${session.username}`);
+  res.json({ success: true });
 });
 
 app.delete('/api/create/key', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
+  await kvDelete(`create_api_keys:${session.username}`);
   await kvDelete(`create_api_key:${session.username}`);
   res.json({ success: true });
 });
@@ -3999,6 +4082,7 @@ app.post('/api/create/generate', async (req, res) => {
   if (moderationBlock) return res.status(403).json({ error: moderationBlock });
   const config = await getCreateConfig();
   if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
+  const isAdmin = await isAdminSession(session);
   const body = req.body || {};
   const requirement = String(body.prompt || '').replace(/[<>]/g, '').trim().slice(0, 4000);
   if (requirement.length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
@@ -4015,7 +4099,7 @@ app.post('/api/create/generate', async (req, res) => {
   let via = 'site';
   try {
     if (useOwnKey) {
-      const own = await getCreateOwnKey(session.username);
+      const own = await getCreateOwnKey(session.username, body.keyId);
       if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key' });
       const messages = createMessages(config, options, requirement);
       const text = await callOpenAICompatible(own.baseUrl, own.key, own.model, messages, 8000);
@@ -4029,21 +4113,173 @@ app.post('/api/create/generate', async (req, res) => {
       if (!modelAvailable(spec)) return res.status(503).json({ error: `模型“${spec.label}”暂不可用` });
       const limit = Number(config.modelLimits[spec.id] ?? CREATE_DEFAULT_LIMIT);
       const used = await getCreateUsage(session.username, spec.id);
-      if (limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
-      if (used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
-      const maxTokens = Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
+      if (!isAdmin && limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
+      if (!isAdmin && used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
+      const maxTokens = isAdmin ? 32000 : Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
       const messages = createMessages(config, options, requirement);
       const text = await callSiteCreateModel(spec, messages, maxTokens);
       html = parseModelOutput(text);
-      await consumeCreateUsage(session.username, spec.id);
+      if (!isAdmin) await consumeCreateUsage(session.username, spec.id);
       usedModel = { id: spec.id, label: spec.label, maxTokens };
     }
     await writeAudit(session.username, 'create:generate', usedModel.id, requirement.slice(0, 80));
-    const remaining = via === 'own' ? null : Math.max(0, Number(config.modelLimits[usedModel.id] ?? CREATE_DEFAULT_LIMIT) - await getCreateUsage(session.username, usedModel.id));
-    res.json({ success: true, html, model: usedModel, via, remaining });
+    const remaining = via === 'own' || isAdmin ? null : Math.max(0, Number(config.modelLimits[usedModel.id] ?? CREATE_DEFAULT_LIMIT) - await getCreateUsage(session.username, usedModel.id));
+    const title = extractCreateTitle(html, requirement);
+    await saveCreateSession(session.username, {
+      prompt: requirement, options, kind: options.kind, model: usedModel.id,
+      keyId: useOwnKey ? (body.keyId || null) : null, useOwnKey, html, title,
+    });
+    res.json({ success: true, html, title, model: usedModel, via, remaining });
   } catch (e) {
     console.error('create generate error:', e.message);
     res.status(502).json({ error: e.message || '生成失败，请稍后重试' });
+  }
+});
+
+app.get('/api/create/session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  res.json((await getCreateSession(session.username)) || null);
+});
+
+app.put('/api/create/session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const body = req.body || {};
+  const patch = {};
+  if (typeof body.html === 'string') {
+    if (Buffer.byteLength(body.html, 'utf8') > 2 * 1024 * 1024) return res.status(413).json({ error: 'HTML 超过 2MB' });
+    patch.html = body.html;
+  }
+  if (typeof body.title === 'string') patch.title = body.title.replace(/[<>]/g, '').trim().slice(0, 80);
+  if (typeof body.prompt === 'string') patch.prompt = body.prompt.slice(0, 4000);
+  if (body.options && typeof body.options === 'object') patch.options = body.options;
+  if (typeof body.kind === 'string') patch.kind = body.kind === 'game' ? 'game' : 'tool';
+  if (typeof body.model === 'string') patch.model = body.model.slice(0, 120);
+  const saved = await saveCreateSession(session.username, patch);
+  res.json({ success: true, session: saved });
+});
+
+app.delete('/api/create/session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  await kvDelete(`create_session:${session.username}`);
+  res.json({ success: true });
+});
+
+app.post('/api/create/stream', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const moderationBlock = await checkModeration(session.username, 'tool');
+  if (moderationBlock) return res.status(403).json({ error: moderationBlock });
+  const config = await getCreateConfig();
+  if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
+  const isAdmin = await isAdminSession(session);
+  const body = req.body || {};
+  const requirement = String(body.prompt || '').replace(/[<>]/g, '').trim().slice(0, 4000);
+  if (requirement.length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
+  const mode = body.mode === 'rework' ? 'rework' : 'new';
+  const saved = await getCreateSession(session.username);
+  const baseHtml = String(body.baseHtml || (saved && saved.html) || '').slice(0, 80000);
+  if (mode === 'rework' && !baseHtml) return res.status(400).json({ error: '没有可修改的作品' });
+  const options = {};
+  if (body.options && typeof body.options === 'object') {
+    for (const key of CREATE_OPTION_KEYS) if (body.options[key] !== undefined) options[key] = body.options[key];
+  }
+  options.kind = (body.kind || (saved && saved.kind)) === 'game' ? 'game' : 'tool';
+  const useOwnKey = body.useOwnKey === true;
+  let upstream = null;
+  let usedModel = null;
+  let via = 'site';
+  try {
+    if (useOwnKey) {
+      const own = await getCreateOwnKey(session.username, body.keyId);
+      if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key' });
+      const messages = mode === 'rework' ? createReworkMessages(config, options, requirement, baseHtml) : createMessages(config, options, requirement);
+      upstream = await fetch(own.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + own.key },
+        body: JSON.stringify({ model: own.model, messages, temperature: 0.6, max_tokens: 8000, stream: true }),
+      });
+      usedModel = { id: 'own', label: own.model, maxTokens: 8000 };
+      via = 'own';
+    } else {
+      const requested = String(body.model || '').trim();
+      const spec = requested ? AI_MODELS.find(m => m.id === requested || m.model === requested) : AI_MODELS.find(m => modelAvailable(m) && (isAdmin || Number(config.modelLimits[m.id] ?? CREATE_DEFAULT_LIMIT) > 0));
+      if (!spec) return res.status(400).json({ error: '请选择可用模型' });
+      if (!modelAvailable(spec)) return res.status(503).json({ error: `模型“${spec.label}”暂不可用` });
+      const limit = Number(config.modelLimits[spec.id] ?? CREATE_DEFAULT_LIMIT);
+      const used = await getCreateUsage(session.username, spec.id);
+      if (!isAdmin && limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
+      if (!isAdmin && used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
+      const maxTokens = isAdmin ? 32000 : Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
+      const messages = mode === 'rework' ? createReworkMessages(config, options, requirement, baseHtml) : createMessages(config, options, requirement);
+      const attempt = await fetchChatProvider(spec, messages, { temperature: 0.6 }, maxTokens);
+      upstream = attempt.response;
+      usedModel = { id: spec.id, label: spec.label, maxTokens };
+    }
+    if (!upstream || !upstream.ok) {
+      const text = upstream ? await upstream.text().catch(() => '') : '';
+      return res.status(502).json({ error: 'AI 请求失败：' + String(text || 'HTTP error').slice(0, 200) });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    let full = '';
+    const contentType = upstream.headers.get('content-type') || '';
+    if (!contentType.includes('text/event-stream')) {
+      const jsonText = await upstream.text();
+      try {
+        const json = JSON.parse(jsonText);
+        const content = json.choices?.[0]?.message?.content || json.choices?.[0]?.text || '';
+        if (content) { full = content; res.write(`data: ${JSON.stringify({ type: 'delta', content })}\n\n`); }
+      } catch (e) { full = jsonText; res.write(`data: ${JSON.stringify({ type: 'delta', content: jsonText })}\n\n`); }
+    } else {
+      const reader = upstream.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const data = trimmed.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          try {
+            const json = JSON.parse(data);
+            const delta = json.choices?.[0]?.delta?.content || json.choices?.[0]?.message?.content || '';
+            if (delta) { full += delta; res.write(`data: ${JSON.stringify({ type: 'delta', content: delta })}\n\n`); }
+          } catch (e) {}
+        }
+      }
+    }
+    const html = parseModelOutput(full);
+    const title = extractCreateTitle(html, requirement);
+    if (!isAdmin && via !== 'own') await consumeCreateUsage(session.username, usedModel.id);
+    await saveCreateSession(session.username, {
+      prompt: requirement, options, kind: options.kind, model: usedModel.id,
+      keyId: useOwnKey ? (body.keyId || null) : null, useOwnKey, html, title,
+    });
+    await writeAudit(session.username, mode === 'rework' ? 'create:rework' : 'create:generate', usedModel.id, requirement.slice(0, 80));
+    const remaining = via === 'own' || isAdmin ? null : Math.max(0, Number(config.modelLimits[usedModel.id] ?? CREATE_DEFAULT_LIMIT) - await getCreateUsage(session.username, usedModel.id));
+    res.write(`data: ${JSON.stringify({ type: 'done', html, title, model: usedModel, via, remaining })}\n\n`);
+    res.end();
+  } catch (e) {
+    console.error('create stream error:', e.message);
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: e.message || '生成失败' })}\n\n`);
+      res.end();
+    } else {
+      res.status(502).json({ error: e.message || '生成失败，请稍后重试' });
+    }
   }
 });
 
