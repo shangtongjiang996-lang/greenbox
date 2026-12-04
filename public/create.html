@@ -406,6 +406,10 @@
     loadLibraries();
   }
   $('saveItemBtn').addEventListener('click', openSave);
+  $('publishBtn').addEventListener('click', function () {
+    if (!currentItemId) { toast('请先保存到作品库，再点击上传', 'info'); openSave(); return; }
+    publishItem(currentItemId);
+  });
   $('closeSaveBtn').addEventListener('click', () => $('saveModal').classList.remove('show'));
   $('confirmSaveBtn').addEventListener('click', async () => {
     const title = $('saveTitle').value.trim();

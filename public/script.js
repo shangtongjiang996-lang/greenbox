@@ -275,6 +275,8 @@ const THEME_ICON = {
     var seen = null;
     try { seen = localStorage.getItem(KEY); } catch (e) {}
     if (seen) return;
+    // 新用户先完成侧边栏引导，避免两个引导弹窗同时出现
+    try { if (!localStorage.getItem('gb_sidebar_tour_seen_v1')) return; } catch (e) {}
 
     var target = document.getElementById('aiChatBtn');
     if (!target) return;
