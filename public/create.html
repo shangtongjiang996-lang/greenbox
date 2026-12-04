@@ -395,10 +395,10 @@
       renderPreview(doneData.html);
       showName(doneData.title);
       if (mode === 'new') currentItemId = null;
+      await loadStatus();
       $('createStatus').textContent = '生成完成 · 模型：' + doneData.model.label + (doneData.remaining !== null && doneData.remaining !== undefined ? ' · 今日剩余 ' + doneData.remaining + ' 次' : ' · 管理员不限');
       $('saveStatus').textContent = '已自动保存创作会话，刷新或退出后仍可继续修改。';
       $('liveOutput').style.display = 'none';
-      await loadStatus();
     } catch (e) {
       $('createStatus').textContent = e.message;
       $('liveOutput').style.display = 'none';
