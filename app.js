@@ -3916,7 +3916,7 @@ async function createPublishItem(item, html) {
   await mutateSiteData(data => {
     data.tools.push({
       name: String(item.title || 'AI 创作').slice(0, 60),
-      icon: item.kind === 'game' ? '/icons.svg#spark' : '/icons.svg#tool',
+      icon: '',
       description: String(item.description || 'AI 创作的小工具').slice(0, 200),
       category: item.kind === 'game' ? 'game' : 'other',
       isGame: item.kind === 'game',
