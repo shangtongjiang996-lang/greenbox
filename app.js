@@ -1083,6 +1083,10 @@ app.post('/api/register', async (req, res) => {
   res.json({ success: true, message: '注册成功', emailSent });
 });
 
+// 兼容旧页面/密码管理器误用 GET；登录页本身仍通过 POST 调用 API
+app.get('/api/login', (req, res) => res.redirect('/login.html'));
+app.get('/api/login/2fa', (req, res) => res.redirect('/login.html'));
+
 app.post('/api/login', async (req, res) => {
   const ip = clientIp(req);
   if (!(await checkRateLimit(`rl:login:${ip}`, 10, 600))) return res.status(429).json({ error: '登录过于频繁' });
