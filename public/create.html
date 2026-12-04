@@ -354,6 +354,7 @@
   let fallbackState = null;
   function showFallback(mode, data) {
     fallbackState = { mode, model: data.fallbackModel || 'glm-4-flash', label: data.fallbackLabel || 'GLM-4-Flash' };
+    $('createStatus').textContent = '模型额度已用完，等待选择是否切换';
     $('fallbackText').textContent = (data.error || '当前模型平台额度已用完。') + ' 是否改用 ' + (data.fallbackLabel || 'GLM-4-Flash') + ' 继续？';
     $('fallbackModal').classList.add('show');
     $('liveOutput').style.display = 'none';
