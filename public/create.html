@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 创作平台 - GreenBox</title>
+<meta name="description" content="用一句话让 AI 生成属于你的小工具或小游戏。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>
+(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();
+</script>
+<style>
+  .create-wrap { max-width: 1240px; margin: 1.6rem auto 4rem; padding: 0 1rem; }
+  .create-title { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:1rem; }
+  .create-title h1 { margin:0; font-size:1.7rem; }
+  .create-title p { margin:.3rem 0 0; color:var(--muted); font-size:.86rem; }
+  .create-layout { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:1rem; align-items:start; }
+  .create-card { background:var(--card-bg); border:1px solid var(--border); border-radius:16px; padding:1rem; box-shadow:0 4px 16px rgba(15,23,42,.04); }
+  .create-card h2 { margin:0 0 .7rem; font-size:1rem; }
+  .create-field { margin-bottom:.8rem; }
+  .create-field label { display:block; font-size:.78rem; font-weight:700; color:var(--muted); margin-bottom:.35rem; }
+  .create-field textarea, .create-field input, .create-field select { width:100%; box-sizing:border-box; border:1px solid var(--border); border-radius:10px; background:var(--bg); color:var(--text); padding:.65rem .75rem; font-family:inherit; font-size:.88rem; }
+  .create-field textarea { min-height:120px; resize:vertical; line-height:1.65; }
+  .create-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 10px; margin:.5rem 0 .9rem; }
+  .create-options label { display:flex; align-items:center; gap:6px; font-size:.8rem; color:var(--text); padding:5px 2px; }
+  .create-options input { width:auto; accent-color:var(--primary); }
+  .create-actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .create-btn { border:1px solid var(--border); background:var(--card-bg); color:var(--text); border-radius:10px; padding:.55rem .9rem; font-family:inherit; font-size:.82rem; font-weight:700; cursor:pointer; }
+  .create-btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+  .create-btn.primary:hover { background:var(--primary-dark); }
+  .create-btn.danger { color:#dc2626; border-color:#fecaca; background:#fff5f5; }
+  .create-btn:disabled { opacity:.5; cursor:not-allowed; }
+  .create-status { font-size:.78rem; color:var(--muted); line-height:1.6; margin:.6rem 0; }
+  .create-model-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .create-model-row select { flex:1; min-width:180px; }
+  .create-preview { min-height:360px; display:flex; flex-direction:column; }
+  .create-preview iframe { width:100%; flex:1; min-height:360px; border:1px solid var(--border); border-radius:10px; background:#fff; }
+  .create-preview-empty { min-height:360px; border:1px dashed var(--border); border-radius:10px; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:.85rem; text-align:center; padding:1rem; }
+  .create-toolbar { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .create-libs { margin-top:1rem; }
+  .lib-list { display:flex; flex-direction:column; gap:6px; }
+  .lib-item { display:flex; align-items:center; gap:8px; border:1px solid var(--border); background:var(--bg); border-radius:10px; padding:7px 9px; cursor:pointer; }
+  .lib-item:hover { border-color:var(--primary); }
+  .lib-item .lib-name { flex:1; min-width:0; font-size:.82rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .lib-item .lib-badge { font-size:.65rem; padding:2px 6px; border-radius:99px; background:var(--primary-light); color:var(--primary-dark); }
+  .lib-item .lib-badge.private { background:var(--bg-alt); color:var(--muted); }
+  .create-item { border:1px solid var(--border); border-radius:10px; padding:8px; margin-top:6px; background:var(--bg); }
+  .create-item .ci-top { display:flex; gap:8px; align-items:center; }
+  .create-item .ci-title { flex:1; min-width:0; font-size:.82rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .create-item .ci-actions { display:flex; gap:4px; flex-wrap:wrap; margin-top:6px; }
+  .create-item .ci-actions button { font-size:.7rem; padding:3px 7px; }
+  .create-modal { position:fixed; inset:0; z-index:150; background:rgba(15,23,42,.55); display:none; align-items:center; justify-content:center; padding:16px; }
+  .create-modal.show { display:flex; }
+  .create-modal-card { width:min(640px,96vw); max-height:88vh; overflow:auto; background:var(--card-bg); border-radius:16px; padding:1.1rem; border:1px solid var(--border); }
+  .create-modal-card h2 { margin:0 0 .8rem; font-size:1rem; }
+  .create-modal-card textarea { width:100%; min-height:300px; box-sizing:border-box; font-family:ui-monospace,Consolas,monospace; font-size:.78rem; line-height:1.55; border:1px solid var(--border); border-radius:8px; padding:8px; background:var(--bg); color:var(--text); }
+  .create-note { font-size:.74rem; color:var(--muted); line-height:1.65; background:var(--bg-alt); border-radius:8px; padding:8px 10px; }
+  .create-public { font-size:.72rem; color:var(--muted); }
+  @media (max-width: 900px) { .create-layout { grid-template-columns:1fr; } .create-preview, .create-preview iframe, .create-preview-empty { min-height:280px; } }
+  @media (max-width: 560px) { .create-options { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <div class="container">
+    <a href="index.html" class="logo">GreenBox</a>
+    <ul class="nav-links">
+      <li><a href="index.html">首页</a></li>
+      <li><a href="tools.html">工具</a></li>
+      <li><a href="changelog.html">更新日志</a></li>
+      <li><a href="forum.html">论坛</a></li>
+      <li><a href="messages.html">消息</a></li>
+      <li><a href="resources.html">资源中心</a></li>
+      <li id="profile-nav"><a href="/profile.html">个人中心</a></li>
+      <li id="other-nav"><a href="/other.html">其它</a></li>
+    </ul>
+    <div class="navbar-right">
+      <button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
+      <div class="user-area" id="userArea"></div>
+    </div>
+  </div>
+</nav>
+
+<main class="create-wrap">
+  <div class="create-title">
+    <div>
+      <h1>AI 创作平台</h1>
+      <p>描述你的想法，生成可直接运行的小工具或小游戏。</p>
+    </div>
+    <div class="create-actions">
+      <button class="create-btn" id="ownKeyBtn" type="button">自定义 API Key</button>
+      <button class="create-btn" id="newLibBtn" type="button">+ 新建作品库</button>
+    </div>
+  </div>
+
+  <div class="create-layout">
+    <section class="create-card">
+      <h2>1. 描述需求</h2>
+      <div class="create-field">
+        <textarea id="createPrompt" maxlength="4000" placeholder="例如：做一个横屏的太空躲避小游戏，键盘和触摸都能操作，有分数和最高分记录，深色霓虹风格。"></textarea>
+      </div>
+      <div class="create-options">
+        <label><input type="checkbox" id="optSound"> 音效</label>
+        <label><input type="checkbox" id="optTouch" checked> 触摸操作</label>
+        <label><input type="checkbox" id="optFullscreen"> 全屏按钮</label>
+        <label><input type="checkbox" id="optOffline"> 离线可用</label>
+        <label><input type="checkbox" id="optSave" checked> 保存进度</label>
+        <label>类型
+          <select id="optKind" style="width:auto;padding:3px 5px;font-size:.75rem;">
+            <option value="tool">小工具</option>
+            <option value="game">小游戏</option>
+          </select>
+        </label>
+        <label>方向
+          <select id="optOrientation" style="width:auto;padding:3px 5px;font-size:.75rem;">
+            <option value="auto">自适应</option>
+            <option value="landscape">横屏</option>
+            <option value="portrait">竖屏</option>
+          </select>
+        </label>
+        <label>主题
+          <select id="optTheme" style="width:auto;padding:3px 5px;font-size:.75rem;">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </label>
+        <label>设备
+          <select id="optDevice" style="width:auto;padding:3px 5px;font-size:.75rem;">
+            <option value="auto">手机和桌面</option>
+            <option value="mobile">手机优先</option>
+            <option value="desktop">桌面优先</option>
+          </select>
+        </label>
+        <label>难度
+          <select id="optDifficulty" style="width:auto;padding:3px 5px;font-size:.75rem;">
+            <option value="简单">简单</option>
+            <option value="普通" selected>普通</option>
+            <option value="困难">困难</option>
+          </select>
+        </label>
+        <label>语言
+          <select id="optLanguage" style="width:auto;padding:3px 5px;font-size:.75rem;">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+      </div>
+      <div class="create-field">
+        <label>使用模型</label>
+        <div class="create-model-row">
+          <select id="createModel"></select>
+          <label style="font-size:.74rem;color:var(--muted);display:flex;align-items:center;gap:4px;margin:0;"><input type="checkbox" id="useOwnKey"> 用自己的 Key</label>
+        </div>
+        <div class="create-status" id="createStatus">加载中...</div>
+      </div>
+      <div class="create-actions">
+        <button class="create-btn primary" id="generateBtn" type="button">生成作品</button>
+        <button class="create-btn" id="clearBtn" type="button">清空</button>
+      </div>
+      <div class="create-note" style="margin-top:10px;">站内模型按每个模型的每日次数使用，没有总次数限制。生成内容会先在沙箱中预览，不会接触你的登录信息。</div>
+    </section>
+
+    <section class="create-card create-preview">
+      <h2>2. 预览与保存</h2>
+      <div class="create-preview-empty" id="previewEmpty">生成后会在这里实时预览</div>
+      <iframe id="createFrame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" style="display:none;" title="作品预览"></iframe>
+      <div class="create-toolbar">
+        <button class="create-btn" id="openPreviewBtn" type="button" disabled>新窗口打开</button>
+        <button class="create-btn" id="editHtmlBtn" type="button" disabled>手动修改</button>
+        <button class="create-btn primary" id="saveItemBtn" type="button" disabled>保存到作品库</button>
+        <button class="create-btn" id="publishBtn" type="button" disabled>上传为工具/游戏</button>
+      </div>
+      <div class="create-status" id="saveStatus"></div>
+    </section>
+  </div>
+
+  <section class="create-card create-libs">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <h2 style="margin:0;">我的作品库</h2>
+      <button class="create-btn" id="refreshLibsBtn" type="button">刷新</button>
+    </div>
+    <div id="libList" class="lib-list" style="margin-top:10px;"><span class="create-public">加载中...</span></div>
+    <div id="libItems" style="margin-top:8px;"></div>
+  </section>
+</main>
+
+<div class="create-modal" id="keyModal">
+  <div class="create-modal-card">
+    <h2>自定义 API Key</h2>
+    <div class="create-note">Key 会使用 AES-256-GCM 加密后保存在云端，仅用于代你请求所填写的 API 地址，不会返回给其他用户，也不会出现在页面源码中。请只使用可信的 OpenAI 兼容服务。</div>
+    <div class="create-field" style="margin-top:10px;"><label>Base URL</label><input id="keyBaseUrl" placeholder="https://api.openai.com/v1"></div>
+    <div class="create-field"><label>模型名称</label><input id="keyModel" placeholder="gpt-4o-mini"></div>
+    <div class="create-field"><label>API Key</label><input id="keyValue" type="password" autocomplete="new-password" placeholder="sk-..."></div>
+    <div class="create-actions"><button class="create-btn primary" id="saveKeyBtn" type="button">保存</button><button class="create-btn danger" id="deleteKeyBtn" type="button">删除已保存 Key</button><button class="create-btn" id="closeKeyBtn" type="button">关闭</button></div>
+    <div class="create-status" id="keyStatus"></div>
+  </div>
+</div>
+
+<div class="create-modal" id="editModal">
+  <div class="create-modal-card" style="width:min(900px,96vw);">
+    <h2>手动修改 HTML</h2>
+    <textarea id="editHtmlArea" spellcheck="false"></textarea>
+    <div class="create-actions" style="margin-top:8px;"><button class="create-btn primary" id="applyEditBtn" type="button">应用并预览</button><button class="create-btn" id="closeEditBtn" type="button">取消</button></div>
+  </div>
+</div>
+
+<div class="create-modal" id="saveModal">
+  <div class="create-modal-card">
+    <h2>保存到作品库</h2>
+    <div class="create-field"><label>作品名称</label><input id="saveTitle" maxlength="80"></div>
+    <div class="create-field"><label>作品描述</label><input id="saveDescription" maxlength="200"></div>
+    <div class="create-field"><label>选择作品库</label><select id="saveLibrary"></select></div>
+    <div class="create-field"><label>或者新建作品库</label><div style="display:flex;gap:6px;"><input id="newLibName" placeholder="新作品库名称"><select id="newLibPrivacy" style="width:100px;"><option value="private">私密</option><option value="public">公开</option></select></div></div>
+    <div class="create-actions"><button class="create-btn primary" id="confirmSaveBtn" type="button">保存</button><button class="create-btn" id="closeSaveBtn" type="button">取消</button></div>
+    <div class="create-status" id="saveModalStatus"></div>
+  </div>
+</div>
+
+<script src="/script.js"></script>
+<script src="/dialog.js"></script>
+<script>
+(function () {
+  const token = localStorage.getItem('greenbox_token');
+  const $ = (id) => document.getElementById(id);
+  let currentHtml = '';
+  let currentItemId = null;
+  let currentLibraries = [];
+  let currentItems = [];
+  let statusData = null;
+
+  if (!token) {
+    setTimeout(() => { location.href = '/login.html?redirect=/create.html'; }, 300);
+  }
+
+  function toast(text, type) {
+    if (typeof showToast === 'function') return showToast(text, type || 'info');
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:8px 14px;border-radius:20px;z-index:9999;font-size:13px;';
+    document.body.appendChild(el); setTimeout(() => el.remove(), 2500);
+  }
+  async function api(url, opts) {
+    const options = opts || {};
+    options.headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {}, { Authorization: 'Bearer ' + token });
+    const res = await fetch(url, options);
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) throw new Error((data && data.error) || '请求失败');
+    return data;
+  }
+  function options() {
+    return {
+      kind: $('optKind').value,
+      orientation: $('optOrientation').value,
+      theme: $('optTheme').value,
+      device: $('optDevice').value,
+      difficulty: $('optDifficulty').value,
+      language: $('optLanguage').value,
+      sound: $('optSound').checked,
+      touch: $('optTouch').checked,
+      fullscreen: $('optFullscreen').checked,
+      offline: $('optOffline').checked,
+      save: $('optSave').checked,
+    };
+  }
+  function renderPreview(html) {
+    currentHtml = html || '';
+    const frame = $('createFrame');
+    if (!html) {
+      frame.style.display = 'none';
+      $('previewEmpty').style.display = 'flex';
+      $('openPreviewBtn').disabled = true; $('editHtmlBtn').disabled = true; $('saveItemBtn').disabled = true; $('publishBtn').disabled = true;
+      return;
+    }
+    frame.style.display = 'block';
+    $('previewEmpty').style.display = 'none';
+    frame.srcdoc = html;
+    $('openPreviewBtn').disabled = false; $('editHtmlBtn').disabled = false; $('saveItemBtn').disabled = false; $('publishBtn').disabled = false;
+  }
+  async function loadStatus() {
+    try {
+      statusData = await api('/api/create/status');
+      const sel = $('createModel');
+      sel.innerHTML = '';
+      statusData.models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.disabled = !m.available || m.remaining <= 0;
+        opt.textContent = m.label + (m.available ? ' · 今日剩余 ' + m.remaining + '/' + m.limit : '（暂不可用）');
+        sel.appendChild(opt);
+      });
+      const first = statusData.models.find(m => m.available && m.remaining > 0);
+      if (first) sel.value = first.id;
+      $('useOwnKey').checked = false;
+      $('useOwnKey').disabled = !statusData.hasOwnKey;
+      $('createStatus').textContent = statusData.enabled ? (statusData.hasOwnKey ? '站内模型按模型次数使用；也可以切换到自己的 Key。' : '站内模型按模型次数使用，没有总次数限制。') : '创作平台暂未开放。';
+      if (!$('keyBaseUrl').value) $('keyBaseUrl').value = (statusData.ownKey && statusData.ownKey.baseUrl) || 'https://api.openai.com/v1';
+      if (!$('keyModel').value) $('keyModel').value = (statusData.ownKey && statusData.ownKey.model) || 'gpt-4o-mini';
+      $('keyStatus').textContent = statusData.hasOwnKey ? '已保存自定义 Key，可随时替换或删除。' : '还没有保存自定义 Key。';
+    } catch (e) { $('createStatus').textContent = e.message; }
+  }
+  $('generateBtn').addEventListener('click', async () => {
+    const prompt = $('createPrompt').value.trim();
+    if (prompt.length < 4) { toast('请把需求写得更具体一点', 'error'); return; }
+    const btn = $('generateBtn'); btn.disabled = true; btn.textContent = '生成中...';
+    $('createStatus').textContent = 'AI 正在生成，可能需要几十秒...';
+    try {
+      const data = await api('/api/create/generate', { method: 'POST', body: JSON.stringify({ prompt, options: options(), kind: $('optKind').value, model: $('createModel').value, useOwnKey: $('useOwnKey').checked }) });
+      renderPreview(data.html);
+      currentItemId = null;
+      $('createStatus').textContent = '生成完成 · 模型：' + data.model.label + (data.remaining !== null && data.remaining !== undefined ? ' · 今日剩余 ' + data.remaining + ' 次' : '');
+      $('saveStatus').textContent = '';
+      await loadStatus();
+    } catch (e) { $('createStatus').textContent = e.message; toast(e.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = '生成作品'; }
+  });
+  $('clearBtn').addEventListener('click', () => { $('createPrompt').value = ''; renderPreview(''); $('saveStatus').textContent = ''; });
+  $('openPreviewBtn').addEventListener('click', () => {
+    if (!currentHtml) return;
+    const blob = new Blob([currentHtml], { type: 'text/html' });
+    window.open(URL.createObjectURL(blob), '_blank', 'noopener');
+  });
+  $('editHtmlBtn').addEventListener('click', () => { $('editHtmlArea').value = currentHtml; $('editModal').classList.add('show'); });
+  $('closeEditBtn').addEventListener('click', () => $('editModal').classList.remove('show'));
+  $('applyEditBtn').addEventListener('click', () => {
+    const html = $('editHtmlArea').value.trim();
+    if (!html) return toast('HTML 不能为空', 'error');
+    currentHtml = html; renderPreview(html); $('editModal').classList.remove('show');
+    toast('已应用修改', 'success');
+  });
+
+  async function loadLibraries() {
+    try {
+      currentLibraries = await api('/api/create/libraries');
+      const box = $('libList');
+      if (!currentLibraries.length) { box.innerHTML = '<span class="create-public">还没有作品库，点击右上角新建。</span>'; }
+      else {
+        box.innerHTML = currentLibraries.map(l => '<div class="lib-item" data-lib="' + l.id + '"><span class="lib-name">' + esc(l.name) + '</span><span class="lib-badge ' + (l.privacy === 'public' ? '' : 'private') + '">' + (l.privacy === 'public' ? '公开' : '私密') + '</span><span style="color:var(--muted);font-size:.7rem;">' + (l.privacy === 'public' ? '可被他人查看' : '仅自己可见') + '</span></div>').join('');
+        box.querySelectorAll('[data-lib]').forEach(el => el.addEventListener('click', () => loadLibraryItems(el.dataset.lib)));
+      }
+      const sel = $('saveLibrary');
+      sel.innerHTML = currentLibraries.map(l => '<option value="' + l.id + '">' + esc(l.name) + ' · ' + (l.privacy === 'public' ? '公开' : '私密') + '</option>').join('');
+    } catch (e) { $('libList').innerHTML = '<span class="create-public">' + esc(e.message) + '</span>'; }
+  }
+  async function loadLibraryItems(id) {
+    try {
+      const data = await api('/api/create/libraries/' + encodeURIComponent(id) + '/items');
+      const box = $('libItems');
+      box.innerHTML = '<div style="font-size:.78rem;font-weight:700;margin:8px 0 4px;">' + esc(data.library.name) + '</div>' + (data.items.length ? '' : '<span class="create-public">这个作品库还是空的</span>');
+      data.items.forEach(item => {
+        const div = document.createElement('div'); div.className = 'create-item';
+        div.innerHTML = '<div class="ci-top"><span class="ci-title">' + esc(item.title) + '</span><span class="lib-badge" style="font-size:.65rem;">' + (item.kind === 'game' ? '游戏' : '工具') + '</span></div><div class="ci-actions"><button type="button" data-open="' + item.id + '">打开</button><button type="button" data-edit="' + item.id + '">编辑</button><button type="button" data-publish="' + item.id + '">上传</button><button type="button" data-del="' + item.id + '">删除</button></div>';
+        box.appendChild(div);
+      });
+      box.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openItem(b.dataset.open)));
+      box.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => editItem(b.dataset.edit)));
+      box.querySelectorAll('[data-publish]').forEach(b => b.addEventListener('click', () => publishItem(b.dataset.publish)));
+      box.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+        if (!(await gbConfirm('确定删除这个作品吗？', { title: '删除作品', danger: true, okText: '删除' }))) return;
+        try { await api('/api/create/items/' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); toast('已删除', 'success'); loadLibraryItems(id); } catch (e) { toast(e.message, 'error'); }
+      }));
+    } catch (e) { $('libItems').innerHTML = '<span class="create-public">' + esc(e.message) + '</span>'; }
+  }
+  async function openItem(id) {
+    try {
+      const data = await api('/api/create/items/' + encodeURIComponent(id));
+      currentHtml = data.item.html; currentItemId = data.item.id; renderPreview(currentHtml);
+      $('saveStatus').textContent = '已打开：' + data.item.title;
+      $('saveTitle').value = data.item.title; $('saveDescription').value = data.item.description || '';
+      toast('作品已载入预览', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  async function editItem(id) {
+    try {
+      const data = await api('/api/create/items/' + encodeURIComponent(id));
+      currentHtml = data.item.html; currentItemId = data.item.id; renderPreview(currentHtml);
+      $('editHtmlArea').value = currentHtml; $('editModal').classList.add('show');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  async function publishItem(id) {
+    if (!(await gbConfirm('作品会先经过 AI 安全审核，审核通过后立即上线，不再人工审核。继续？', { title: '上传作品', okText: '开始审核' }))) return;
+    try {
+      const data = await api('/api/create/items/' + encodeURIComponent(id) + '/publish', { method: 'POST' });
+      toast('已通过 AI 审核并上线', 'success');
+      $('saveStatus').innerHTML = '已发布：<a href="' + data.url + '" target="_blank">' + data.url + '</a>';
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  $('newLibBtn').addEventListener('click', async () => {
+    const name = await gbPrompt('作品库名称：', '', { title: '新建作品库' });
+    if (!name || !name.trim()) return;
+    const privacy = await gbPrompt('输入 public 表示公开，其他内容为私密：', 'private', { title: '作品库权限' });
+    if (privacy === null) return;
+    try { await api('/api/create/libraries', { method: 'POST', body: JSON.stringify({ name: name.trim(), privacy: privacy.trim() === 'public' ? 'public' : 'private' }) }); toast('作品库已创建', 'success'); loadLibraries(); }
+    catch (e) { toast(e.message, 'error'); }
+  });
+  $('refreshLibsBtn').addEventListener('click', loadLibraries);
+  function openSave() {
+    if (!currentHtml) return;
+    $('saveTitle').value = $('saveTitle').value || ($('createPrompt').value.trim().slice(0, 40) || 'AI 创作');
+    $('saveModal').classList.add('show');
+    loadLibraries();
+  }
+  $('saveItemBtn').addEventListener('click', openSave);
+  $('closeSaveBtn').addEventListener('click', () => $('saveModal').classList.remove('show'));
+  $('confirmSaveBtn').addEventListener('click', async () => {
+    const title = $('saveTitle').value.trim();
+    if (!title) return toast('请填写作品名称', 'error');
+    let libId = $('saveLibrary').value;
+    if ($('newLibName').value.trim()) {
+      try {
+        const lib = await api('/api/create/libraries', { method: 'POST', body: JSON.stringify({ name: $('newLibName').value.trim(), privacy: $('newLibPrivacy').value }) });
+        libId = lib.library.id; $('newLibName').value = ''; await loadLibraries();
+      } catch (e) { $('saveModalStatus').textContent = e.message; return; }
+    }
+    if (!libId) return toast('请先新建作品库', 'error');
+    try {
+      if (currentItemId) {
+        await api('/api/create/items/' + encodeURIComponent(currentItemId), { method: 'PUT', body: JSON.stringify({ title, description: $('saveDescription').value, html: currentHtml }) });
+        toast('作品已更新', 'success');
+      } else {
+        const data = await api('/api/create/items', { method: 'POST', body: JSON.stringify({ libraryId: libId, title, description: $('saveDescription').value, html: currentHtml, kind: $('optKind').value, options: options() }) });
+        currentItemId = data.item.id; toast('已保存到作品库', 'success');
+      }
+      $('saveModal').classList.remove('show'); $('saveStatus').textContent = '已保存到作品库'; loadLibraries();
+    } catch (e) { $('saveModalStatus').textContent = e.message; }
+  });
+
+  $('ownKeyBtn').addEventListener('click', () => $('keyModal').classList.add('show'));
+  $('closeKeyBtn').addEventListener('click', () => $('keyModal').classList.remove('show'));
+  $('saveKeyBtn').addEventListener('click', async () => {
+    try {
+      await api('/api/create/key', { method: 'PUT', body: JSON.stringify({ apiKey: $('keyValue').value.trim(), baseUrl: $('keyBaseUrl').value.trim(), model: $('keyModel').value.trim() }) });
+      $('keyValue').value = ''; $('keyStatus').textContent = '已加密保存，不会显示完整 Key。'; toast('Key 已保存', 'success'); loadStatus();
+    } catch (e) { $('keyStatus').textContent = e.message; }
+  });
+  $('deleteKeyBtn').addEventListener('click', async () => {
+    if (!(await gbConfirm('删除云端保存的自定义 Key？', { title: '删除 API Key', danger: true, okText: '删除' }))) return;
+    try { await api('/api/create/key', { method: 'DELETE' }); $('keyStatus').textContent = '已删除。'; toast('已删除', 'success'); loadStatus(); } catch (e) { toast(e.message, 'error'); }
+  });
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  loadStatus(); loadLibraries();
+})();
+</script>
+</body>
+</html>

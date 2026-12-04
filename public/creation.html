@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>作品预览 - GreenBox</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>
+(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();
+</script>
+<style>
+  .creation-wrap { max-width: 1100px; margin: 1.5rem auto 3rem; padding: 0 1rem; }
+  .creation-head { display:flex; justify-content:space-between; gap:12px; align-items:flex-end; flex-wrap:wrap; margin-bottom:10px; }
+  .creation-head h1 { margin:0; font-size:1.35rem; }
+  .creation-head p { margin:4px 0 0; color:var(--muted); font-size:.82rem; }
+  .creation-frame { width:100%; height:min(72vh,720px); min-height:360px; border:1px solid var(--border); border-radius:14px; background:#fff; display:block; }
+  .creation-empty { padding:3rem 1rem; text-align:center; color:var(--muted); border:1px dashed var(--border); border-radius:14px; }
+  .creation-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <div class="container">
+    <a href="index.html" class="logo">GreenBox</a>
+    <ul class="nav-links">
+      <li><a href="index.html">首页</a></li>
+      <li><a href="tools.html">工具</a></li>
+      <li><a href="changelog.html">更新日志</a></li>
+      <li><a href="forum.html">论坛</a></li>
+      <li><a href="messages.html">消息</a></li>
+      <li><a href="resources.html">资源中心</a></li>
+      <li id="profile-nav"><a href="/profile.html">个人中心</a></li>
+      <li id="other-nav"><a href="/other.html">其它</a></li>
+    </ul>
+    <div class="navbar-right">
+      <button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
+      <div class="user-area" id="userArea"></div>
+    </div>
+  </div>
+</nav>
+
+<main class="creation-wrap">
+  <div class="creation-head">
+    <div><h1 id="itemTitle">作品预览</h1><p id="itemDesc"></p></div>
+    <div class="creation-actions">
+      <a class="btn-outline" href="/create.html" style="text-decoration:none;font-size:13px;">去创作平台</a>
+      <button class="btn-outline" id="publishBtn" type="button" style="display:none;">上传为工具/游戏</button>
+    </div>
+  </div>
+  <div class="creation-empty" id="empty">加载中...</div>
+  <iframe class="creation-frame" id="frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" style="display:none;" title="作品"></iframe>
+  <div id="status" style="font-size:13px;color:var(--muted);margin-top:8px;"></div>
+</main>
+
+<script src="/script.js"></script>
+<script src="/dialog.js"></script>
+<script>
+(function () {
+  const token = localStorage.getItem('greenbox_token') || '';
+  const id = new URLSearchParams(location.search).get('id') || '';
+  const $ = (x) => document.getElementById(x);
+  async function load() {
+    if (!id) { $('empty').textContent = '缺少作品 ID'; return; }
+    try {
+      const res = await fetch('/api/create/items/' + encodeURIComponent(id), { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '加载失败');
+      $('itemTitle').textContent = data.item.title || '作品预览';
+      $('itemDesc').textContent = data.item.description || '';
+      $('empty').style.display = 'none';
+      $('frame').style.display = 'block';
+      $('frame').srcdoc = data.item.html;
+      if (token && data.library && data.library.username) {
+        const me = await fetch('/api/user/me', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.ok ? r.json() : null).catch(() => null);
+        if (me && me.username === data.library.username) $('publishBtn').style.display = 'inline-block';
+      }
+      $('publishBtn').onclick = async function () {
+        if (!(await gbConfirm('作品会经过 AI 安全审核，通过后立即上线。继续？', { title: '上传作品', okText: '开始审核' }))) return;
+        $('status').textContent = '审核中...';
+        try {
+          const r = await fetch('/api/create/items/' + encodeURIComponent(id) + '/publish', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.error || '审核未通过');
+          $('status').innerHTML = '已发布：<a href="' + d.url + '" target="_blank">' + d.url + '</a>';
+        } catch (e) { $('status').textContent = e.message; }
+      };
+    } catch (e) { $('empty').textContent = e.message; }
+  }
+  load();
+})();
+</script>
+</body>
+</html>

@@ -629,6 +629,7 @@
       <button class="tab-btn" data-tab="storage">存储</button>
       <button class="tab-btn" data-tab="rooms">房间管理</button>
       <button class="tab-btn" data-tab="chat">AI 助手</button>
+      <button class="tab-btn" data-tab="create">创作平台</button>
       <button class="tab-btn" data-tab="notify">通知管理</button>
       <button class="tab-btn" data-tab="feedback">反馈</button>
       <button class="tab-btn" data-tab="review">审核</button>
@@ -938,6 +939,28 @@
     </div>
 
     <!-- 通知管理 -->
+    <div id="tab-create" class="tab-content">
+      <div class="card">
+        <h2>AI 创作平台</h2>
+        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">每个模型单独设置每日使用次数和最大输出长度，不设置用户总次数限制。次数为 0 表示该模型不可用于创作。</p>
+        <label style="display:flex;align-items:center;gap:8px;margin:0.8rem 0;font-size:0.86rem;"><input type="checkbox" id="create-enabled" checked> 开放创作平台</label>
+        <div class="cfg-field" style="margin-bottom:1rem;">
+          <label>创作系统提示词</label>
+          <textarea id="create-system-prompt" rows="4" style="width:100%;padding:0.6rem;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;"></textarea>
+        </div>
+        <div id="create-model-table" style="overflow:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:0.84rem;min-width:620px;">
+            <thead><tr style="text-align:left;color:#64748b;"><th style="padding:6px;">模型</th><th style="padding:6px;">每日次数</th><th style="padding:6px;">最大输出 Token</th><th style="padding:6px;">状态</th></tr></thead>
+            <tbody id="create-model-rows"></tbody>
+          </table>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:1rem;">
+          <button class="btn btn-primary" type="button" id="create-save-config" onclick="saveCreateConfig()">保存设置</button>
+          <span id="create-config-status" style="font-size:0.82rem;color:#64748b;"></span>
+        </div>
+      </div>
+    </div>
+
     <div id="tab-notify" class="tab-content">
       <div class="card">
         <h2>发送新通知</h2>
@@ -1261,6 +1284,7 @@ let allUsers = [];
     loadDashboardStats();
     loadBackupStatus();
     loadChatLimits(); loadChatConfig();
+    loadCreateConfig();
     loadAdminNotifications();
     loadAdminFeedback();
     loadToolReviews();
@@ -1302,6 +1326,7 @@ function setupTabs() {
       if (tabId === 'rooms') { loadAdminRooms(); updateRoomCount(); }
       if (tabId === 'files') { loadFiles(); loadTrash(); }
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
+      if (tabId === 'create') { loadCreateConfig(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
     });
   });
@@ -1943,6 +1968,42 @@ window.closeRoom = async function(roomId) {
 // ============================================================
 //  AI 助手 - 配置管理
 // ============================================================
+async function loadCreateConfig() {
+  try {
+    const res = await fetch('/api/admin/create/config', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!res.ok) throw new Error('加载失败');
+    const cfg = await res.json();
+    document.getElementById('create-enabled').checked = cfg.enabled !== false;
+    document.getElementById('create-system-prompt').value = cfg.systemPrompt || '';
+    const rows = document.getElementById('create-model-rows');
+    rows.innerHTML = (cfg.models || []).map(m => `<tr style="border-top:1px solid #f1f5f9;">
+      <td style="padding:7px 6px;">${escapeHtmlAdmin(m.label)}${m.available ? '' : ' <span style="color:#94a3b8;font-size:11px;">未配置</span>'}</td>
+      <td style="padding:7px 6px;"><input type="number" min="0" max="10000" value="${Number(m.limit) || 0}" data-create-limit="${escapeHtmlAdmin(m.id)}" style="width:90px;padding:4px 5px;border:1px solid #cbd5e1;border-radius:6px;"></td>
+      <td style="padding:7px 6px;"><input type="number" min="512" max="32000" value="${Number(m.maxTokens) || 8000}" data-create-max="${escapeHtmlAdmin(m.id)}" style="width:100px;padding:4px 5px;border:1px solid #cbd5e1;border-radius:6px;"></td>
+      <td style="padding:7px 6px;color:${m.available ? '#16a34a' : '#94a3b8'};">${m.available ? '可用' : '不可用'}</td>
+    </tr>`).join('');
+    document.getElementById('create-config-status').textContent = '';
+  } catch (e) { document.getElementById('create-config-status').textContent = e.message; }
+}
+
+window.saveCreateConfig = async function() {
+  const status = document.getElementById('create-config-status');
+  status.textContent = '保存中...';
+  const modelLimits = {}, modelMaxTokens = {};
+  document.querySelectorAll('[data-create-limit]').forEach(el => { modelLimits[el.dataset.createLimit] = parseInt(el.value, 10) || 0; });
+  document.querySelectorAll('[data-create-max]').forEach(el => { modelMaxTokens[el.dataset.createMax] = parseInt(el.value, 10) || 8000; });
+  try {
+    const res = await fetch('/api/admin/create/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ enabled: document.getElementById('create-enabled').checked, systemPrompt: document.getElementById('create-system-prompt').value, modelLimits, modelMaxTokens })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    status.textContent = '已保存'; showToast('创作平台设置已保存', 'success');
+  } catch (e) { status.textContent = e.message; showToast(e.message, 'error'); }
+};
+
 async function loadChatConfig() {
   try {
     const res = await fetch('/api/admin/chat/config', {
@@ -2769,7 +2830,7 @@ async function applyAdminTabPermissions() {
     if (data.super || (data.permissions || []).includes('*')) return;
     const map = {
       tools: 'tools', review: 'review', changelog: 'changelog', users: 'users',
-      files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat',
+      files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings',
       notify: 'notify', feedback: 'feedback', moderation: 'moderation',
       backup: 'backup', security: 'security', settings: 'settings', admins: 'security'
     };

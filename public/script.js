@@ -1078,3 +1078,127 @@ const THEME_ICON = {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+// ===== 全站侧边栏与首次使用引导 =====
+(function () {
+  if (document.getElementById('gb-sidebar')) return;
+  var TOUR_KEY = 'gb_sidebar_tour_seen_v1';
+  var steps = [
+    { href: '/games.html', icon: 'spark', title: '游戏中心', desc: '五子棋、在线对战和更多小游戏都集中在这里。' },
+    { href: '/notifications.html', icon: 'bell', title: '通知中心', desc: '查看系统通知、回复、审核结果和互动消息。' },
+    { href: '/feedback.html', icon: 'chat', title: '意见反馈', desc: '遇到问题或想要新功能，可以直接告诉我们。' },
+    { href: '/create.html', icon: 'edit', title: '创作平台', desc: '用一句话描述需求，让 AI 生成属于你的小工具或小游戏。' }
+  ];
+  function icon(name) {
+    return '<svg class="ico" aria-hidden="true"><use href="/icons.svg#' + name + '"/></svg>';
+  }
+  var toggle = document.createElement('button');
+  toggle.id = 'gb-sidebar-toggle';
+  toggle.type = 'button';
+  toggle.setAttribute('aria-label', '打开快捷侧边栏');
+  toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  var overlay = document.createElement('div');
+  overlay.id = 'gb-sidebar-overlay';
+
+  var sidebar = document.createElement('aside');
+  sidebar.id = 'gb-sidebar';
+  sidebar.setAttribute('aria-label', '快捷侧边栏');
+  sidebar.innerHTML = '<div class="gb-sidebar-head"><strong>快捷导航</strong><button class="gb-sidebar-close" type="button" aria-label="关闭侧边栏">' + icon('close') + '</button></div>'
+    + '<div class="gb-sidebar-sub">常用功能与创作入口</div>'
+    + '<nav class="gb-sidebar-nav">'
+    + '<a class="gb-sidebar-link" data-tour-step="0" href="/games.html">' + icon('spark') + '<span>游戏中心</span><small>PLAY</small></a>'
+    + '<a class="gb-sidebar-link" href="/tools.html">' + icon('tool') + '<span>工具中心</span></a>'
+    + '<a class="gb-sidebar-link" href="/resources.html">' + icon('download') + '<span>资源中心</span></a>'
+    + '<a class="gb-sidebar-link" data-tour-step="1" href="/notifications.html">' + icon('bell') + '<span>通知中心</span></a>'
+    + '<a class="gb-sidebar-link" data-tour-step="2" href="/feedback.html">' + icon('chat') + '<span>意见反馈</span></a>'
+    + '<a class="gb-sidebar-link" data-tour-step="3" href="/create.html">' + icon('edit') + '<span>AI 创作平台</span><small>NEW</small></a>'
+    + '</nav>'
+    + '<div class="gb-sidebar-foot">GreenBox 快捷入口<br>按 Esc 或点击空白处关闭</div>';
+
+  var guide = document.createElement('div');
+  guide.className = 'gb-sidebar-guide';
+  guide.innerHTML = '<div class="gb-guide-step"></div><div class="gb-guide-title"></div><div class="gb-guide-text"></div><div class="gb-guide-actions"><button type="button" data-guide="close">跳过</button><button type="button" class="primary" data-guide="next">下一步</button></div>';
+
+  document.body.appendChild(toggle);
+  document.body.appendChild(overlay);
+  document.body.appendChild(sidebar);
+  document.body.appendChild(guide);
+
+  function setOpen(open) {
+    sidebar.classList.toggle('is-open', open);
+    overlay.classList.toggle('is-open', open);
+    toggle.classList.toggle('is-open', open);
+    toggle.setAttribute('aria-label', open ? '关闭快捷侧边栏' : '打开快捷侧边栏');
+    document.body.classList.toggle('gb-sidebar-open', open);
+    if (!open) hideGuide(false);
+  }
+  function openSidebar() { setOpen(true); }
+  function closeSidebar() { setOpen(false); }
+
+  var tourIndex = 0;
+  function showGuide(i) {
+    if (i < 0 || i >= steps.length) { finishTour(); return; }
+    tourIndex = i;
+    sidebar.querySelectorAll('.gb-sidebar-link').forEach(function (a) { a.classList.remove('gb-tour-active'); });
+    var link = sidebar.querySelector('[data-tour-step="' + i + '"]');
+    if (!link) return;
+    link.classList.add('gb-tour-active');
+    guide.querySelector('.gb-guide-step').textContent = '新手引导 ' + (i + 1) + ' / ' + steps.length;
+    guide.querySelector('.gb-guide-title').textContent = steps[i].title;
+    guide.querySelector('.gb-guide-text').textContent = steps[i].desc;
+    guide.querySelector('[data-guide="next"]').textContent = i === steps.length - 1 ? '开始使用' : '下一步';
+    guide.classList.add('show');
+    var rect = link.getBoundingClientRect();
+    if (window.innerWidth > 640) {
+      guide.style.right = '312px';
+      guide.style.left = 'auto';
+      guide.style.top = Math.max(16, Math.min(window.innerHeight - 190, rect.top + rect.height / 2 - 90)) + 'px';
+    } else {
+      guide.style.right = '12px';
+      guide.style.left = '12px';
+      guide.style.top = 'auto';
+    }
+  }
+  function hideGuide(markSeen) {
+    guide.classList.remove('show');
+    sidebar.querySelectorAll('.gb-sidebar-link').forEach(function (a) { a.classList.remove('gb-tour-active'); });
+    if (markSeen) { try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {} }
+  }
+  function finishTour() {
+    hideGuide(true);
+    showToastIfPossible('新手引导完成，可以开始使用了');
+  }
+  function showToastIfPossible(text) {
+    if (typeof window.showToast === 'function') { window.showToast(text, 'success'); return; }
+    var el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:8px 14px;border-radius:20px;z-index:9999;font-size:13px;';
+    document.body.appendChild(el);
+    setTimeout(function () { el.remove(); }, 2400);
+  }
+
+  toggle.addEventListener('click', function () { setOpen(!sidebar.classList.contains('is-open')); });
+  overlay.addEventListener('click', closeSidebar);
+  sidebar.querySelector('.gb-sidebar-close').addEventListener('click', closeSidebar);
+  guide.querySelector('[data-guide="close"]').addEventListener('click', function () { hideGuide(true); });
+  guide.querySelector('[data-guide="next"]').addEventListener('click', function () {
+    if (tourIndex >= steps.length - 1) finishTour();
+    else showGuide(tourIndex + 1);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if (guide.classList.contains('show')) hideGuide(true);
+      else if (sidebar.classList.contains('is-open')) closeSidebar();
+    }
+  });
+
+  var seen = false;
+  try { seen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
+  if (!seen) {
+    setTimeout(function () {
+      openSidebar();
+      showGuide(0);
+    }, 700);
+  }
+})();

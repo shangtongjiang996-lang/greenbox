@@ -422,7 +422,15 @@
             <a class="pbtn pbtn-outline" href="/messages.html" style="text-decoration:none;">
               打开消息中心
             </a>
+            <a class="pbtn pbtn-outline" href="/create.html" style="text-decoration:none;">
+              AI 创作平台
+            </a>
           </div>
+        </div>
+
+        <div class="profile-section" id="publicWorksSection" style="display:none;">
+          <div class="profile-section-title">公开作品库</div>
+          <div id="publicWorksList" style="font-size:0.84rem;color:var(--muted);">加载中...</div>
         </div>
 
         <div class="profile-section admin-card" id="adminSection" style="display:none;padding:1.2rem;border-radius:14px;">
@@ -606,6 +614,7 @@
         document.getElementById('profileMain').style.display = 'block';
         loadStats(data.username);
         loadPrivacy();
+        loadPublicWorks(data.username);
       } catch (e) {
         console.error(e);
         document.getElementById('notLoggedIn').style.display = 'block';
@@ -636,6 +645,27 @@
           renderAvatar(username, true);
         }
       } catch (e) {}
+    }
+
+    function profileEscape(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function loadPublicWorks(username) {
+      const section = document.getElementById('publicWorksSection');
+      const box = document.getElementById('publicWorksList');
+      if (!section || !box) return;
+      try {
+        const res = await fetch('/api/create/public/' + encodeURIComponent(username));
+        const libs = await res.json();
+        if (!Array.isArray(libs) || !libs.length) { section.style.display = 'none'; return; }
+        section.style.display = 'block';
+        box.innerHTML = libs.map(lib => '<div style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:8px;">'
+          + '<div style="display:flex;align-items:center;gap:6px;"><strong>' + profileEscape(lib.name) + '</strong><span style="font-size:11px;color:#16a34a;">公开</span></div>'
+          + (lib.description ? '<div style="font-size:12px;color:var(--muted);margin-top:2px;">' + profileEscape(lib.description) + '</div>' : '')
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' + (lib.items || []).map(item => '<a href="/creation.html?id=' + encodeURIComponent(item.id) + '" style="font-size:12px;color:var(--primary-dark);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:2px 7px;">' + profileEscape(item.title) + '</a>').join('') + '</div>'
+          + '</div>').join('');
+      } catch (e) { section.style.display = 'none'; }
     }
 
     function renderProfile(data) {

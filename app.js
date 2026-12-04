@@ -225,6 +225,7 @@ app.use(compression({
 }));
 // 大体积 JSON 只放宽站点数据保存；其余接口保持小请求体。
 app.use('/api/update', bodyParser.json({ limit: '5mb' }));
+app.use('/api/create', bodyParser.json({ limit: '3mb' }));
 app.use(bodyParser.json({ limit: '256kb' }));
 app.use(express.static('public', {
   maxAge: '1h',
@@ -664,6 +665,7 @@ function adminPermissionForPath(path) {
   if (path.startsWith('/storage')) return 'storage';
   if (path.startsWith('/settings')) return 'settings';
   if (path.startsWith('/openapi')) return 'settings';
+  if (path.startsWith('/create')) return 'settings';
   if (path.startsWith('/resource')) return 'tools';
   return null;
 }
@@ -3685,6 +3687,528 @@ function getModelOutputLimit(cfg, modelId, isAdmin) {
   return Math.max(100, Math.min(32000, globalLimit));
 }
 
+// ===== AI 创作平台 =====
+const CREATE_DEFAULT_LIMIT = 5;
+const CREATE_DEFAULT_MAX_TOKENS = 8000;
+const CREATE_OPTION_KEYS = ['orientation', 'theme', 'device', 'sound', 'touch', 'fullscreen', 'difficulty', 'language', 'offline', 'save'];
+const CREATE_ALLOWED_ORIGINS = ['https://api.openai.com', 'https://openrouter.ai', 'https://api.groq.com', 'https://api.deepseek.com', 'https://api.moonshot.cn', 'https://open.bigmodel.cn'];
+
+function createDefaultConfig() {
+  const modelLimits = {};
+  const modelMaxTokens = {};
+  for (const m of AI_MODELS) {
+    modelLimits[m.id] = CREATE_DEFAULT_LIMIT;
+    modelMaxTokens[m.id] = CREATE_DEFAULT_MAX_TOKENS;
+  }
+  return {
+    enabled: true,
+    modelLimits,
+    modelMaxTokens,
+    temperature: 0.6,
+    systemPrompt: '你是 GreenBox 的 HTML 创作引擎。根据用户需求生成一个完整、可直接运行的单文件 HTML5 小工具或小游戏。',
+  };
+}
+
+async function getCreateConfig() {
+  const saved = await kvGet('create_config');
+  const base = createDefaultConfig();
+  if (!saved || typeof saved !== 'object') return base;
+  return {
+    ...base,
+    ...saved,
+    modelLimits: { ...base.modelLimits, ...(saved.modelLimits || {}) },
+    modelMaxTokens: { ...base.modelMaxTokens, ...(saved.modelMaxTokens || {}) },
+  };
+}
+
+async function getCreateUsage(username, modelId) {
+  return parseInt(await kvGet(`create_usage:${username}:${modelId}:${todayKey()}`) || '0', 10) || 0;
+}
+
+async function consumeCreateUsage(username, modelId) {
+  await kvIncr(`create_usage:${username}:${modelId}:${todayKey()}`, 48 * 3600);
+}
+
+function createKeySecret() {
+  const raw = process.env.CREATE_KEY_SECRET || process.env.JWT_SECRET || process.env.SESSION_SECRET || 'greenbox-create-local-key';
+  return crypto.createHash('sha256').update(String(raw)).digest();
+}
+
+function encryptCreateKey(value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', createKeySecret(), iv);
+  const encrypted = Buffer.concat([cipher.update(String(value), 'utf8'), cipher.final()]);
+  return {
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: encrypted.toString('base64'),
+  };
+}
+
+function decryptCreateKey(record) {
+  if (!record || !record.iv || !record.tag || !record.data) return '';
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', createKeySecret(), Buffer.from(record.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(record.data, 'base64')), decipher.final()]).toString('utf8');
+  } catch (e) {
+    return '';
+  }
+}
+
+function normalizeCreateBaseUrl(value) {
+  let url;
+  try { url = new URL(String(value || '').trim()); } catch (e) { return ''; }
+  if (url.protocol !== 'https:') return '';
+  if (url.username || url.password) return '';
+  const host = url.hostname.toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host.endsWith('.local')) return '';
+  if (/^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return '';
+  if (host.includes('metadata.') || host.includes('internal.')) return '';
+  url.search = '';
+  url.hash = '';
+  return url.toString().replace(/\/+$/, '');
+}
+
+async function getCreateOwnKey(username) {
+  const record = await kvGet(`create_api_key:${username}`);
+  if (!record) return null;
+  const key = decryptCreateKey(record);
+  if (!key) return null;
+  return { ...record, key };
+}
+
+async function callOpenAICompatible(baseUrl, apiKey, model, messages, maxTokens) {
+  const response = await fetch(baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + apiKey,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.6,
+      max_tokens: maxTokens,
+      stream: false,
+    }),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error('上游 HTTP ' + response.status + '：' + text.slice(0, 160));
+  let json;
+  try { json = JSON.parse(text); } catch (e) { throw new Error('上游返回不是有效 JSON'); }
+  const content = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+  if (!content) throw new Error('上游没有返回内容');
+  return String(content);
+}
+
+function parseModelOutput(text) {
+  let out = String(text || '').trim();
+  const fence = out.match(/```(?:html|HTML)?\s*([\s\S]*?)```/);
+  if (fence) out = fence[1].trim();
+  const start = out.search(/<!DOCTYPE html>|<html[\s>]/i);
+  if (start > 0) out = out.slice(start);
+  const end = out.toLowerCase().lastIndexOf('</html>');
+  if (end >= 0) out = out.slice(0, end + 7);
+  if (!out || out.length < 80) throw new Error('AI 没有生成完整的 HTML');
+  return out;
+}
+
+async function callSiteCreateModel(spec, messages, maxTokens) {
+  const attempt = await fetchChatProvider(spec, messages, { temperature: 0.6 }, maxTokens);
+  const response = attempt.response;
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error('模型 HTTP ' + response.status + '：' + text.slice(0, 160));
+  }
+  const contentType = response.headers.get('content-type') || '';
+  const text = await response.text();
+  if (!contentType.includes('text/event-stream')) {
+    try {
+      const json = JSON.parse(text);
+      return json.choices?.[0]?.message?.content || json.choices?.[0]?.text || '';
+    } catch (e) { return text; }
+  }
+  let out = '';
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') continue;
+    try {
+      const json = JSON.parse(data);
+      const delta = json.choices?.[0]?.delta?.content || json.choices?.[0]?.message?.content || '';
+      if (delta) out += delta;
+    } catch (e) {}
+  }
+  return out;
+}
+
+function createSystemPrompt(config, options, requirement) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const lines = [
+    config.systemPrompt || '你是 GreenBox 的 HTML 创作引擎。',
+    '只输出一个完整、可直接运行的单文件 HTML5 页面，不要 Markdown 代码围栏，不要解释。',
+    '必须包含 <!DOCTYPE html>、<html>、<head>、<body> 和 </html>。',
+    '可以使用原生 CSS/JavaScript，不要依赖需要构建的框架。',
+    '不要访问 GreenBox 的登录 token、cookie、后台接口或 /api 接口。',
+    '不要包含 iframe、外链跳转到站外登录页、eval。',
+    '界面要精致、响应式、可直接使用。',
+    '',
+    '用户需求：' + requirement,
+    '生成选项：',
+    '- 类型：' + (opts.kind === 'game' ? '小游戏' : '小工具'),
+    '- 屏幕方向：' + (opts.orientation === 'portrait' ? '竖屏' : opts.orientation === 'landscape' ? '横屏' : '自适应'),
+    '- 主题：' + (opts.theme === 'dark' ? '深色' : opts.theme === 'light' ? '浅色' : '跟随系统'),
+    '- 设备：' + (opts.device === 'mobile' ? '手机优先' : opts.device === 'desktop' ? '桌面优先' : '手机和桌面'),
+    '- 声音：' + (opts.sound ? '可以加入音效' : '不要自动播放声音'),
+    '- 触控：' + (opts.touch ? '支持触摸操作' : '以鼠标操作为主'),
+    '- 全屏：' + (opts.fullscreen ? '提供全屏按钮' : '不需要全屏'),
+    '- 难度：' + (opts.difficulty || '普通'),
+    '- 语言：' + (opts.language === 'en' ? 'English' : '简体中文'),
+    '- 离线：' + (opts.offline ? '所有资源内联，离线可用' : '可以使用公开 CDN'),
+    '- 保存进度：' + (opts.save ? '支持本地保存进度' : '不要求保存'),
+  ];
+  return lines.join('\n');
+}
+
+async function getCreateLibrary(username, id) {
+  const list = await kvGet(`create_libraries:${username}`) || [];
+  return list.find(x => x && x.id === id) || null;
+}
+
+function genCreateLibraryId() {
+  return 'lib_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+}
+
+function genCreateItemId() {
+  return 'ci_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+}
+
+async function getCreateItem(id) {
+  const meta = await kvGet(`create_item_meta:${id}`);
+  const html = await kvGet(`create_item_content:${id}`);
+  if (!meta || html === null) return null;
+  return { ...meta, html };
+}
+
+async function canReadCreateLibrary(library, username) {
+  if (!library) return false;
+  return library.privacy === 'public' || (username && library.username === username);
+}
+
+async function createPublishItem(item, html) {
+  const safety = quickToolSafetyCheck(html);
+  if (safety) return { published: false, error: '安全校验未通过：' + safety };
+  const review = await reviewToolWithAI(html, { name: item.title, description: item.description });
+  if (review.pass !== true) {
+    return { published: false, error: review.pass === false ? ('AI 审核未通过：' + (review.reason || '内容不符合要求')) : 'AI 审核暂不可用，请稍后重试' };
+  }
+  const toolId = 'ai' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+  await kvPut(`tool_content:${toolId}`, html);
+  await mutateSiteData(data => {
+    data.tools.push({
+      name: String(item.title || 'AI 创作').slice(0, 60),
+      icon: item.kind === 'game' ? '/icons.svg#spark' : '/icons.svg#tool',
+      description: String(item.description || 'AI 创作的小工具').slice(0, 200),
+      category: item.kind === 'game' ? 'game' : 'other',
+      isGame: item.kind === 'game',
+      url: `/tool/${toolId}`,
+    });
+  });
+  return { published: true, toolId };
+}
+
+async function getPublicCreateLibraries(username) {
+  const list = await kvGet(`create_libraries:${username}`) || [];
+  return (Array.isArray(list) ? list : []).filter(x => x && x.privacy === 'public');
+}
+
+app.get('/api/create/status', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const config = await getCreateConfig();
+  const key = await kvGet(`create_api_key:${session.username}`);
+  const models = await Promise.all(AI_MODELS.map(async (m) => {
+    const limit = Number(config.modelLimits[m.id] ?? CREATE_DEFAULT_LIMIT);
+    const used = await getCreateUsage(session.username, m.id);
+    return {
+      id: m.id, label: m.label, provider: AI_PROVIDERS[m.provider]?.label || m.provider,
+      available: modelAvailable(m), disabled: !!m.disabled,
+      limit, used, remaining: Math.max(0, limit - used),
+      maxTokens: Number(config.modelMaxTokens[m.id] ?? CREATE_DEFAULT_MAX_TOKENS),
+    };
+  }));
+  res.json({
+    enabled: config.enabled !== false,
+    models,
+    hasOwnKey: !!key,
+    ownKey: key ? { baseUrl: key.baseUrl, model: key.model, updatedAt: key.updatedAt } : null,
+    options: {
+      orientations: [{ id: 'landscape', label: '横屏' }, { id: 'portrait', label: '竖屏' }, { id: 'auto', label: '自适应' }],
+      themes: [{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'auto', label: '跟随系统' }],
+    },
+  });
+});
+
+app.get('/api/create/key', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const record = await kvGet(`create_api_key:${session.username}`);
+  res.json({
+    hasKey: !!record,
+    baseUrl: record ? record.baseUrl : '',
+    model: record ? record.model : '',
+    updatedAt: record ? record.updatedAt : null,
+  });
+});
+
+app.put('/api/create/key', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const apiKey = String((req.body && req.body.apiKey) || '').trim();
+  if (apiKey.length < 10 || apiKey.length > 400) return res.status(400).json({ error: 'API Key 长度不正确' });
+  const baseUrl = normalizeCreateBaseUrl(req.body && req.body.baseUrl);
+  if (!baseUrl) return res.status(400).json({ error: 'Base URL 必须是允许的 HTTPS OpenAI 兼容地址' });
+  const model = String((req.body && req.body.model) || '').replace(/[<>]/g, '').trim().slice(0, 120);
+  if (!model) return res.status(400).json({ error: '请填写模型名称' });
+  await kvPut(`create_api_key:${session.username}`, {
+    baseUrl, model, encrypted: encryptCreateKey(apiKey), updatedAt: Date.now(),
+  });
+  res.json({ success: true, baseUrl, model });
+});
+
+app.delete('/api/create/key', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  await kvDelete(`create_api_key:${session.username}`);
+  res.json({ success: true });
+});
+
+app.post('/api/create/generate', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const moderationBlock = await checkModeration(session.username, 'tool');
+  if (moderationBlock) return res.status(403).json({ error: moderationBlock });
+  const config = await getCreateConfig();
+  if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
+  const body = req.body || {};
+  const requirement = String(body.prompt || '').replace(/[<>]/g, '').trim().slice(0, 4000);
+  if (requirement.length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
+  const options = {};
+  if (body.options && typeof body.options === 'object') {
+    for (const key of CREATE_OPTION_KEYS) {
+      if (body.options[key] !== undefined) options[key] = body.options[key];
+    }
+  }
+  options.kind = body.kind === 'game' ? 'game' : 'tool';
+  const useOwnKey = body.useOwnKey === true;
+  let html = '';
+  let usedModel = null;
+  let via = 'site';
+  try {
+    if (useOwnKey) {
+      const own = await getCreateOwnKey(session.username);
+      if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key' });
+      const messages = [{ role: 'system', content: createSystemPrompt(config, options, requirement) }];
+      const text = await callOpenAICompatible(own.baseUrl, own.key, own.model, messages, 8000);
+      html = parseModelOutput(text);
+      usedModel = { id: 'own', label: own.model, maxTokens: 8000 };
+      via = 'own';
+    } else {
+      const requested = String(body.model || '').trim();
+      const spec = requested ? AI_MODELS.find(m => m.id === requested || m.model === requested) : AI_MODELS.find(m => modelAvailable(m) && Number(config.modelLimits[m.id] ?? CREATE_DEFAULT_LIMIT) > 0);
+      if (!spec) return res.status(400).json({ error: '请选择可用模型' });
+      if (!modelAvailable(spec)) return res.status(503).json({ error: `模型“${spec.label}”暂不可用` });
+      const limit = Number(config.modelLimits[spec.id] ?? CREATE_DEFAULT_LIMIT);
+      const used = await getCreateUsage(session.username, spec.id);
+      if (limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
+      if (used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
+      const maxTokens = Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
+      const messages = [{ role: 'system', content: createSystemPrompt(config, options, requirement) }];
+      const text = await callSiteCreateModel(spec, messages, maxTokens);
+      html = parseModelOutput(text);
+      await consumeCreateUsage(session.username, spec.id);
+      usedModel = { id: spec.id, label: spec.label, maxTokens };
+    }
+    await writeAudit(session.username, 'create:generate', usedModel.id, requirement.slice(0, 80));
+    const remaining = via === 'own' ? null : Math.max(0, Number(config.modelLimits[usedModel.id] ?? CREATE_DEFAULT_LIMIT) - await getCreateUsage(session.username, usedModel.id));
+    res.json({ success: true, html, model: usedModel, via, remaining });
+  } catch (e) {
+    console.error('create generate error:', e.message);
+    res.status(502).json({ error: e.message || '生成失败，请稍后重试' });
+  }
+});
+
+app.get('/api/create/libraries', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await kvGet(`create_libraries:${session.username}`) || [];
+  res.json(Array.isArray(list) ? list : []);
+});
+
+app.post('/api/create/libraries', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await kvGet(`create_libraries:${session.username}`) || [];
+  if (list.length >= 30) return res.status(400).json({ error: '最多创建 30 个作品库' });
+  const name = String((req.body && req.body.name) || '').replace(/[<>]/g, '').trim().slice(0, 40);
+  if (!name) return res.status(400).json({ error: '请填写作品库名称' });
+  const privacy = req.body && req.body.privacy === 'public' ? 'public' : 'private';
+  const lib = {
+    id: genCreateLibraryId(), username: session.username, name, privacy,
+    description: String((req.body && req.body.description) || '').replace(/[<>]/g, '').trim().slice(0, 160),
+    createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  await kvPut(`create_libraries:${session.username}`, [lib, ...list]);
+  await kvPut(`create_library_meta:${lib.id}`, lib);
+  res.json({ success: true, library: lib });
+});
+
+app.put('/api/create/libraries/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await kvGet(`create_libraries:${session.username}`) || [];
+  const lib = list.find(x => x.id === req.params.id);
+  if (!lib) return res.status(404).json({ error: '作品库不存在' });
+  if (req.body.name !== undefined) lib.name = String(req.body.name).replace(/[<>]/g, '').trim().slice(0, 40) || lib.name;
+  if (req.body.description !== undefined) lib.description = String(req.body.description).replace(/[<>]/g, '').trim().slice(0, 160);
+  if (req.body.privacy !== undefined) lib.privacy = req.body.privacy === 'public' ? 'public' : 'private';
+  lib.updatedAt = Date.now();
+  await kvPut(`create_libraries:${session.username}`, list);
+  await kvPut(`create_library_meta:${lib.id}`, lib);
+  res.json({ success: true, library: lib });
+});
+
+app.delete('/api/create/libraries/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await kvGet(`create_libraries:${session.username}`) || [];
+  const lib = list.find(x => x.id === req.params.id);
+  if (!lib) return res.status(404).json({ error: '作品库不存在' });
+  const items = await kvGet(`create_library_items:${lib.id}`) || [];
+  for (const item of items) {
+    await kvDelete(`create_item_content:${item.id}`);
+    await kvDelete(`create_item_meta:${item.id}`);
+  }
+  await kvDelete(`create_library_items:${lib.id}`);
+  await kvDelete(`create_library_meta:${lib.id}`);
+  await kvPut(`create_libraries:${session.username}`, list.filter(x => x.id !== lib.id));
+  res.json({ success: true });
+});
+
+app.get('/api/create/libraries/:id/items', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  const lib = await kvGet(`create_library_meta:${req.params.id}`);
+  if (!lib) return res.status(404).json({ error: '作品库不存在' });
+  if (!(await canReadCreateLibrary(lib, session && session.username))) return res.status(403).json({ error: '这个作品库是私密的' });
+  const items = await kvGet(`create_library_items:${lib.id}`) || [];
+  res.json({ library: { ...lib, isOwner: !!(session && session.username === lib.username) }, items });
+});
+
+app.post('/api/create/items', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const libraryId = String((req.body && req.body.libraryId) || '');
+  const lib = await getCreateLibrary(session.username, libraryId);
+  if (!lib) return res.status(404).json({ error: '作品库不存在' });
+  const title = String((req.body && req.body.title) || '').replace(/[<>]/g, '').trim().slice(0, 80);
+  const html = String((req.body && req.body.html) || '');
+  if (!title) return res.status(400).json({ error: '请填写作品名称' });
+  if (!html.trim() || Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return res.status(413).json({ error: 'HTML 内容为空或超过 2MB' });
+  const id = genCreateItemId();
+  const item = {
+    id, libraryId, username: session.username, title,
+    description: String((req.body && req.body.description) || '').replace(/[<>]/g, '').trim().slice(0, 200),
+    kind: req.body.kind === 'game' ? 'game' : 'tool',
+    options: (req.body && req.body.options) || {},
+    published: false, toolId: null, createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  await kvPut(`create_item_content:${id}`, html);
+  await kvPut(`create_item_meta:${id}`, item);
+  const items = await kvGet(`create_library_items:${libraryId}`) || [];
+  await kvPut(`create_library_items:${libraryId}`, [item, ...items].slice(0, 100));
+  await mutateCreateLibrary(lib, { updatedAt: Date.now() });
+  res.json({ success: true, item });
+});
+
+async function mutateCreateLibrary(lib, patch) {
+  const next = { ...lib, ...patch };
+  await kvPut(`create_library_meta:${lib.id}`, next);
+  const list = await kvGet(`create_libraries:${lib.username}`) || [];
+  const idx = list.findIndex(x => x.id === lib.id);
+  if (idx >= 0) { list[idx] = next; await kvPut(`create_libraries:${lib.username}`, list); }
+}
+
+app.get('/api/create/items/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  const item = await getCreateItem(req.params.id);
+  if (!item) return res.status(404).json({ error: '作品不存在' });
+  const lib = await kvGet(`create_library_meta:${item.libraryId}`);
+  if (!(await canReadCreateLibrary(lib, session && session.username))) return res.status(403).json({ error: '这个作品是私密的' });
+  res.json({ item, library: lib });
+});
+
+app.put('/api/create/items/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const item = await kvGet(`create_item_meta:${req.params.id}`);
+  if (!item || item.username !== session.username) return res.status(404).json({ error: '作品不存在' });
+  if (req.body.title !== undefined) item.title = String(req.body.title).replace(/[<>]/g, '').trim().slice(0, 80) || item.title;
+  if (req.body.description !== undefined) item.description = String(req.body.description).replace(/[<>]/g, '').trim().slice(0, 200);
+  if (req.body.html !== undefined) {
+    const html = String(req.body.html);
+    if (!html.trim() || Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return res.status(413).json({ error: 'HTML 内容为空或超过 2MB' });
+    await kvPut(`create_item_content:${item.id}`, html);
+  }
+  item.updatedAt = Date.now();
+  await kvPut(`create_item_meta:${item.id}`, item);
+  const items = await kvGet(`create_library_items:${item.libraryId}`) || [];
+  const idx = items.findIndex(x => x.id === item.id);
+  if (idx >= 0) { items[idx] = item; await kvPut(`create_library_items:${item.libraryId}`, items); }
+  res.json({ success: true, item });
+});
+
+app.delete('/api/create/items/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const item = await kvGet(`create_item_meta:${req.params.id}`);
+  if (!item || item.username !== session.username) return res.status(404).json({ error: '作品不存在' });
+  await kvDelete(`create_item_content:${item.id}`);
+  await kvDelete(`create_item_meta:${item.id}`);
+  const items = await kvGet(`create_library_items:${item.libraryId}`) || [];
+  await kvPut(`create_library_items:${item.libraryId}`, items.filter(x => x.id !== item.id));
+  res.json({ success: true });
+});
+
+app.post('/api/create/items/:id/publish', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const item = await getCreateItem(req.params.id);
+  if (!item || item.username !== session.username) return res.status(404).json({ error: '作品不存在' });
+  const result = await createPublishItem(item, item.html);
+  if (!result.published) return res.status(422).json({ error: result.error || '审核未通过' });
+  item.published = true; item.toolId = result.toolId; item.updatedAt = Date.now();
+  await kvPut(`create_item_meta:${item.id}`, item);
+  const items = await kvGet(`create_library_items:${item.libraryId}`) || [];
+  const idx = items.findIndex(x => x.id === item.id);
+  if (idx >= 0) { items[idx] = item; await kvPut(`create_library_items:${item.libraryId}`, items); }
+  await pushSystemNotification(session.username, 'AI 创作已发布', `作品「${item.title}」已通过 AI 审核并上线。`, 'success', 'tool', `/tool/${result.toolId}`);
+  res.json({ success: true, toolId: result.toolId, url: `/tool/${result.toolId}` });
+});
+
+app.get('/api/create/public/:username', async (req, res) => {
+  const username = req.params.username;
+  const libs = await getPublicCreateLibraries(username);
+  const out = [];
+  for (const lib of libs) {
+    const items = await kvGet(`create_library_items:${lib.id}`) || [];
+    out.push({ ...lib, items: items.map(x => ({ id: x.id, title: x.title, description: x.description, kind: x.kind, createdAt: x.createdAt })) });
+  }
+  res.json(out);
+});
+
+
 async function getUserSessions(username) {
   const list = await kvGet(`chat_sessions:${username}`);
   return Array.isArray(list) ? list : [];
@@ -5513,6 +6037,46 @@ app.get('/api/admin/tool-upload/status', async (req, res) => {
     keyExpiresAt: key ? key.expiresAt || 0 : 0,
     maxHtml: TOOL_UPLOAD_MAX_HTML,
   });
+});
+
+app.get('/api/admin/create/config', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const config = await getCreateConfig();
+  res.json({
+    ...config,
+    models: AI_MODELS.map(m => ({
+      id: m.id,
+      label: m.label,
+      available: modelAvailable(m),
+      limit: Number(config.modelLimits[m.id] ?? CREATE_DEFAULT_LIMIT),
+      maxTokens: Number(config.modelMaxTokens[m.id] ?? CREATE_DEFAULT_MAX_TOKENS),
+    })),
+  });
+});
+
+app.put('/api/admin/create/config', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const body = req.body || {};
+  const config = await getCreateConfig();
+  if (body.enabled !== undefined) config.enabled = body.enabled === true || body.enabled === 'true';
+  if (body.modelLimits && typeof body.modelLimits === 'object') {
+    for (const m of AI_MODELS) {
+      if (body.modelLimits[m.id] === undefined) continue;
+      const n = parseInt(body.modelLimits[m.id], 10);
+      if (Number.isFinite(n)) config.modelLimits[m.id] = Math.max(0, Math.min(10000, n));
+    }
+  }
+  if (body.modelMaxTokens && typeof body.modelMaxTokens === 'object') {
+    for (const m of AI_MODELS) {
+      if (body.modelMaxTokens[m.id] === undefined) continue;
+      const n = parseInt(body.modelMaxTokens[m.id], 10);
+      if (Number.isFinite(n)) config.modelMaxTokens[m.id] = Math.max(512, Math.min(32000, n));
+    }
+  }
+  if (body.systemPrompt !== undefined) config.systemPrompt = String(body.systemPrompt).replace(/[<>]/g, '').trim().slice(0, 2000);
+  await kvPut('create_config', config);
+  try { await writeAudit((req.adminSession && req.adminSession.username) || 'admin', 'create:config', 'all', '更新创作平台设置'); } catch (e) {}
+  res.json({ success: true });
 });
 
 app.get('/api/admin/dashboard', async (req, res) => {

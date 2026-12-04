@@ -1249,3 +1249,56 @@ footer { margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--border);
 }
 .ico-lg { width: 1.6em; height: 1.6em; }
 #theme-toggle, .notif-btn { display: inline-flex; align-items: center; justify-content: center; }
+
+/* ===== 全站侧边栏 ===== */
+#gb-sidebar-toggle {
+  position: fixed; right: 0; top: 50%; transform: translateY(-50%);
+  z-index: 95; width: 34px; height: 52px; border-radius: 10px 0 0 10px;
+  border: 1px solid var(--border); border-right: none;
+  background: var(--card-bg); color: var(--primary-dark);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; box-shadow: -4px 4px 16px rgba(15,23,42,.12);
+  transition: right .28s ease, background .15s;
+}
+#gb-sidebar-toggle:hover { background: var(--primary-light); }
+#gb-sidebar-toggle svg { width: 16px; height: 16px; transition: transform .28s; }
+#gb-sidebar-toggle.is-open { right: 300px; }
+#gb-sidebar-toggle.is-open svg { transform: rotate(180deg); }
+#gb-sidebar-overlay {
+  position: fixed; inset: 0; background: rgba(15,23,42,.38); z-index: 100;
+  opacity: 0; visibility: hidden; transition: opacity .25s, visibility .25s;
+}
+#gb-sidebar-overlay.is-open { opacity: 1; visibility: visible; }
+#gb-sidebar {
+  position: fixed; top: 0; right: 0; width: 300px; max-width: 88vw; height: 100%;
+  z-index: 110; background: var(--card-bg); border-left: 1px solid var(--border);
+  box-shadow: -10px 0 40px rgba(15,23,42,.18);
+  transform: translateX(100%); transition: transform .3s cubic-bezier(.34,1.2,.64,1);
+  display: flex; flex-direction: column; padding: 18px 14px;
+}
+#gb-sidebar.is-open { transform: translateX(0); }
+.gb-sidebar-head { display:flex; align-items:center; justify-content:space-between; padding: 4px 6px 14px; border-bottom:1px solid var(--border); margin-bottom:10px; }
+.gb-sidebar-head strong { font-size: 1rem; }
+.gb-sidebar-close { border:0; background:transparent; color:var(--muted); cursor:pointer; padding:6px; border-radius:8px; }
+.gb-sidebar-close:hover { background:var(--bg-alt); color:var(--text); }
+.gb-sidebar-sub { font-size:11px; color:var(--muted); padding: 0 7px 10px; }
+.gb-sidebar-nav { display:flex; flex-direction:column; gap:4px; }
+.gb-sidebar-link { display:flex; align-items:center; gap:10px; padding:11px 10px; border-radius:10px; color:var(--text); text-decoration:none; font-weight:600; font-size:.9rem; transition:background .15s, color .15s; position:relative; }
+.gb-sidebar-link:hover { background:var(--bg-alt); color:var(--primary-dark); }
+.gb-sidebar-link .ico { width:18px; height:18px; flex-shrink:0; color:var(--primary); }
+.gb-sidebar-link small { margin-left:auto; font-size:10px; font-weight:600; color:var(--muted); }
+.gb-sidebar-link.gb-tour-active { background: var(--primary-light); color: var(--primary-dark); }
+.gb-sidebar-foot { margin-top:auto; border-top:1px solid var(--border); padding:12px 6px 4px; font-size:11px; color:var(--muted); line-height:1.6; }
+.gb-sidebar-guide { display:none; position:fixed; z-index:120; width:260px; background:var(--card-bg); border:1px solid var(--primary); border-radius:14px; padding:14px; box-shadow:0 16px 40px rgba(15,23,42,.25); }
+.gb-sidebar-guide.show { display:block; animation: gbGuideIn .2s ease; }
+@keyframes gbGuideIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+.gb-guide-step { font-size:11px; color:var(--primary-dark); font-weight:700; }
+.gb-guide-title { font-size:.95rem; font-weight:800; margin:4px 0 4px; }
+.gb-guide-text { font-size:.8rem; color:var(--muted); line-height:1.65; }
+.gb-guide-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
+.gb-guide-actions button { border:1px solid var(--border); background:var(--card-bg); color:var(--text); border-radius:8px; padding:5px 10px; font-family:inherit; font-size:.78rem; cursor:pointer; }
+.gb-guide-actions .primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+@media (max-width: 640px) {
+  #gb-sidebar-toggle.is-open { right: min(300px, 88vw); }
+  .gb-sidebar-guide { left: 12px; right: 12px; width:auto; bottom: 18px; top:auto !important; }
+}
