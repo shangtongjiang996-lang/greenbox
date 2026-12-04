@@ -2346,6 +2346,24 @@ function injectUserToolSdk(html, id) {
   const sdk = `<script>
 (function () {
   if (window.greenbox && window.greenbox.storage) return;
+  // 沙箱 iframe 没有 allow-same-origin，localStorage 会抛 SecurityError。
+  // 给旧工具提供内存版 Storage，避免整页脚本因一次读写直接崩溃。
+  try {
+    window.localStorage.getItem('__gb_probe__');
+  } catch (e) {
+    try {
+      var memoryData = {};
+      var memoryStorage = {
+        getItem: function (key) { key = String(key); return Object.prototype.hasOwnProperty.call(memoryData, key) ? memoryData[key] : null; },
+        setItem: function (key, value) { memoryData[String(key)] = String(value); },
+        removeItem: function (key) { delete memoryData[String(key)]; },
+        clear: function () { memoryData = {}; },
+        key: function (index) { return Object.keys(memoryData)[Number(index)] || null; }
+      };
+      Object.defineProperty(memoryStorage, 'length', { get: function () { return Object.keys(memoryData).length; } });
+      Object.defineProperty(window, 'localStorage', { value: memoryStorage, configurable: true });
+    } catch (e2) {}
+  }
   var seq = 0;
   var pending = {};
   function request(type, payload) {
