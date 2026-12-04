@@ -105,7 +105,7 @@ async function softDeleteTool(id, actor, reason) {
   const content = await kvGet(key);
   const prev = await kvGet(`tool_content_prev:${id}`);
   const siteData = (await kvGet('site_data')) || { tools: [], changelogs: [] };
-  const tool = Array.isArray(siteData.tools) ? siteData.tools.find(t => t && t.url === `/tool/${id}`) : null;
+  const tool = Array.isArray(siteData.tools) ? siteData.tools.find(t => t && (t.url === `/tool/${id}` || t.url === `/usertool/${id}`)) : null;
   if (!content && !tool) return false;
   const list = await readToolTrash();
   const record = {
@@ -123,7 +123,7 @@ async function softDeleteTool(id, actor, reason) {
   await kvDelete(key);
   await kvDelete(`tool_content_prev:${id}`);
   await mutateSiteData(data => {
-    data.tools = (data.tools || []).filter(t => !t || t.url !== `/tool/${id}`);
+    data.tools = (data.tools || []).filter(t => !t || (t.url !== `/tool/${id}` && t.url !== `/usertool/${id}`));
   });
   return true;
 }
@@ -137,7 +137,7 @@ async function restoreToolFromTrash(id) {
   if (item.html) await kvPut(`tool_content:${id}`, item.html);
   if (item.prevHtml) await kvPut(`tool_content_prev:${id}`, item.prevHtml);
   await mutateSiteData(data => {
-    data.tools = (data.tools || []).filter(t => !t || t.url !== `/tool/${id}`);
+    data.tools = (data.tools || []).filter(t => !t || (t.url !== `/tool/${id}` && t.url !== `/usertool/${id}`));
     if (record.tool) data.tools.push(record.tool);
   });
   await kvDelete(`tool_trash_item:${id}`);
