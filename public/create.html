@@ -226,6 +226,17 @@
   </div>
 </div>
 
+<div class="create-modal" id="fallbackModal">
+  <div class="create-modal-card" style="width:min(440px,94vw);">
+    <h2>模型额度已用完</h2>
+    <div class="create-note" id="fallbackText">当前模型暂时无法继续，是否改用 GLM-4-Flash 继续生成？</div>
+    <div class="create-actions" style="margin-top:12px;">
+      <button class="create-btn primary" id="fallbackAccept" type="button">使用 GLM-4-Flash 继续</button>
+      <button class="create-btn" id="fallbackCancel" type="button">取消</button>
+    </div>
+  </div>
+</div>
+
 <div class="create-modal" id="saveModal">
   <div class="create-modal-card">
     <h2>保存到作品库</h2>
@@ -340,7 +351,15 @@
     $('ownKeySelect').style.display = this.checked ? 'inline-block' : 'none';
   });
 
-  async function streamGenerate(mode) {
+  let fallbackState = null;
+  function showFallback(mode, data) {
+    fallbackState = { mode, model: data.fallbackModel || 'glm-4-flash', label: data.fallbackLabel || 'GLM-4-Flash' };
+    $('fallbackText').textContent = (data.error || '当前模型平台额度已用完。') + ' 是否改用 ' + (data.fallbackLabel || 'GLM-4-Flash') + ' 继续？';
+    $('fallbackModal').classList.add('show');
+    $('liveOutput').style.display = 'none';
+  }
+
+  async function streamGenerate(mode, requestedModel) {
     const prompt = (mode === 'rework' ? $('reworkPrompt') : $('createPrompt')).value.trim();
     if (prompt.length < 4) { toast(mode === 'rework' ? '请填写修改要求' : '请把需求写得更具体一点', 'error'); return; }
     if (mode === 'rework' && !currentHtml) { toast('还没有可修改的作品', 'error'); return; }
@@ -357,12 +376,13 @@
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({
           mode, prompt, baseHtml: mode === 'rework' ? currentHtml : '',
-          options: options(), kind: $('optKind').value, model: $('createModel').value,
+          options: options(), kind: $('optKind').value, model: requestedModel || $('createModel').value,
           useOwnKey: $('useOwnKey').checked, keyId: $('ownKeySelect').value || null,
         })
       });
       if (!res.ok) {
         let data = null; try { data = await res.json(); } catch (e) {}
+        if (res.status === 429 && data && data.fallbackModel) { showFallback(mode, data); return; }
         throw new Error((data && data.error) || '生成失败');
       }
       const reader = res.body.getReader();
@@ -387,6 +407,7 @@
           } else if (data.type === 'done') {
             doneData = data;
           } else if (data.type === 'error') {
+            if (data.fallbackModel) { showFallback(mode, data); return; }
             throw new Error(data.error || '生成失败');
           }
         }
@@ -572,6 +593,21 @@
 
   $('ownKeyBtn').addEventListener('click', () => $('keyModal').classList.add('show'));
   $('closeKeyBtn').addEventListener('click', () => $('keyModal').classList.remove('show'));
+  $('fallbackAccept').addEventListener('click', function () {
+    if (!fallbackState) return;
+    const state = fallbackState; fallbackState = null;
+    $('fallbackModal').classList.remove('show');
+    $('useOwnKey').checked = false;
+    $('ownKeySelect').style.display = 'none';
+    $('createModel').value = state.model;
+    $('createStatus').textContent = '已切换到 ' + state.label + '，继续生成...';
+    streamGenerate(state.mode, state.model);
+  });
+  $('fallbackCancel').addEventListener('click', function () {
+    fallbackState = null;
+    $('fallbackModal').classList.remove('show');
+    $('createStatus').textContent = '已取消切换模型。';
+  });
   $('saveKeyBtn').addEventListener('click', async () => {
     try {
       await api('/api/create/key', { method: 'POST', body: JSON.stringify({ apiKey: $('keyValue').value.trim(), baseUrl: $('keyBaseUrl').value.trim(), model: $('keyModel').value.trim(), label: $('keyLabel').value.trim() }) });

@@ -3729,6 +3729,29 @@ async function getCreateConfig() {
   };
 }
 
+async function recordPlatformQuotaAlert(source, provider, model, status, message) {
+  const now = Date.now();
+  const list = await kvGet('platform_quota_alerts') || [];
+  const recent = list.find(x => x && x.provider === provider && x.model === model && now - Number(x.createdAt || 0) < 60 * 1000);
+  const entry = {
+    id: 'pa_' + now.toString(36) + crypto.randomBytes(2).toString('hex'),
+    source: String(source || 'create').slice(0, 20),
+    provider: String(provider || 'unknown').slice(0, 40),
+    model: String(model || '').slice(0, 120),
+    status: Number(status) || 429,
+    message: String(message || '').replace(/[<>]/g, '').slice(0, 240),
+    createdAt: now,
+    count: (recent ? Number(recent.count) || 1 : 0) + 1,
+  };
+  await kvPut('platform_quota_alerts', [entry, ...list.filter(x => x && x.id !== (recent && recent.id))].slice(0, 80), { expirationTtl: 30 * 24 * 3600 });
+  return entry;
+}
+
+async function getPlatformQuotaAlerts() {
+  const list = await kvGet('platform_quota_alerts') || [];
+  return Array.isArray(list) ? list : [];
+}
+
 async function getCreateUsage(username, modelId) {
   return parseInt(await kvGet(`create_usage:${username}:${modelId}:${todayKey()}`) || '0', 10) || 0;
 }
@@ -4220,7 +4243,7 @@ app.post('/api/create/generate', async (req, res) => {
       const messages = createMessages(config, options, requirement);
       const text = await callOpenAICompatible(own.baseUrl, own.key, own.model, messages, 8000);
       html = parseModelOutput(text);
-      usedModel = { id: 'own', label: own.model, maxTokens: 8000 };
+      usedModel = { id: 'own', label: own.model, maxTokens: 8000, provider: 'custom' };
       via = 'own';
     } else {
       const requested = String(body.model || '').trim();
@@ -4230,7 +4253,11 @@ app.post('/api/create/generate', async (req, res) => {
       const limit = Number(config.modelLimits[spec.id] ?? CREATE_DEFAULT_LIMIT);
       const used = await getCreateUsage(session.username, spec.id);
       if (!isAdmin && limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
-      if (!isAdmin && used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
+      if (!isAdmin && used >= limit) {
+        const fallbackSpec = AI_MODELS.find(m => m.id === 'glm-4-flash');
+        const fallbackModel = spec.id !== 'glm-4-flash' && fallbackSpec && modelAvailable(fallbackSpec) ? 'glm-4-flash' : null;
+        return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0, code: 'MODEL_QUOTA', fallbackModel, fallbackLabel: fallbackModel ? 'GLM-4-Flash' : '' });
+      }
       const maxTokens = isAdmin ? 32000 : Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
       const messages = createMessages(config, options, requirement);
       const text = await callSiteCreateModel(spec, messages, maxTokens);
@@ -4248,6 +4275,21 @@ app.post('/api/create/generate', async (req, res) => {
     res.json({ success: true, html, title, model: usedModel, via, remaining });
   } catch (e) {
     console.error('create generate error:', e.message);
+    if (/429|402|quota|额度|rate limit/i.test(String(e.message || ''))) {
+      if (via !== 'own') {
+        try {
+          await recordPlatformQuotaAlert('create', (usedModel && usedModel.provider) || 'unknown', (usedModel && usedModel.id) || '', 429, e.message);
+        } catch (err) {}
+      }
+      const fallbackSpec = AI_MODELS.find(m => m.id === 'glm-4-flash');
+      const canFallback = usedModel && usedModel.id !== 'glm-4-flash' && fallbackSpec && modelAvailable(fallbackSpec);
+      return res.status(429).json({
+        error: '当前模型平台额度已用完，是否使用 GLM-4-Flash 继续？',
+        code: 'PROVIDER_RATE_LIMIT',
+        fallbackModel: canFallback ? 'glm-4-flash' : null,
+        fallbackLabel: canFallback ? 'GLM-4-Flash' : '',
+      });
+    }
     res.status(502).json({ error: e.message || '生成失败，请稍后重试' });
   }
 });
@@ -4317,7 +4359,7 @@ app.post('/api/create/stream', async (req, res) => {
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + own.key },
         body: JSON.stringify({ model: own.model, messages, temperature: 0.6, max_tokens: 8000, stream: true }),
       });
-      usedModel = { id: 'own', label: own.model, maxTokens: 8000 };
+      usedModel = { id: 'own', label: own.model, maxTokens: 8000, provider: 'custom' };
       via = 'own';
     } else {
       const requested = String(body.model || '').trim();
@@ -4327,15 +4369,38 @@ app.post('/api/create/stream', async (req, res) => {
       const limit = Number(config.modelLimits[spec.id] ?? CREATE_DEFAULT_LIMIT);
       const used = await getCreateUsage(session.username, spec.id);
       if (!isAdmin && limit <= 0) return res.status(403).json({ error: '这个模型暂未开放创作额度' });
-      if (!isAdmin && used >= limit) return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0 });
+      if (!isAdmin && used >= limit) {
+        const fallbackSpec = AI_MODELS.find(m => m.id === 'glm-4-flash');
+        const fallbackModel = spec.id !== 'glm-4-flash' && fallbackSpec && modelAvailable(fallbackSpec) ? 'glm-4-flash' : null;
+        return res.status(429).json({ error: `模型“${spec.label}”今日创作次数已用完`, scope: 'create', model: spec.id, limit, remaining: 0, code: 'MODEL_QUOTA', fallbackModel, fallbackLabel: fallbackModel ? 'GLM-4-Flash' : '' });
+      }
       const maxTokens = isAdmin ? 32000 : Math.max(512, Math.min(32000, Number(config.modelMaxTokens[spec.id] ?? CREATE_DEFAULT_MAX_TOKENS)));
       const messages = mode === 'rework' ? createReworkMessages(config, options, requirement, baseHtml) : createMessages(config, options, requirement);
       const attempt = await fetchChatProvider(spec, messages, { temperature: 0.6 }, maxTokens);
       upstream = attempt.response;
-      usedModel = { id: spec.id, label: spec.label, maxTokens };
+      usedModel = { id: spec.id, label: spec.label, maxTokens, provider: spec.provider };
     }
     if (!upstream || !upstream.ok) {
+      const status = upstream ? upstream.status : 502;
       const text = upstream ? await upstream.text().catch(() => '') : '';
+      if (status === 429 || status === 402) {
+        if (via !== 'own') {
+          try {
+            await recordPlatformQuotaAlert('create', (usedModel && usedModel.provider) || 'unknown', (usedModel && usedModel.id) || '', status, text || '上游额度不足');
+          } catch (e) {}
+        }
+        const fallbackSpec = AI_MODELS.find(m => m.id === 'glm-4-flash');
+        const canFallback = usedModel && usedModel.id !== 'glm-4-flash' && fallbackSpec && modelAvailable(fallbackSpec);
+        return res.status(429).json({
+          error: '当前模型平台额度已用完，是否使用 GLM-4-Flash 继续？',
+          code: 'PROVIDER_RATE_LIMIT',
+          provider: (usedModel && usedModel.provider) || '',
+          model: (usedModel && usedModel.id) || '',
+          fallbackModel: canFallback ? 'glm-4-flash' : null,
+          fallbackLabel: canFallback ? 'GLM-4-Flash' : '',
+          detail: String(text || '').slice(0, 200),
+        });
+      }
       return res.status(502).json({ error: 'AI 请求失败：' + String(text || 'HTTP error').slice(0, 200) });
     }
 
@@ -6400,6 +6465,23 @@ app.get('/api/admin/tool-upload/status', async (req, res) => {
     keyExpiresAt: key ? key.expiresAt || 0 : 0,
     maxHtml: TOOL_UPLOAD_MAX_HTML,
   });
+});
+
+app.get('/api/admin/platform-alerts', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const alerts = await getPlatformQuotaAlerts();
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  res.json({
+    alerts,
+    count24h: alerts.filter(x => Number(x.createdAt) >= dayAgo).reduce((n, x) => n + (Number(x.count) || 1), 0),
+    lastAt: alerts[0] ? alerts[0].createdAt : 0,
+  });
+});
+
+app.delete('/api/admin/platform-alerts', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  await kvDelete('platform_quota_alerts');
+  res.json({ success: true });
 });
 
 app.get('/api/admin/create/config', async (req, res) => {

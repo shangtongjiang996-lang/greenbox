@@ -941,8 +941,7 @@
     <!-- 通知管理 -->
     <div id="tab-create" class="tab-content">
       <div class="card">
-        <h2>AI 创作平台</h2>
-        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">每个模型单独设置每日使用次数和最大输出长度，不设置用户总次数限制。次数为 0 表示该模型不可用于创作。</p>
+        <h2>AI 创作平台</h2>        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">每个模型单独设置每日使用次数和最大输出长度，不设置用户总次数限制。次数为 0 表示该模型不可用于创作。</p>
         <label style="display:flex;align-items:center;gap:8px;margin:0.8rem 0;font-size:0.86rem;"><input type="checkbox" id="create-enabled" checked> 开放创作平台</label>
         <div class="cfg-field" style="margin-bottom:1rem;">
           <label>创作系统提示词</label>
@@ -958,6 +957,13 @@
           <button class="btn btn-primary" type="button" id="create-save-config" onclick="saveCreateConfig()">保存设置</button>
           <span id="create-config-status" style="font-size:0.82rem;color:#64748b;"></span>
         </div>
+      </div>
+      <div class="card">
+        <h2>平台额度告警</h2>
+        <p style="color:#64748b;font-size:0.84rem;line-height:1.7;">当 Groq、OpenRouter 等模型平台返回 429 或 402 时，会在这里记录。该告警只表示共享 Key 的平台额度可能不足，不会自动阻止用户使用其他模型。</p>
+        <div id="platform-alert-list" style="margin:0.8rem 0;color:#64748b;font-size:0.82rem;">加载中...</div>
+        <button class="btn btn-outline btn-sm" type="button" onclick="loadPlatformAlerts()">刷新告警</button>
+        <button class="btn btn-danger-outline btn-sm" type="button" onclick="clearPlatformAlerts()">清空告警</button>
       </div>
     </div>
 
@@ -1285,6 +1291,7 @@ let allUsers = [];
     loadBackupStatus();
     loadChatLimits(); loadChatConfig();
     loadCreateConfig();
+    loadPlatformAlerts();
     loadAdminNotifications();
     loadAdminFeedback();
     loadToolReviews();
@@ -1326,7 +1333,7 @@ function setupTabs() {
       if (tabId === 'rooms') { loadAdminRooms(); updateRoomCount(); }
       if (tabId === 'files') { loadFiles(); loadTrash(); }
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
-      if (tabId === 'create') { loadCreateConfig(); }
+      if (tabId === 'create') { loadCreateConfig(); loadPlatformAlerts(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
     });
   });
@@ -1968,6 +1975,34 @@ window.closeRoom = async function(roomId) {
 // ============================================================
 //  AI 助手 - 配置管理
 // ============================================================
+async function loadPlatformAlerts() {
+  const box = document.getElementById('platform-alert-list');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/admin/platform-alerts', { headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '加载失败');
+    if (!data.alerts || !data.alerts.length) { box.innerHTML = '<span style="color:#94a3b8;">暂无平台额度告警</span>'; return; }
+    box.innerHTML = data.alerts.slice(0, 20).map(x => `<div style="border:1px solid #fecaca;background:#fff7f7;border-radius:8px;padding:7px 9px;margin-bottom:6px;">
+      <strong style="color:#b91c1c;">${escapeHtmlAdmin(x.provider)} · ${escapeHtmlAdmin(x.model || '未知模型')}</strong>
+      <span style="font-size:11px;color:#64748b;margin-left:6px;">HTTP ${Number(x.status) || 429} · 累计 ${Number(x.count) || 1} 次</span>
+      <div style="font-size:11px;color:#64748b;margin-top:3px;">${new Date(x.createdAt).toLocaleString('zh-CN')} · ${escapeHtmlAdmin(x.source || 'create')}</div>
+      ${x.message ? `<div style="font-size:11px;color:#7f1d1d;margin-top:2px;">${escapeHtmlAdmin(x.message)}</div>` : ''}
+    </div>`).join('');
+  } catch (e) { box.innerHTML = '<span style="color:#ef4444;">' + escapeHtmlAdmin(e.message) + '</span>'; }
+}
+
+window.clearPlatformAlerts = async function() {
+  if (!(await gbConfirm('清空平台额度告警记录？', { title: '清空告警', danger: true, okText: '清空' }))) return;
+  try {
+    const res = await fetch('/api/admin/platform-alerts', { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '清空失败');
+    loadPlatformAlerts();
+    showToast('告警已清空', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
 async function loadCreateConfig() {
   try {
     const res = await fetch('/api/admin/create/config', { headers: { 'Authorization': `Bearer ${token}` } });
