@@ -3955,8 +3955,90 @@ async function createPublishItem(item, html) {
   if (review.pass !== true) {
     return { published: false, error: review.pass === false ? ('AI 审核未通过：' + (review.reason || '内容不符合要求')) : 'AI 审核暂不可用，请稍后重试' };
   }
-  const toolId = 'ai' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
-  await kvPut(`tool_content:${toolId}`, html);
+
+  const submissions = (await kvGet('tool_submissions')) || [];
+  const existing = item.toolId
+    ? submissions.find(x => x.id === item.toolId && x.username === item.username && x.status === 'approved')
+    : null;
+
+  if (existing) {
+    const oldHtml = await kvGet(`tool_content:${existing.id}`);
+    if (oldHtml) {
+      await kvPut(`tool_content_prev:${existing.id}`, oldHtml);
+      await kvPut(`tool_prev_meta:${existing.id}`, {
+        name: existing.name,
+        description: existing.description,
+        icon: existing.icon,
+        category: existing.category,
+        isGame: !!existing.isGame,
+        version: Number(existing.version) || 1,
+      });
+      await saveToolVersion(existing.id, oldHtml, existing, item.username);
+    }
+    const nextVersion = (Number(existing.version) || 1) + 1;
+    await kvPut(`tool_content:${existing.id}`, html, { expirationTtl: 90 * 24 * 3600 });
+    const url = `/usertool/${existing.id}`;
+    await mutateSiteData(data => {
+      const index = data.tools.findIndex(t => t && t.url === url);
+      const entry = {
+        name: String(item.title || existing.name || 'AI 创作').slice(0, 60),
+        icon: existing.icon || '',
+        description: String(item.description || existing.description || 'AI 创作').slice(0, 200),
+        category: item.kind === 'game' ? 'game' : (existing.category || 'other'),
+        isGame: item.kind === 'game' || !!existing.isGame,
+        url,
+        submittedBy: item.username,
+        version: nextVersion,
+        updatedAt: Date.now(),
+      };
+      if (index >= 0) data.tools[index] = Object.assign({}, data.tools[index], entry);
+      else data.tools.push(entry);
+    });
+    Object.assign(existing, {
+      name: String(item.title || existing.name || 'AI 创作').slice(0, 60),
+      description: String(item.description || existing.description || '').slice(0, 200),
+      version: nextVersion,
+      status: 'approved',
+      toolUrl: url,
+      canRollback: true,
+      previousVersion: Number(existing.version) || 1,
+      ai: review,
+      adminReply: 'AI 审核自动通过',
+      updatedAt: Date.now(),
+    });
+    await kvUpdate('tool_submissions', current => {
+      if (!Array.isArray(current)) return [];
+      const saved = current.find(x => x.id === existing.id);
+      if (saved) Object.assign(saved, existing);
+      current.push({
+        id: genToolSubmissionId(),
+        username: item.username,
+        name: existing.name,
+        description: existing.description,
+        icon: existing.icon || '',
+        category: existing.category || 'other',
+        isGame: !!existing.isGame,
+        status: 'merged',
+        kind: 'update',
+        version: nextVersion,
+        baseVersion: nextVersion - 1,
+        targetToolId: existing.id,
+        mergedInto: existing.id,
+        rootId: existing.rootId || existing.id,
+        toolUrl: url,
+        ai: review,
+        adminReply: 'AI 审核自动通过',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      return current.slice(-300);
+    }, []);
+    return { published: true, toolId: existing.id, url, version: nextVersion, updated: true };
+  }
+
+  const toolId = genToolSubmissionId();
+  const url = `/usertool/${toolId}`;
+  await kvPut(`tool_content:${toolId}`, html, { expirationTtl: 90 * 24 * 3600 });
   await mutateSiteData(data => {
     data.tools.push({
       name: String(item.title || 'AI 创作').slice(0, 60),
@@ -3964,10 +4046,35 @@ async function createPublishItem(item, html) {
       description: String(item.description || 'AI 创作的小工具').slice(0, 200),
       category: item.kind === 'game' ? 'game' : 'other',
       isGame: item.kind === 'game',
-      url: `/tool/${toolId}`,
+      url,
+      submittedBy: item.username,
+      version: 1,
+      updatedAt: Date.now(),
     });
+    if (data.tools.length > 500) data.tools = data.tools.slice(-500);
   });
-  return { published: true, toolId };
+  const submission = {
+    id: toolId,
+    username: item.username,
+    name: String(item.title || 'AI 创作').slice(0, 60),
+    description: String(item.description || '').slice(0, 200),
+    icon: '',
+    category: item.kind === 'game' ? 'game' : 'other',
+    isGame: item.kind === 'game',
+    status: 'approved',
+    kind: 'new',
+    version: 1,
+    baseVersion: 0,
+    targetToolId: '',
+    rootId: toolId,
+    toolUrl: url,
+    ai: review,
+    adminReply: 'AI 审核自动通过',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  await kvAppend('tool_submissions', submission, 300);
+  return { published: true, toolId, url, version: 1, updated: false };
 }
 
 async function getPublicCreateLibraries(username) {
@@ -4435,13 +4542,17 @@ app.post('/api/create/items/:id/publish', async (req, res) => {
   if (!item || item.username !== session.username) return res.status(404).json({ error: '作品不存在' });
   const result = await createPublishItem(item, item.html);
   if (!result.published) return res.status(422).json({ error: result.error || '审核未通过' });
-  item.published = true; item.toolId = result.toolId; item.updatedAt = Date.now();
+  item.published = true;
+  item.toolId = result.toolId;
+  item.toolUrl = result.url;
+  item.publishedVersion = result.version;
+  item.updatedAt = Date.now();
   await kvPut(`create_item_meta:${item.id}`, item);
   const items = await kvGet(`create_library_items:${item.libraryId}`) || [];
   const idx = items.findIndex(x => x.id === item.id);
   if (idx >= 0) { items[idx] = item; await kvPut(`create_library_items:${item.libraryId}`, items); }
-  await pushSystemNotification(session.username, 'AI 创作已发布', `作品「${item.title}」已通过 AI 审核并上线。`, 'success', 'tool', `/tool/${result.toolId}`);
-  res.json({ success: true, toolId: result.toolId, url: `/tool/${result.toolId}` });
+  await pushSystemNotification(session.username, 'AI 创作已发布', `作品「${item.title}」已通过 AI 审核，以 v${result.version} 上线。`, 'success', 'tool', result.url);
+  res.json({ success: true, toolId: result.toolId, url: result.url, version: result.version, updated: !!result.updated });
 });
 
 app.get('/api/create/public/:username', async (req, res) => {
