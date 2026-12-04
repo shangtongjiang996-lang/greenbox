@@ -3898,6 +3898,8 @@ function createSystemPrompt(config, options, requirement) {
     '只输出一个完整、可直接运行的单文件 HTML5 页面，不要 Markdown 代码围栏，不要解释。',
     '必须包含 <!DOCTYPE html>、<html>、<head>、<body> 和 </html>。',
     '可以使用原生 CSS/JavaScript，不要依赖需要构建的框架。',
+    '脚本必须放在 body 末尾或 DOMContentLoaded 中。',
+    '所有按钮、Canvas、输入框等 DOM 元素必须先获取并初始化，再绑定事件监听器；不要先绑定事件再初始化变量。',
     '不要访问 GreenBox 的登录 token、cookie、后台接口或 /api 接口。',
     '不要包含 iframe、外链跳转到站外登录页、eval。',
     '界面要精致、响应式、可直接使用。',
