@@ -47,6 +47,8 @@
   .lib-item .lib-name { flex:1; min-width:0; font-size:.82rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .lib-item .lib-badge { font-size:.65rem; padding:2px 6px; border-radius:99px; background:var(--primary-light); color:var(--primary-dark); }
   .lib-item .lib-badge.private { background:var(--bg-alt); color:var(--muted); }
+  .lib-item .lib-settings { border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:.7rem; padding:3px 5px; border-radius:6px; }
+  .lib-item .lib-settings:hover { background:var(--bg-alt); color:var(--text); }
   .create-item { border:1px solid var(--border); border-radius:10px; padding:8px; margin-top:6px; background:var(--bg); }
   .create-item .ci-top { display:flex; gap:8px; align-items:center; }
   .create-item .ci-title { flex:1; min-width:0; font-size:.82rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -228,6 +230,7 @@
   const $ = (id) => document.getElementById(id);
   let currentHtml = '';
   let currentItemId = null;
+  let currentLibraryId = null;
   let currentLibraries = [];
   let currentItems = [];
   let statusData = null;
@@ -339,21 +342,36 @@
       const box = $('libList');
       if (!currentLibraries.length) { box.innerHTML = '<span class="create-public">还没有作品库，点击右上角新建。</span>'; }
       else {
-        box.innerHTML = currentLibraries.map(l => '<div class="lib-item" data-lib="' + l.id + '"><span class="lib-name">' + esc(l.name) + '</span><span class="lib-badge ' + (l.privacy === 'public' ? '' : 'private') + '">' + (l.privacy === 'public' ? '公开' : '私密') + '</span><span style="color:var(--muted);font-size:.7rem;">' + (l.privacy === 'public' ? '可被他人查看' : '仅自己可见') + '</span></div>').join('');
+        box.innerHTML = currentLibraries.map(l => '<div class="lib-item" data-lib="' + l.id + '"><span class="lib-name">' + esc(l.name) + '</span><span class="lib-badge ' + (l.privacy === 'public' ? '' : 'private') + '">' + (l.privacy === 'public' ? '公开' : '私密') + '</span><span style="color:var(--muted);font-size:.7rem;">' + (l.privacy === 'public' ? '可被他人查看' : '仅自己可见') + '</span><button class="lib-settings" type="button" data-lib-edit="' + l.id + '">设置</button></div>').join('');
         box.querySelectorAll('[data-lib]').forEach(el => el.addEventListener('click', () => loadLibraryItems(el.dataset.lib)));
+        box.querySelectorAll('[data-lib-edit]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); editLibrary(el.dataset.libEdit); }));
       }
       const sel = $('saveLibrary');
       sel.innerHTML = currentLibraries.map(l => '<option value="' + l.id + '">' + esc(l.name) + ' · ' + (l.privacy === 'public' ? '公开' : '私密') + '</option>').join('');
     } catch (e) { $('libList').innerHTML = '<span class="create-public">' + esc(e.message) + '</span>'; }
   }
+  async function editLibrary(id) {
+    const lib = currentLibraries.find(x => x.id === id);
+    if (!lib) return;
+    const name = await gbPrompt('作品库名称：', lib.name, { title: '编辑作品库' });
+    if (name === null) return;
+    const privacy = await gbPrompt('输入 public 表示公开，其他内容为私密：', lib.privacy, { title: '作品库权限' });
+    if (privacy === null) return;
+    try {
+      await api('/api/create/libraries/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ name: name.trim() || lib.name, privacy: privacy.trim() === 'public' ? 'public' : 'private' }) });
+      toast('作品库已更新', 'success'); loadLibraries();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
   async function loadLibraryItems(id) {
+    currentLibraryId = id;
     try {
       const data = await api('/api/create/libraries/' + encodeURIComponent(id) + '/items');
       const box = $('libItems');
       box.innerHTML = '<div style="font-size:.78rem;font-weight:700;margin:8px 0 4px;">' + esc(data.library.name) + '</div>' + (data.items.length ? '' : '<span class="create-public">这个作品库还是空的</span>');
       data.items.forEach(item => {
         const div = document.createElement('div'); div.className = 'create-item';
-        div.innerHTML = '<div class="ci-top"><span class="ci-title">' + esc(item.title) + '</span><span class="lib-badge" style="font-size:.65rem;">' + (item.kind === 'game' ? '游戏' : '工具') + '</span></div><div class="ci-actions"><button type="button" data-open="' + item.id + '">打开</button><button type="button" data-edit="' + item.id + '">编辑</button><button type="button" data-publish="' + item.id + '">上传</button><button type="button" data-del="' + item.id + '">删除</button></div>';
+        div.innerHTML = '<div class="ci-top"><span class="ci-title">' + esc(item.title) + '</span><span class="lib-badge" style="font-size:.65rem;">' + (item.kind === 'game' ? '游戏' : '工具') + '</span></div><div class="ci-actions"><button type="button" data-open="' + item.id + '">打开</button><button type="button" data-edit="' + item.id + '">编辑</button>' + (item.published && item.toolId ? '<a href="/tool/' + encodeURIComponent(item.toolId) + '" target="_blank" style="font-size:.7rem;padding:3px 7px;border:1px solid var(--border);border-radius:6px;color:var(--primary-dark);text-decoration:none;">已发布</a>' : '<button type="button" data-publish="' + item.id + '">上传</button>') + '<button type="button" data-del="' + item.id + '">删除</button></div>';
         box.appendChild(div);
       });
       box.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openItem(b.dataset.open)));
@@ -387,6 +405,7 @@
       const data = await api('/api/create/items/' + encodeURIComponent(id) + '/publish', { method: 'POST' });
       toast('已通过 AI 审核并上线', 'success');
       $('saveStatus').innerHTML = '已发布：<a href="' + data.url + '" target="_blank">' + data.url + '</a>';
+      if (currentLibraryId) loadLibraryItems(currentLibraryId);
     } catch (e) { toast(e.message, 'error'); }
   }
 
