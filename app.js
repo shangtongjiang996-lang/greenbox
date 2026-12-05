@@ -7,6 +7,7 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 const multer = require('multer');
 const crypto = require('crypto');
+const dns = require('dns').promises;
 const {
   kvGet, kvGetRaw, kvPut, kvPutRaw, kvDelete, kvScan, kvList, kvIncr,
   kvWithLock, kvUpdate, kvAppend
@@ -3769,6 +3770,176 @@ async function getPlatformQuotaAlerts() {
   const list = await kvGet('platform_quota_alerts') || [];
   return Array.isArray(list) ? list : [];
 }
+
+// ===== 网页代理：只读安全模式 + 每日 30 分钟 =====
+const PROXY_DEFAULT_SECONDS = 30 * 60;
+
+async function getProxyConfig() {
+  const saved = await kvGet('proxy_config');
+  const cfg = saved && typeof saved === 'object' ? saved : {};
+  return {
+    enabled: cfg.enabled !== false,
+    dailySeconds: Math.max(60, Math.min(7200, parseInt(cfg.dailySeconds, 10) || PROXY_DEFAULT_SECONDS)),
+    allowlist: Array.isArray(cfg.allowlist) ? cfg.allowlist.slice(0, 200) : [],
+  };
+}
+
+function isPrivateProxyIp(ip) {
+  const value = String(ip || '').toLowerCase();
+  if (!value) return true;
+  if (value === '::1' || value === '0.0.0.0') return true;
+  if (value.startsWith('fe80:') || value.startsWith('fc') || value.startsWith('fd')) return true;
+  if (value.startsWith('::ffff:')) return isPrivateProxyIp(value.slice(7));
+  if (/^(10\.|127\.|169\.254\.|192\.168\.|0\.)/.test(value)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(value)) return true;
+  if (value === 'localhost' || value.endsWith('.local') || value.includes('metadata')) return true;
+  return false;
+}
+
+async function validateProxyTarget(raw) {
+  let url;
+  try { url = new URL(String(raw || '').trim()); } catch (e) { return null; }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  if (url.username || url.password) return null;
+  if (!['80', '443', ''].includes(url.port)) return null;
+  const host = url.hostname.toLowerCase();
+  if (isPrivateProxyIp(host)) return null;
+  try {
+    const addresses = await dns.lookup(host, { all: true, verbatim: true });
+    if (!addresses.length || addresses.some(x => isPrivateProxyIp(x.address))) return null;
+  } catch (e) { return null; }
+  return url;
+}
+
+async function fetchProxyHtml(raw) {
+  let current = await validateProxyTarget(raw);
+  if (!current) throw new Error('网址不允许访问');
+  for (let i = 0; i < 4; i++) {
+    const response = await fetch(current.toString(), {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GreenBoxProxy/1.0)', Accept: 'text/html,application/xhtml+xml' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location');
+      if (!location) throw new Error('目标网站重定向无效');
+      current = await validateProxyTarget(new URL(location, current).toString());
+      if (!current) throw new Error('目标网站重定向到不允许的地址');
+      continue;
+    }
+    if (!response.ok) throw new Error('目标网站返回 HTTP ' + response.status);
+    const type = response.headers.get('content-type') || '';
+    if (!type.includes('text/html') && !type.includes('application/xhtml+xml')) throw new Error('当前只支持 HTML 网页');
+    const length = Number(response.headers.get('content-length') || 0);
+    if (length > 5 * 1024 * 1024) throw new Error('网页超过 5MB，无法代理');
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > 5 * 1024 * 1024) throw new Error('网页超过 5MB，无法代理');
+    return { html: text, finalUrl: current.toString() };
+  }
+  throw new Error('重定向次数过多');
+}
+
+function sanitizeProxyHtml(html, baseUrl) {
+  let out = String(html || '');
+  out = out.replace(/<script\b[\s\S]*?<\/script\s*>/gi, '');
+  out = out.replace(/<iframe\b[\s\S]*?<\/iframe\s*>/gi, '');
+  out = out.replace(/<object\b[\s\S]*?<\/object\s*>/gi, '');
+  out = out.replace(/<embed\b[^>]*>/gi, '');
+  out = out.replace(/<form\b[\s\S]*?<\/form\s*>/gi, '');
+  out = out.replace(/<(input|button|select|textarea)\b[^>]*>/gi, '');
+  out = out.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  out = out.replace(/javascript\s*:/gi, '');
+  out = out.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
+  const base = '<base href="' + String(baseUrl).replace(/"/g, '&quot;') + '">';
+  const banner = '<div style="position:sticky;top:0;z-index:9999;background:#f0fdf4;border-bottom:1px solid #bbf7d0;padding:8px 12px;font:13px system-ui;color:#166534;">GreenBox 只读网页代理，已移除脚本、表单和登录功能</div>';
+  if (/<head[^>]*>/i.test(out)) out = out.replace(/<head([^>]*)>/i, '<head$1>' + base + '<meta name="referrer" content="no-referrer">');
+  else out = '<head>' + base + '</head>' + out;
+  if (/<body[^>]*>/i.test(out)) out = out.replace(/<body([^>]*)>/i, '<body$1>' + banner);
+  else out = banner + out;
+  return out;
+}
+
+app.get('/api/proxy/status', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const cfg = await getProxyConfig();
+  const isAdmin = await isAdminSession(session);
+  const activeSid = await kvGet(`proxy_active:${session.username}`);
+  const active = activeSid ? await kvGet(`proxy_session:${activeSid}`) : null;
+  const remaining = active && active.expiresAt > Date.now() ? Math.ceil((active.expiresAt - Date.now()) / 1000) : 0;
+  const usage = await kvGet(`proxy_usage:${session.username}:${todayKey()}`);
+  res.json({
+    enabled: cfg.enabled,
+    dailySeconds: cfg.dailySeconds,
+    isAdmin,
+    unlimited: isAdmin,
+    active: remaining > 0,
+    remaining,
+    usedToday: !!usage,
+    allowlist: cfg.allowlist,
+  });
+});
+
+app.post('/api/proxy/session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const cfg = await getProxyConfig();
+  if (!cfg.enabled) return res.status(403).json({ error: '网页代理暂未开放' });
+  const isAdmin = await isAdminSession(session);
+  const activeSid = await kvGet(`proxy_active:${session.username}`);
+  if (activeSid) {
+    const active = await kvGet(`proxy_session:${activeSid}`);
+    if (active && active.expiresAt > Date.now()) {
+      return res.json({ success: true, sid: activeSid, expiresAt: active.expiresAt, remaining: Math.ceil((active.expiresAt - Date.now()) / 1000), reused: true });
+    }
+  }
+  const usageKey = `proxy_usage:${session.username}:${todayKey()}`;
+  if (!isAdmin && await kvGet(usageKey)) {
+    return res.status(429).json({ error: '今天的 30 分钟网页代理时间已用完，明天再来吧' });
+  }
+  const now = Date.now();
+  const expiresAt = now + cfg.dailySeconds * 1000;
+  const sid = 'px_' + crypto.randomBytes(24).toString('hex');
+  await kvPut(`proxy_session:${sid}`, { username: session.username, isAdmin, createdAt: now, expiresAt }, { expirationTtl: cfg.dailySeconds + 300 });
+  await kvPut(`proxy_active:${session.username}`, sid, { expirationTtl: cfg.dailySeconds + 300 });
+  if (!isAdmin) await kvPut(usageKey, now, { expirationTtl: 48 * 3600 });
+  res.json({ success: true, sid, expiresAt, remaining: cfg.dailySeconds, isAdmin });
+});
+
+app.get('/api/proxy/view', async (req, res) => {
+  const sid = String(req.query.sid || '');
+  if (!/^px_[a-f0-9]{48}$/.test(sid)) return res.status(403).type('text/plain').send('代理会话无效');
+  const session = await kvGet(`proxy_session:${sid}`);
+  if (!session || session.expiresAt <= Date.now()) return res.status(403).type('text/plain').send('代理时间已结束');
+  const target = String(req.query.url || '');
+  try {
+    const loaded = await fetchProxyHtml(target);
+    const html = sanitizeProxyHtml(loaded.html, loaded.finalUrl);
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Security-Policy', "default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:;");
+    res.send(html);
+  } catch (e) {
+    res.status(400).type('text/plain').send(e.message || '代理请求失败');
+  }
+});
+
+app.get('/api/admin/proxy/config', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  res.json(await getProxyConfig());
+});
+
+app.put('/api/admin/proxy/config', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const cfg = await getProxyConfig();
+  if (req.body.enabled !== undefined) cfg.enabled = req.body.enabled === true || req.body.enabled === 'true';
+  if (req.body.dailySeconds !== undefined) cfg.dailySeconds = Math.max(60, Math.min(7200, parseInt(req.body.dailySeconds, 10) || PROXY_DEFAULT_SECONDS));
+  if (Array.isArray(req.body.allowlist)) {
+    cfg.allowlist = Array.from(new Set(req.body.allowlist.map(x => String(x || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(x => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(x)))).slice(0, 200);
+  }
+  await kvPut('proxy_config', cfg);
+  res.json({ success: true, config: cfg });
+});
 
 async function getCreateUsage(username, modelId) {
   return parseInt(await kvGet(`create_usage:${username}:${modelId}:${todayKey()}`) || '0', 10) || 0;

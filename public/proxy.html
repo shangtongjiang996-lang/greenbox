@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>网页代理 - GreenBox</title>
+<meta name="description" content="GreenBox 网页代理，普通用户每天可使用 30 分钟。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>
+(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();
+</script>
+<style>
+  .proxy-wrap { max-width: 1240px; margin: 1.2rem auto 2rem; padding: 0 1rem; }
+  .proxy-head { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+  .proxy-head h1 { margin:0; font-size:1.5rem; }
+  .proxy-head p { margin:4px 0 0; color:var(--muted); font-size:.82rem; }
+  .proxy-time { font-size:.8rem; color:var(--primary-dark); background:var(--primary-light); border-radius:999px; padding:5px 11px; font-weight:700; }
+  .proxy-bar { display:flex; gap:7px; align-items:center; background:var(--card-bg); border:1px solid var(--border); border-radius:14px; padding:8px; box-shadow:var(--shadow); }
+  .proxy-bar input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--text); font:inherit; padding:.55rem .6rem; }
+  .proxy-bar button { border:1px solid var(--border); background:var(--card-bg); color:var(--text); border-radius:9px; padding:.45rem .7rem; font:inherit; font-size:.8rem; cursor:pointer; }
+  .proxy-bar button.primary { background:var(--primary); border-color:var(--primary); color:#fff; font-weight:700; }
+  .proxy-note { font-size:.76rem; color:var(--muted); line-height:1.65; margin:8px 2px; }
+  .proxy-frame { width:100%; height:calc(100vh - 210px); min-height:420px; border:1px solid var(--border); border-radius:14px; background:#fff; display:block; }
+  .proxy-empty { min-height:420px; border:1px dashed var(--border); border-radius:14px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--muted); padding:1rem; }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <div class="container">
+    <a href="index.html" class="logo">GreenBox</a>
+    <ul class="nav-links">
+      <li><a href="index.html">首页</a></li>
+      <li><a href="tools.html">工具</a></li>
+      <li><a href="create.html">创作中心</a></li>
+      <li><a href="forum.html">论坛</a></li>
+      <li><a href="messages.html">消息</a></li>
+      <li><a href="resources.html">资源中心</a></li>
+      <li id="profile-nav"><a href="/profile.html">个人中心</a></li>
+      <li id="other-nav"><a href="/other.html">其它</a></li>
+    </ul>
+    <div class="navbar-right">
+      <button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
+      <div class="user-area" id="userArea"></div>
+    </div>
+  </div>
+</nav>
+
+<main class="proxy-wrap">
+  <div class="proxy-head">
+    <div><h1>网页代理</h1><p>输入网址，通过 GreenBox 读取网页内容。</p></div>
+    <div class="proxy-time" id="proxyTime">正在检查额度...</div>
+  </div>
+  <div class="proxy-bar">
+    <button type="button" id="proxyBack" title="后退">←</button>
+    <button type="button" id="proxyReload" title="刷新">↻</button>
+    <input id="proxyUrl" type="url" placeholder="输入网址，例如 https://example.com" autocomplete="off">
+    <button class="primary" type="button" id="proxyGo">打开</button>
+  </div>
+  <div class="proxy-note" id="proxyNote">只读模式：已移除脚本、表单和登录功能。图片和基础样式保留。</div>
+  <div class="proxy-empty" id="proxyEmpty">正在启动代理...</div>
+  <iframe class="proxy-frame" id="proxyFrame" style="display:none;" sandbox="allow-forms allow-popups allow-downloads" title="网页代理"></iframe>
+</main>
+
+<script src="/script.js"></script>
+<script src="/dialog.js"></script>
+<script>
+(function () {
+  const token = localStorage.getItem('greenbox_token');
+  const $ = (id) => document.getElementById(id);
+  let sid = '';
+  let expiresAt = 0;
+  let timer = null;
+  let history = [];
+  let historyIndex = -1;
+
+  if (!token) { setTimeout(() => location.href = '/login.html?redirect=/proxy.html', 300); return; }
+
+  function toast(text) {
+    if (typeof showToast === 'function') showToast(text, 'info');
+    else alert(text);
+  }
+  function fmt(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  }
+  function updateTime() {
+    const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+    $('proxyTime').textContent = left > 0 ? '剩余 ' + fmt(left) : '今日额度已用完';
+    if (left <= 0) {
+      $('proxyFrame').style.display = 'none';
+      $('proxyEmpty').style.display = 'flex';
+      $('proxyEmpty').textContent = '今天的 30 分钟网页代理时间已结束，明天再来吧。';
+      clearInterval(timer);
+    }
+  }
+  async function startSession() {
+    try {
+      const res = await fetch('/api/proxy/session', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '代理暂不可用');
+      sid = data.sid; expiresAt = data.expiresAt;
+      $('proxyTime').textContent = data.isAdmin ? '管理员不限时' : '剩余 ' + fmt(data.remaining);
+      $('proxyEmpty').textContent = '输入网址开始使用';
+      if (!data.isAdmin) { clearInterval(timer); timer = setInterval(updateTime, 1000); }
+      return true;
+    } catch (e) {
+      $('proxyTime').textContent = '无法使用';
+      $('proxyEmpty').textContent = e.message;
+      return false;
+    }
+  }
+  function navigate(raw, addHistory) {
+    let url = String(raw || '').trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    if (!sid) { toast('代理会话未启动'); return; }
+    $('proxyUrl').value = url;
+    $('proxyFrame').src = '/api/proxy/view?sid=' + encodeURIComponent(sid) + '&url=' + encodeURIComponent(url);
+    $('proxyFrame').style.display = 'block';
+    $('proxyEmpty').style.display = 'none';
+    if (addHistory) { history = history.slice(0, historyIndex + 1); history.push(url); historyIndex = history.length - 1; }
+  }
+  $('proxyGo').addEventListener('click', () => navigate($('proxyUrl').value, true));
+  $('proxyUrl').addEventListener('keydown', e => { if (e.key === 'Enter') navigate($('proxyUrl').value, true); });
+  $('proxyReload').addEventListener('click', () => { if (historyIndex >= 0) navigate(history[historyIndex], false); });
+  $('proxyBack').addEventListener('click', () => { if (historyIndex > 0) { historyIndex--; navigate(history[historyIndex], false); } });
+
+  (async function init() {
+    const ok = await startSession();
+    if (!ok) return;
+    const q = new URLSearchParams(location.search).get('url');
+    if (q) navigate(q, true);
+  })();
+})();
+</script>
+</body>
+</html>

@@ -1089,7 +1089,8 @@ const THEME_ICON = {
     { href: '/games.html', icon: 'spark', title: '游戏中心', desc: '五子棋、在线对战和更多小游戏都集中在这里。' },
     { href: '/notifications.html', icon: 'bell', title: '通知中心', desc: '查看系统通知、回复、审核结果和互动消息。' },
     { href: '/feedback.html', icon: 'chat', title: '意见反馈', desc: '遇到问题或想要新功能，可以直接告诉我们。' },
-    { href: '/create.html', icon: 'edit', title: '创作平台', desc: '用一句话描述需求，让 AI 生成属于你的小工具或小游戏。' }
+    { href: '/create.html', icon: 'edit', title: '创作平台', desc: '用一句话描述需求，让 AI 生成属于你的小工具或小游戏。' },
+    { href: '/proxy.html', icon: 'link', title: '网页代理', desc: '在网页里打开外部网站，普通用户每天可使用 30 分钟。' }
   ];
   function icon(name) {
     return '<svg class="ico" aria-hidden="true"><use href="/icons.svg#' + name + '"/></svg>';
@@ -1113,6 +1114,7 @@ const THEME_ICON = {
     + '<a class="gb-sidebar-link" href="/tools.html">' + icon('tool') + '<span>工具中心</span></a>'
     + '<a class="gb-sidebar-link" href="/resources.html">' + icon('download') + '<span>资源中心</span></a>'
     + '<a class="gb-sidebar-link" href="/changelog.html">' + icon('edit') + '<span>更新日志</span></a>'
+    + '<a class="gb-sidebar-link" data-tour-step="4" href="/proxy.html">' + icon('link') + '<span>网页代理</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="1" href="/notifications.html">' + icon('bell') + '<span>通知中心</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="2" href="/feedback.html">' + icon('chat') + '<span>意见反馈</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="3" href="/create.html">' + icon('edit') + '<span>AI 创作平台</span><small>NEW</small></a>'

@@ -630,6 +630,7 @@
       <button class="tab-btn" data-tab="rooms">房间管理</button>
       <button class="tab-btn" data-tab="chat">AI 助手</button>
       <button class="tab-btn" data-tab="create">创作平台</button>
+      <button class="tab-btn" data-tab="proxy">网页代理</button>
       <button class="tab-btn" data-tab="notify">通知管理</button>
       <button class="tab-btn" data-tab="feedback">反馈</button>
       <button class="tab-btn" data-tab="review">审核</button>
@@ -967,6 +968,25 @@
       </div>
     </div>
 
+    <div id="tab-proxy" class="tab-content">
+      <div class="card">
+        <h2>网页代理</h2>
+        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">普通用户每天可使用 30 分钟，管理员不限时。当前默认只读模式，会移除目标网站脚本、表单和登录功能。</p>
+        <label style="display:flex;align-items:center;gap:8px;margin:0.8rem 0;font-size:0.86rem;"><input type="checkbox" id="proxy-enabled" checked> 开放网页代理</label>
+        <div class="cfg-field" style="margin-bottom:0.8rem;">
+          <label>普通用户每日秒数</label>
+          <input type="number" id="proxy-daily-seconds" min="60" max="7200" value="1800" style="width:160px;">
+        </div>
+        <div class="cfg-field" style="margin-bottom:0.8rem;">
+          <label>完整模式白名单（每行一个域名）</label>
+          <textarea id="proxy-allowlist" rows="5" placeholder="example.com&#10;docs.example.com" style="width:100%;max-width:520px;padding:0.6rem;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;"></textarea>
+          <div style="font-size:0.75rem;color:#94a3b8;margin-top:4px;">白名单用于后续完整 JavaScript/登录模式的域名放行，当前只读模式不执行目标站点脚本。</div>
+        </div>
+        <button class="btn btn-primary" type="button" id="proxy-save" onclick="saveProxyConfig()">保存设置</button>
+        <span id="proxy-config-status" style="font-size:0.82rem;color:#64748b;margin-left:8px;"></span>
+      </div>
+    </div>
+
     <div id="tab-notify" class="tab-content">
       <div class="card">
         <h2>发送新通知</h2>
@@ -1292,6 +1312,7 @@ let allUsers = [];
     loadChatLimits(); loadChatConfig();
     loadCreateConfig();
     loadPlatformAlerts();
+    loadProxyConfig();
     loadAdminNotifications();
     loadAdminFeedback();
     loadToolReviews();
@@ -1334,6 +1355,7 @@ function setupTabs() {
       if (tabId === 'files') { loadFiles(); loadTrash(); }
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
       if (tabId === 'create') { loadCreateConfig(); loadPlatformAlerts(); }
+      if (tabId === 'proxy') { loadProxyConfig(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
     });
   });
@@ -1975,6 +1997,35 @@ window.closeRoom = async function(roomId) {
 // ============================================================
 //  AI 助手 - 配置管理
 // ============================================================
+async function loadProxyConfig() {
+  try {
+    const res = await fetch('/api/admin/proxy/config', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!res.ok) throw new Error('加载失败');
+    const cfg = await res.json();
+    document.getElementById('proxy-enabled').checked = cfg.enabled !== false;
+    document.getElementById('proxy-daily-seconds').value = cfg.dailySeconds || 1800;
+    document.getElementById('proxy-allowlist').value = (cfg.allowlist || []).join('\n');
+    document.getElementById('proxy-config-status').textContent = '';
+  } catch (e) { document.getElementById('proxy-config-status').textContent = e.message; }
+}
+
+window.saveProxyConfig = async function () {
+  const status = document.getElementById('proxy-config-status');
+  status.textContent = '保存中...';
+  const allowlist = document.getElementById('proxy-allowlist').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  try {
+    const res = await fetch('/api/admin/proxy/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ enabled: document.getElementById('proxy-enabled').checked, dailySeconds: parseInt(document.getElementById('proxy-daily-seconds').value, 10) || 1800, allowlist })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    status.textContent = '已保存';
+    showToast('网页代理设置已保存', 'success');
+  } catch (e) { status.textContent = e.message; showToast(e.message, 'error'); }
+};
+
 async function loadPlatformAlerts() {
   const box = document.getElementById('platform-alert-list');
   if (!box) return;
@@ -2865,7 +2916,7 @@ async function applyAdminTabPermissions() {
     if (data.super || (data.permissions || []).includes('*')) return;
     const map = {
       tools: 'tools', review: 'review', changelog: 'changelog', users: 'users',
-      files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings',
+      files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings', proxy: 'settings',
       notify: 'notify', feedback: 'feedback', moderation: 'moderation',
       backup: 'backup', security: 'security', settings: 'settings', admins: 'security'
     };
