@@ -1112,6 +1112,7 @@ const THEME_ICON = {
     + '<a class="gb-sidebar-link" data-tour-step="0" href="/games.html">' + icon('spark') + '<span>游戏中心</span><small>PLAY</small></a>'
     + '<a class="gb-sidebar-link" href="/tools.html">' + icon('tool') + '<span>工具中心</span></a>'
     + '<a class="gb-sidebar-link" href="/resources.html">' + icon('download') + '<span>资源中心</span></a>'
+    + '<a class="gb-sidebar-link" href="/changelog.html">' + icon('edit') + '<span>更新日志</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="1" href="/notifications.html">' + icon('bell') + '<span>通知中心</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="2" href="/feedback.html">' + icon('chat') + '<span>意见反馈</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="3" href="/create.html">' + icon('edit') + '<span>AI 创作平台</span><small>NEW</small></a>'
