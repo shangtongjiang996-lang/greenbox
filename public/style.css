@@ -1253,7 +1253,7 @@ footer { margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--border);
 /* ===== 全站侧边栏 ===== */
 #gb-sidebar-toggle {
   position: fixed; right: 0; top: 50%; transform: translateY(-50%);
-  z-index: 95; width: 34px; height: 52px; border-radius: 10px 0 0 10px;
+  z-index: 95; width: 27px; height: 44px; border-radius: 9px 0 0 9px;
   border: 1px solid var(--border); border-right: none;
   background: var(--card-bg); color: var(--primary-dark);
   display: flex; align-items: center; justify-content: center;
@@ -1261,7 +1261,7 @@ footer { margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--border);
   transition: right .28s ease, background .15s;
 }
 #gb-sidebar-toggle:hover { background: var(--primary-light); }
-#gb-sidebar-toggle svg { width: 16px; height: 16px; transition: transform .28s; }
+#gb-sidebar-toggle svg { width: 13px; height: 13px; transition: transform .28s; }
 #gb-sidebar-toggle.is-open { right: 300px; }
 #gb-sidebar-toggle.is-open svg { transform: rotate(180deg); }
 #gb-sidebar-overlay {
