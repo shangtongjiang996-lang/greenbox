@@ -3941,6 +3941,121 @@ app.put('/api/admin/proxy/config', async (req, res) => {
   res.json({ success: true, config: cfg });
 });
 
+// ===== 管理员 VPN 订阅 =====
+async function getVpnSubscriptionToken() {
+  let token = await kvGet('vpn_subscription_token');
+  if (!token) {
+    token = crypto.randomBytes(24).toString('hex');
+    await kvPut('vpn_subscription_token', token);
+  }
+  return token;
+}
+
+async function getVpnConfig() {
+  const cfg = await kvGet('vpn_config');
+  if (!cfg || !cfg.server || !cfg.uuid || !cfg.publicKey) return null;
+  return cfg;
+}
+
+function buildVpnUri(vpn) {
+  const params = new URLSearchParams({
+    encryption: 'none', flow: 'xtls-rprx-vision', security: 'reality',
+    sni: vpn.sni || 'www.microsoft.com', fp: 'chrome', pbk: vpn.publicKey,
+    sid: vpn.shortId || '', type: 'tcp'
+  });
+  return `vless://${vpn.uuid}@${vpn.server}:${vpn.port}?${params.toString()}#${encodeURIComponent(vpn.label || 'GreenBox')}`;
+}
+
+function buildVpnClash(vpn) {
+  return `mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+proxies:
+  - name: ${JSON.stringify(vpn.label || 'GreenBox')}
+    type: vless
+    server: ${vpn.server}
+    port: ${vpn.port}
+    uuid: ${vpn.uuid}
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    servername: ${vpn.sni || 'www.microsoft.com'}
+    reality-opts:
+      public-key: ${vpn.publicKey}
+      short-id: ${vpn.shortId || ''}
+    client-fingerprint: chrome
+proxy-groups:
+  - name: 自动选择
+    type: url-test
+    proxies:
+      - ${JSON.stringify(vpn.label || 'GreenBox')}
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+  - name: 节点选择
+    type: select
+    proxies:
+      - 自动选择
+      - ${JSON.stringify(vpn.label || 'GreenBox')}
+rules:
+  - MATCH,节点选择
+`;
+}
+
+function buildVpnSingBox(vpn) {
+  return JSON.stringify({
+    log: { level: 'info' },
+    inbounds: [{ type: 'mixed', tag: 'mixed-in', listen: '127.0.0.1', listen_port: 2080 }],
+    outbounds: [{
+      type: 'vless', tag: 'proxy', server: vpn.server, server_port: vpn.port,
+      uuid: vpn.uuid, flow: 'xtls-rprx-vision', tls: {
+        enabled: true, server_name: vpn.sni || 'www.microsoft.com',
+        utls: { enabled: true, fingerprint: 'chrome' },
+        reality: { enabled: true, public_key: vpn.publicKey, short_id: vpn.shortId || '' }
+      }
+    }],
+    route: { final: 'proxy' }
+  }, null, 2);
+}
+
+app.get('/api/admin/vpn/config', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const vpn = await getVpnConfig();
+  if (!vpn) return res.status(503).json({ error: 'VPN 尚未配置' });
+  const token = await getVpnSubscriptionToken();
+  const base = process.env.APP_BASE_URL || 'https://greenboxhweb.com';
+  res.json({
+    server: vpn.server, port: vpn.port, label: vpn.label || 'GreenBox Admin VPN',
+    links: {
+      clash: `${base}/api/vpn/subscription/${token}/clash`,
+      adaptive: `${base}/api/vpn/subscription/${token}/clash`,
+      singbox: `${base}/api/vpn/subscription/${token}/singbox`,
+      uri: `${base}/api/vpn/subscription/${token}/uri`,
+    }
+  });
+});
+
+app.post('/api/admin/vpn/rotate', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const token = crypto.randomBytes(24).toString('hex');
+  await kvPut('vpn_subscription_token', token);
+  res.json({ success: true });
+});
+
+app.get('/api/vpn/subscription/:token/:format', async (req, res) => {
+  const expected = await getVpnSubscriptionToken();
+  const token = String(req.params.token || '');
+  if (!token || token !== expected) return res.status(404).type('text/plain').send('Not Found');
+  const vpn = await getVpnConfig();
+  if (!vpn) return res.status(503).type('text/plain').send('VPN not configured');
+  const format = String(req.params.format || 'clash').toLowerCase();
+  res.set('Cache-Control', 'no-store');
+  if (format === 'uri') return res.type('text/plain').send(buildVpnUri(vpn));
+  if (format === 'singbox') return res.type('application/json').send(buildVpnSingBox(vpn));
+  return res.type('text/yaml').send(buildVpnClash(vpn));
+});
+
 async function getCreateUsage(username, modelId) {
   return parseInt(await kvGet(`create_usage:${username}:${modelId}:${todayKey()}`) || '0', 10) || 0;
 }

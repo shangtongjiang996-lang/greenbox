@@ -985,6 +985,14 @@
         <button class="btn btn-primary" type="button" id="proxy-save" onclick="saveProxyConfig()">保存设置</button>
         <span id="proxy-config-status" style="font-size:0.82rem;color:#64748b;margin-left:8px;"></span>
       </div>
+
+      <div class="card" style="margin-top:1rem;">
+        <h2>管理员 VPN</h2>
+        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">VLESS Reality 仅管理员使用，支持 Clash、自适应、sing-box 和原始 URI。订阅链接含密钥，请勿公开。</p>
+        <div id="vpn-config" style="font-size:0.84rem;color:#64748b;margin:0.8rem 0;">加载中...</div>
+        <button class="btn btn-primary" type="button" onclick="loadVpnConfig()">刷新订阅</button>
+        <button class="btn btn-outline" type="button" onclick="rotateVpnToken()" style="margin-left:8px;">重置订阅链接</button>
+      </div>
     </div>
 
     <div id="tab-notify" class="tab-content">
@@ -1355,7 +1363,7 @@ function setupTabs() {
       if (tabId === 'files') { loadFiles(); loadTrash(); }
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
       if (tabId === 'create') { loadCreateConfig(); loadPlatformAlerts(); }
-      if (tabId === 'proxy') { loadProxyConfig(); }
+      if (tabId === 'proxy') { loadProxyConfig(); loadVpnConfig(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
     });
   });
@@ -2009,8 +2017,31 @@ async function loadProxyConfig() {
   } catch (e) { document.getElementById('proxy-config-status').textContent = e.message; }
 }
 
-window.saveProxyConfig = async function () {
-  const status = document.getElementById('proxy-config-status');
+window.loadVpnConfig = async function () {
+  const box = document.getElementById('vpn-config');
+  box.textContent = '加载中...';
+  try {
+    const res = await fetch('/api/admin/vpn/config', { headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '加载失败');
+    const link = (label, url) => `<div style="margin:6px 0;"><b>${label}</b><br><a href="${url}" target="_blank" style="color:#16a34a;word-break:break-all;">${url}</a></div>`;
+    box.innerHTML = `<div>节点：${data.server}:${data.port} · ${data.label}</div>` +
+      link('Clash / 自适应', data.links.clash) + link('sing-box', data.links.singbox) + link('原始 URI', data.links.uri) +
+      '<div style="color:#94a3b8;font-size:0.76rem;margin-top:6px;">订阅链接包含访问密钥，请勿公开分享。</div>';
+  } catch (e) { box.textContent = e.message; }
+};
+
+window.rotateVpnToken = async function () {
+  if (!(await gbConfirm('重置后旧订阅链接会立即失效，确定继续吗？', { title: '重置 VPN 订阅', danger: true, okText: '重置' }))) return;
+  try {
+    const res = await fetch('/api/admin/vpn/rotate', { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } });
+    if (!res.ok) throw new Error('重置失败');
+    showToast('订阅链接已重置', 'success');
+    loadVpnConfig();
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+window.saveProxyConfig = async function () {  const status = document.getElementById('proxy-config-status');
   status.textContent = '保存中...';
   const allowlist = document.getElementById('proxy-allowlist').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   try {
