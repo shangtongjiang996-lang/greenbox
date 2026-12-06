@@ -103,7 +103,7 @@
   function previewHtml(r) {
     var url = esc(r.playUrl || '');
     if (r.kind === 'video') {
-      return '<div class="rd-preview"><div class="rd-video-wrap"><video id="rdVideo" controls playsinline webkit-playsinline preload="metadata" src="' + (r.ext === 'm3u8' ? '' : url) + '" data-src="' + url + '"></video><button class="rd-fullscreen" type="button" id="rdFullscreen" aria-label="全屏播放" title="全屏">⛶</button></div></div>';
+      return '<div class="rd-preview"><div class="rd-video-wrap"><video id="rdVideo" controls playsinline webkit-playsinline preload="metadata" src="' + (r.ext === 'm3u8' ? '' : url) + '" data-src="' + url + '"></video><button class="rd-fullscreen" type="button" id="rdFullscreen" aria-label="全屏播放" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div></div>';
     }
     if (r.kind === 'audio') {
       return '<div class="rd-preview"><audio controls src="' + url + '"></audio></div>';

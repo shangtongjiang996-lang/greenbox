@@ -316,6 +316,15 @@
     software: { title: '软件资源', desc: '应用、安装包与开发工具。' },
     other: { title: '其他资源', desc: '文档、压缩包和更多社区分享。' }
   };
+  const PLAYER_ICONS = {
+    play: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+    volume: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/></svg>',
+    muted: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m17 9 4 6m0-6-4 6"/></svg>',
+    fullscreen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    exitFullscreen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
+    pip: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="6" height="4" rx="1"/></svg>'
+  };
   let selectedFile = null;
   let currentCategory = 'movie';
   let currentUser = null;
@@ -844,15 +853,15 @@
         video.src = src;
       }
 
-      video.onplay = () => { playBtn.textContent = '⏸'; wrapper.classList.add('playing'); wrapper.classList.remove('paused'); };
-      video.onpause = () => { playBtn.textContent = '▶'; wrapper.classList.remove('playing'); wrapper.classList.add('paused'); };
+      video.onplay = () => { playBtn.innerHTML = PLAYER_ICONS.pause; wrapper.classList.add('playing'); wrapper.classList.remove('paused'); };
+      video.onpause = () => { playBtn.innerHTML = PLAYER_ICONS.play; wrapper.classList.remove('playing'); wrapper.classList.add('paused'); };
       const togglePlay = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
       playBtn.onclick = togglePlay;
       if (centerBtn) centerBtn.onclick = togglePlay;
       video.addEventListener('click', togglePlay);
       video.onvolumechange = () => {
         const muted = video.muted || video.volume === 0;
-        if (volBtn) volBtn.textContent = muted ? '🔇' : '🔊';
+        if (volBtn) volBtn.innerHTML = muted ? PLAYER_ICONS.muted : PLAYER_ICONS.volume;
         if (volSlider) volSlider.value = muted ? 0 : video.volume;
       };
 
@@ -910,7 +919,7 @@
       if (fsCorner) fsCorner.onclick = toggleFullscreen;
       document.addEventListener('fullscreenchange', () => {
         const on = document.fullscreenElement === wrapper;
-        [fsBtn, fsCorner].forEach(b => { if (b) b.textContent = on ? '⤢' : '⛶'; });
+        [fsBtn, fsCorner].forEach(b => { if (b) b.innerHTML = on ? PLAYER_ICONS.exitFullscreen : PLAYER_ICONS.fullscreen; });
       });
       if (pipBtn) {
         if (!document.pictureInPictureEnabled) pipBtn.style.display = 'none';
@@ -940,18 +949,18 @@
           <video data-src="${playUrl}" preload="metadata" playsinline webkit-playsinline></video>
           <div class="player-top">
             <span class="player-label">在线播放</span>
-            <button class="player-fs-corner" type="button" aria-label="全屏播放" title="全屏">⛶</button>
+            <button class="player-fs-corner" type="button" aria-label="全屏播放" title="全屏">${PLAYER_ICONS.fullscreen}</button>
           </div>
-          <button class="player-center-play" type="button" aria-label="播放">▶</button>
+          <button class="player-center-play" type="button" aria-label="播放">${PLAYER_ICONS.play}</button>
           <div class="player-controls">
-            <button class="play-btn" type="button" aria-label="播放/暂停">▶</button>
+            <button class="play-btn" type="button" aria-label="播放/暂停">${PLAYER_ICONS.play}</button>
             <span class="time-current time-text">00:00</span>
             <div class="progress-bar">
               <div class="progress-filled"></div>
               <div class="progress-thumb"></div>
             </div>
             <span class="time-duration time-text">00:00</span>
-            <button class="vol-btn" type="button" aria-label="静音">🔊</button>
+            <button class="vol-btn" type="button" aria-label="静音">${PLAYER_ICONS.volume}</button>
             <input type="range" class="vol-slider" min="0" max="1" step="0.05" value="1" aria-label="音量">
             <select class="speed-select" aria-label="播放速度">
               <option value="0.5">0.5x</option>
@@ -959,8 +968,8 @@
               <option value="1.5">1.5x</option>
               <option value="2">2.0x</option>
             </select>
-            <button class="pip-btn" type="button" aria-label="画中画" title="画中画">◫</button>
-            <button class="fullscreen-btn" type="button" aria-label="全屏" title="全屏">⛶</button>
+            <button class="pip-btn" type="button" aria-label="画中画" title="画中画">${PLAYER_ICONS.pip}</button>
+            <button class="fullscreen-btn" type="button" aria-label="全屏" title="全屏">${PLAYER_ICONS.fullscreen}</button>
           </div>
         </div>`;
     } else if (kind === 'audio') {
