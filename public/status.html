@@ -128,7 +128,7 @@
   <div class="st-head">
     <div>
       <h1>运行状态</h1>
-      <p>每 5 分钟检查一次。夜间 23:00–06:00 暂停，数据保留最近 30 天。</p>
+      <p>每 5 分钟检查一次，全天 24 小时检测。数据保留最近 30 天。</p>
     </div>
     <div class="st-actions">
       <button type="button" id="stRefresh">刷新</button>
@@ -176,7 +176,7 @@
       <span><i style="background:#16a34a"></i>正常</span>
       <span><i style="background:#d97706"></i>轻微异常</span>
       <span><i style="background:#dc2626"></i>严重故障</span>
-      <span><i style="background:#e2e8f0"></i>夜间/无数据</span>
+      <span><i style="background:#e2e8f0"></i>无数据</span>
     </div>
   </section>
 
@@ -507,7 +507,7 @@
     document.getElementById('stDayTitle').textContent = date + ' 详细数据';
     document.getElementById('stDaySub').textContent = '可用率 ' + fmtPercent(s.percent) + ' · 正常 ' + s.up + ' 次 · 严重 ' + s.critical + ' 次 · 轻微 ' + s.warning + ' 次 · 平均延迟 ' + fmtLatency(s.avg);
     var el = document.getElementById('stDayList');
-    el.innerHTML = list.length ? list.map(renderRow).join('') : '<div class="st-empty">当天没有检查记录（可能处于夜间暂停时段）</div>';
+    el.innerHTML = list.length ? list.map(renderRow).join('') : '<div class="st-empty">当天没有检查记录</div>';
     document.getElementById('stDayModal').classList.add('show');
   }
 

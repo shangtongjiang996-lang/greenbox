@@ -2,7 +2,7 @@
  * GreenBox uptime monitor — Cloudflare Worker
  *
  * Cron: every 5 minutes (UTC)
- * Night window: 23:00–06:00 Asia/Shanghai is skipped.
+ * Full-day monitoring: 24 hours, no night pause.
  *
  * Bindings:
  *   UPTIME_KV    KV namespace
@@ -90,9 +90,6 @@ async function appendCheck(env, check) {
 async function runCheck(env, options) {
   options = options || {};
   const now = Date.now();
-  if (!options.force && isNight(now)) {
-    return { skipped: true, reason: 'night', at: now, window: '23:00-06:00 Asia/Shanghai' };
-  }
 
   const target = String(env.TARGET_URL || DEFAULT_TARGET);
   const start = Date.now();
@@ -189,7 +186,8 @@ async function loadRange(env, range) {
     range,
     generatedAt: Date.now(),
     timezone: TIME_ZONE,
-    nightWindow: '23:00-06:00 Asia/Shanghai',
+    nightWindow: null,
+    fullDay: true,
     latest,
     current: latest ? (latest.ok ? 'up' : 'down') : 'unknown',
     uptime: {
@@ -226,7 +224,8 @@ export default {
         ok: true,
         service: 'GreenBox uptime monitor',
         timezone: TIME_ZONE,
-        nightWindow: '23:00-06:00 Asia/Shanghai',
+        nightWindow: null,
+        fullDay: true,
         endpoints: ['/api/uptime?range=24h', '/api/uptime?range=7d', '/api/latest'],
       });
     }

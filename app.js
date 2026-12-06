@@ -1793,36 +1793,132 @@ app.get('/api/search', async (req, res) => {
   res.json({ query: q, results });
 });
 
-// 运行状态页通过本站同源代理读取 Cloudflare Worker，避免浏览器无法直连 workers.dev
+// 运行状态：本站自建全天候监控。数据写入 Redis，页面不再依赖夜间停机的 Worker。
+const UPTIME_TARGET = process.env.UPTIME_TARGET_URL || 'https://greenboxhweb.com/api/health';
+const UPTIME_INTERVAL_MS = 5 * 60 * 1000;
+const UPTIME_MAX_PER_DAY = 288;
+const UPTIME_RETENTION_SECONDS = 40 * 24 * 3600;
+
+function uptimeDateKey(offsetDays) {
+  const d = new Date(Date.now() - offsetDays * 24 * 3600 * 1000 + 8 * 3600 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+async function runUptimeCheck() {
+  const started = Date.now();
+  let status = 0;
+  let ok = false;
+  let error = '';
+  try {
+    const response = await fetch(UPTIME_TARGET, {
+      headers: { 'User-Agent': 'GreenBox-Uptime/2.0', 'Cache-Control': 'no-cache', Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    status = response.status;
+    let payload = null;
+    try { payload = await response.json(); } catch (e) {}
+    ok = response.ok && (!payload || payload.ok !== false);
+    if (!ok) error = (payload && (payload.error || payload.message)) || `HTTP ${status}`;
+  } catch (e) {
+    error = e && e.name === 'TimeoutError' ? 'timeout' : (e.message || 'request failed');
+  }
+  const check = {
+    ts: started,
+    ok,
+    status,
+    latency: Date.now() - started,
+    error: error ? String(error).slice(0, 300) : undefined,
+    checkedAt: new Date(started).toISOString(),
+  };
+  const key = `uptime_check:${uptimeDateKey(0)}`;
+  const list = (await kvGet(key)) || [];
+  const next = (Array.isArray(list) ? list : []).concat(check).slice(-UPTIME_MAX_PER_DAY);
+  await kvPut(key, next, { expirationTtl: UPTIME_RETENTION_SECONDS });
+  return check;
+}
+
+async function loadLocalUptime(range) {
+  const days = range === '7d' ? 7 : range === '30d' ? 30 : 1;
+  const checks = [];
+  const daysData = [];
+  for (let i = 0; i < days; i++) {
+    const date = uptimeDateKey(i);
+    const list = (await kvGet(`uptime_check:${date}`)) || [];
+    const sorted = (Array.isArray(list) ? list : []).slice().sort((a, b) => a.ts - b.ts);
+    checks.push(...sorted);
+    const up = sorted.filter(c => c.ok).length;
+    const down = sorted.filter(c => !c.ok).length;
+    daysData.push({
+      date, up, down, total: up + down,
+      percent: (up + down) ? Number(((up / (up + down)) * 100).toFixed(2)) : null,
+    });
+  }
+  checks.sort((a, b) => a.ts - b.ts);
+  const cutoff = Date.now() - (range === '30d' ? 30 : range === '7d' ? 7 : 1) * 24 * 3600 * 1000;
+  const relevant = checks.filter(c => c.ts >= cutoff);
+  const up = relevant.filter(c => c.ok).length;
+  const down = relevant.filter(c => !c.ok).length;
+  const total = up + down;
+  const latest = checks.length ? checks[checks.length - 1] : null;
+  return {
+    ok: true,
+    target: UPTIME_TARGET,
+    range,
+    generatedAt: Date.now(),
+    timezone: 'Asia/Shanghai',
+    nightWindow: null,
+    fullDay: true,
+    latest,
+    current: latest ? (latest.ok ? 'up' : 'down') : 'unknown',
+    uptime: {
+      percent: total ? Number(((up / total) * 100).toFixed(2)) : null,
+      up, down, total,
+      avgLatency: total ? Math.round(relevant.reduce((s, c) => s + (Number(c.latency) || 0), 0) / total) : null,
+    },
+    days: daysData,
+    checks: relevant.slice(-6000),
+  };
+}
+
+let uptimeMonitorStarted = false;
+function startUptimeMonitor() {
+  if (uptimeMonitorStarted) return;
+  uptimeMonitorStarted = true;
+  setTimeout(() => runUptimeCheck().catch(e => console.error('uptime check:', e.message)), 3000);
+  setInterval(() => runUptimeCheck().catch(e => console.error('uptime check:', e.message)), UPTIME_INTERVAL_MS);
+}
+
 const uptimeProxyCache = new Map();
 app.get('/api/uptime', async (req, res) => {
   const range = ['24h', '7d', '30d'].includes(req.query.range) ? req.query.range : '24h';
-  const cached = uptimeProxyCache.get(range);
-  if (cached && cached.expires > Date.now()) {
-    res.set('Cache-Control', 'no-store');
-    return res.json(cached.data);
+  res.set('Cache-Control', 'no-store');
+  try {
+    const local = await loadLocalUptime(range);
+    if (local.checks.length || local.days.some(d => d.total > 0)) return res.json(local);
+  } catch (e) {
+    console.error('local uptime:', e.message);
   }
+  // 本地还没有数据时，兼容旧的 Worker 数据
+  const cached = uptimeProxyCache.get(range);
+  if (cached && cached.expires > Date.now()) return res.json(cached.data);
   const base = String(process.env.UPTIME_WORKER_URL || 'https://greenbox.shangtongjiang996.workers.dev').replace(/\/+$/, '');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const upstream = await fetch(`${base}/api/uptime?range=${encodeURIComponent(range)}`, {
       signal: controller.signal,
-      headers: { Accept: 'application/json', 'User-Agent': 'GreenBox-Uptime-Proxy/1.0' },
+      headers: { Accept: 'application/json', 'User-Agent': 'GreenBox-Uptime-Proxy/2.0' },
     });
     const text = await upstream.text();
     let data;
     try { data = JSON.parse(text); } catch (e) { throw new Error('监控返回格式错误'); }
-    if (!upstream.ok || !data || data.ok === false) {
-      throw new Error((data && data.error) || `监控接口 HTTP ${upstream.status}`);
-    }
+    if (!upstream.ok || !data || data.ok === false) throw new Error((data && data.error) || `监控接口 HTTP ${upstream.status}`);
     uptimeProxyCache.set(range, { data, expires: Date.now() + 60 * 1000 });
-    res.set('Cache-Control', 'no-store');
     res.json(data);
   } catch (e) {
     res.status(502).json({
       ok: false,
-      error: e && e.name === 'AbortError' ? '监控 Worker 请求超时' : (e.message || '监控 Worker 不可用'),
+      error: e && e.name === 'AbortError' ? '监控请求超时' : (e.message || '监控不可用'),
       upstream: base,
     });
   } finally {
@@ -9052,6 +9148,7 @@ app.use((err, req, res, next) => {
   next(err);
 });
 
+startUptimeMonitor();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GreenBox 服务运行在 http://0.0.0.0:${PORT}`);
   console.log(`WebSocket 已就绪（五子棋 + 私聊）`);
