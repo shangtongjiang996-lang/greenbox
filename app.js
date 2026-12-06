@@ -3990,11 +3990,12 @@ function sanitizeProxyHtml(html, baseUrl, sid, nonce) {
   out = out.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
   // 将普通链接改为通过代理页面打开，保证地址栏和历史记录同步。
   out = out.replace(/<a\b([^>]*?)href\s*=\s*(["'])(.*?)\2([^>]*)>/gi, (m, before, q, href, after) => {
-    const raw = String(href || '').trim();
+    const raw = String(href || '').trim().replace(/&amp;|&#0*38;/gi, '&').replace(/&#0*39;/g, "'");
     if (!raw || raw.startsWith('#') || /^(mailto|tel|javascript):/i.test(raw)) return m;
     try {
       const abs = new URL(raw, baseUrl).href;
-      const proxied = '/proxy.html?url=' + encodeURIComponent(abs);
+      const base = String(process.env.APP_BASE_URL || 'https://greenboxhweb.com').replace(/\/+$/, '');
+      const proxied = base + '/proxy.html?url=' + encodeURIComponent(abs);
       const cleanAfter = String(after || '').replace(/\s+target\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
       return '<a' + before + 'href="' + proxied + '" target="_top"' + cleanAfter + '>';
     } catch (e) { return m; }
