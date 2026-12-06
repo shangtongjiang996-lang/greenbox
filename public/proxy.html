@@ -2,137 +2,221 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>网页代理 - GreenBox</title>
 <meta name="description" content="GreenBox 网页代理，普通用户每天可使用 30 分钟。">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#22c55e">
+<meta name="theme-color" content="#0f172a">
 <script>
 (function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();
 </script>
 <style>
-  .proxy-wrap { max-width: 1240px; margin: 1.2rem auto 2rem; padding: 0 1rem; }
-  .proxy-head { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
-  .proxy-head h1 { margin:0; font-size:1.5rem; }
-  .proxy-head p { margin:4px 0 0; color:var(--muted); font-size:.82rem; }
-  .proxy-time { font-size:.8rem; color:var(--primary-dark); background:var(--primary-light); border-radius:999px; padding:5px 11px; font-weight:700; }
-  .proxy-bar { display:flex; gap:7px; align-items:center; background:var(--card-bg); border:1px solid var(--border); border-radius:14px; padding:8px; box-shadow:var(--shadow); }
-  .proxy-bar input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--text); font:inherit; padding:.55rem .6rem; }
-  .proxy-bar button { border:1px solid var(--border); background:var(--card-bg); color:var(--text); border-radius:9px; padding:.45rem .7rem; font:inherit; font-size:.8rem; cursor:pointer; }
-  .proxy-bar button.primary { background:var(--primary); border-color:var(--primary); color:#fff; font-weight:700; }
-  .proxy-note { font-size:.76rem; color:var(--muted); line-height:1.65; margin:8px 2px; }
-  .proxy-frame { width:100%; height:calc(100vh - 210px); min-height:420px; border:1px solid var(--border); border-radius:14px; background:#fff; display:block; }
-  .proxy-empty { min-height:420px; border:1px dashed var(--border); border-radius:14px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--muted); padding:1rem; }
+  html, body { height:100%; }
+  body { margin:0; overflow:hidden; background:#0b1220; }
+  .proxy-shell { position:relative; width:100vw; height:100vh; height:100dvh; overflow:hidden; background:#0b1220; }
+  .proxy-frame { position:absolute; inset:0; width:100%; height:100%; border:0; background:#fff; }
+  .proxy-top {
+    position:absolute; z-index:30; left:0; right:0; top:0; padding:9px 12px;
+    display:flex; align-items:center; gap:7px; color:#e2e8f0;
+    background:rgba(15,23,42,.94); border-bottom:1px solid rgba(148,163,184,.2);
+    box-shadow:0 8px 24px rgba(0,0,0,.2); backdrop-filter:blur(14px);
+    transform:translateY(-110%); transition:transform .22s ease;
+  }
+  .proxy-top.show { transform:translateY(0); }
+  .proxy-handle {
+    position:absolute; z-index:31; top:0; left:50%; transform:translateX(-50%);
+    width:58px; height:25px; border:0; border-radius:0 0 11px 11px;
+    background:rgba(15,23,42,.92); color:#cbd5e1; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; padding:0;
+    box-shadow:0 4px 14px rgba(0,0,0,.2); transition:background .15s;
+  }
+  .proxy-handle:hover { background:#16a34a; color:#fff; }
+  .proxy-handle svg { width:16px; height:16px; }
+  .proxy-top.show + .proxy-handle { opacity:0; pointer-events:none; }
+  .proxy-home { width:34px; height:34px; border-radius:9px; display:flex; align-items:center; justify-content:center; color:#86efac; text-decoration:none; flex:0 0 auto; font-weight:800; font-size:13px; border:1px solid rgba(134,239,172,.2); }
+  .proxy-nav { width:32px; height:32px; border-radius:8px; border:1px solid rgba(148,163,184,.18); background:rgba(255,255,255,.05); color:#e2e8f0; display:flex; align-items:center; justify-content:center; cursor:pointer; flex:0 0 auto; padding:0; }
+  .proxy-nav:hover { background:rgba(22,163,74,.8); border-color:#16a34a; }
+  .proxy-nav:disabled { opacity:.3; cursor:default; }
+  .proxy-nav svg { width:15px; height:15px; }
+  .proxy-address { flex:1; min-width:80px; display:flex; align-items:center; gap:6px; background:rgba(255,255,255,.08); border:1px solid rgba(148,163,184,.18); border-radius:9px; padding:0 7px; height:36px; }
+  .proxy-address .lock { color:#4ade80; display:flex; flex:0 0 auto; }
+  .proxy-address input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:#f8fafc; font:12.5px/1.4 ui-monospace,Consolas,monospace; padding:0; }
+  .proxy-address input::selection { background:#16a34a; }
+  .proxy-time { font-size:11px; color:#86efac; white-space:nowrap; font-weight:700; padding:0 3px; }
+  .proxy-actions { display:flex; gap:5px; align-items:center; flex:0 0 auto; }
+  .proxy-loading { position:absolute; z-index:20; top:0; left:0; height:2px; width:0; background:#22c55e; transition:width .25s; opacity:0; }
+  .proxy-loading.on { opacity:1; }
+  .proxy-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:#94a3b8; background:#0b1220; z-index:5; }
+  .proxy-empty .card { max-width:460px; }
+  .proxy-empty h1 { color:#f8fafc; font-size:22px; margin:0 0 8px; }
+  .proxy-empty p { font-size:13px; line-height:1.7; margin:0; }
+  .proxy-error { color:#fca5a5; }
+  @media (max-width:640px) {
+    .proxy-top { padding:8px 7px; gap:4px; }
+    .proxy-home { display:none; }
+    .proxy-nav { width:30px; height:30px; }
+    .proxy-address { height:34px; font-size:11px; }
+    .proxy-time { display:none; }
+    .proxy-handle { width:52px; height:23px; }
+  }
+  .proxy-shell:fullscreen { width:100vw; height:100vh; }
 </style>
 </head>
 <body>
-<nav class="navbar">
-  <div class="container">
-    <a href="index.html" class="logo">GreenBox</a>
-    <ul class="nav-links">
-      <li><a href="index.html">首页</a></li>
-      <li><a href="tools.html">工具</a></li>
-      <li><a href="create.html">创作中心</a></li>
-      <li><a href="forum.html">论坛</a></li>
-      <li><a href="messages.html">消息</a></li>
-      <li><a href="resources.html">资源中心</a></li>
-      <li id="profile-nav"><a href="/profile.html">个人中心</a></li>
-      <li id="other-nav"><a href="/other.html">其它</a></li>
-    </ul>
-    <div class="navbar-right">
-      <button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
-      <div class="user-area" id="userArea"></div>
+<div class="proxy-shell" id="proxyShell">
+  <div class="proxy-loading" id="proxyLoading"></div>
+  <div class="proxy-empty" id="proxyEmpty">
+    <div class="card">
+      <h1>网页代理</h1>
+      <p>正在准备代理会话...</p>
     </div>
   </div>
-</nav>
+  <iframe class="proxy-frame" id="proxyFrame" sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation" title="网页代理" style="display:none;"></iframe>
 
-<main class="proxy-wrap">
-  <div class="proxy-head">
-    <div><h1>网页代理</h1><p>输入网址，通过 GreenBox 读取网页内容。</p></div>
-    <div class="proxy-time" id="proxyTime">正在检查额度...</div>
+  <div class="proxy-top" id="proxyTop">
+    <a class="proxy-home" href="/index.html" title="返回 GreenBox">G</a>
+    <button class="proxy-nav" type="button" id="proxyBack" title="后退" aria-label="后退"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="proxy-nav" type="button" id="proxyForward" title="前进" aria-label="前进"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button>
+    <button class="proxy-nav" type="button" id="proxyReload" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0 2 5M20 5v6h-6"/></svg></button>
+    <div class="proxy-address">
+      <span class="lock"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+      <input id="proxyUrl" type="text" inputmode="url" spellcheck="false" placeholder="输入网址，例如 example.com" autocomplete="off">
+    </div>
+    <span class="proxy-time" id="proxyTime">--:--</span>
+    <div class="proxy-actions">
+      <button class="proxy-nav" type="button" id="proxyGo" title="打开" aria-label="打开"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      <button class="proxy-nav" type="button" id="proxyFull" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="proxy-nav" type="button" id="proxyClose" title="收起菜单" aria-label="收起菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>
   </div>
-  <div class="proxy-bar">
-    <button type="button" id="proxyBack" title="后退">←</button>
-    <button type="button" id="proxyReload" title="刷新">↻</button>
-    <input id="proxyUrl" type="url" placeholder="输入网址，例如 https://example.com" autocomplete="off">
-    <button class="primary" type="button" id="proxyGo">打开</button>
-  </div>
-  <div class="proxy-note" id="proxyNote">只读模式：已移除脚本、表单和登录功能。图片和基础样式保留。</div>
-  <div class="proxy-empty" id="proxyEmpty">正在启动代理...</div>
-  <iframe class="proxy-frame" id="proxyFrame" style="display:none;" sandbox="allow-forms allow-popups allow-downloads" title="网页代理"></iframe>
-</main>
-
+  <button class="proxy-handle" id="proxyHandle" type="button" aria-label="打开代理菜单" title="打开菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+</div>
 <script src="/script.js"></script>
 <script src="/dialog.js"></script>
 <script>
 (function () {
-  const token = localStorage.getItem('greenbox_token');
-  const $ = (id) => document.getElementById(id);
-  let sid = '';
-  let expiresAt = 0;
-  let timer = null;
-  let history = [];
-  let historyIndex = -1;
+  'use strict';
+  var token = localStorage.getItem('greenbox_token');
+  var $ = function (id) { return document.getElementById(id); };
+  var sid = '', expiresAt = 0, timer = null;
+  var history = [], historyIndex = -1;
+  var currentUrl = '';
+  var pinned = false;
 
-  if (!token) { setTimeout(() => location.href = '/login.html?redirect=/proxy.html', 300); return; }
+  if (!token) { setTimeout(function () { location.href = '/login.html?redirect=/proxy.html'; }, 200); return; }
 
-  function toast(text) {
-    if (typeof showToast === 'function') showToast(text, 'info');
-    else alert(text);
-  }
   function fmt(sec) {
     sec = Math.max(0, Math.floor(sec));
     return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
   }
+  function toast(text) {
+    if (typeof showToast === 'function') showToast(text, 'info');
+    else alert(text);
+  }
+  function setChrome(open) {
+    pinned = !!open;
+    $('proxyTop').classList.toggle('show', pinned);
+    if (open) $('proxyTop').classList.add('show');
+  }
   function updateTime() {
-    const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-    $('proxyTime').textContent = left > 0 ? '剩余 ' + fmt(left) : '今日额度已用完';
+    var left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+    $('proxyTime').textContent = left > 0 ? fmt(left) : '已结束';
     if (left <= 0) {
       $('proxyFrame').style.display = 'none';
       $('proxyEmpty').style.display = 'flex';
-      $('proxyEmpty').textContent = '今天的 30 分钟网页代理时间已结束，明天再来吧。';
+      $('proxyEmpty').innerHTML = '<div class="card"><h1>今天的代理时间已结束</h1><p>普通用户每天可使用 30 分钟，明天再来吧。</p></div>';
       clearInterval(timer);
     }
   }
   async function startSession() {
     try {
-      const res = await fetch('/api/proxy/session', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' });
-      const data = await res.json();
+      var res = await fetch('/api/proxy/session', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' });
+      var data = await res.json();
       if (!res.ok) throw new Error(data.error || '代理暂不可用');
       sid = data.sid; expiresAt = data.expiresAt;
-      $('proxyTime').textContent = data.isAdmin ? '管理员不限时' : '剩余 ' + fmt(data.remaining);
-      $('proxyEmpty').textContent = '输入网址开始使用';
+      $('proxyTime').textContent = data.isAdmin ? '不限时' : fmt(data.remaining);
       if (!data.isAdmin) { clearInterval(timer); timer = setInterval(updateTime, 1000); }
       return true;
     } catch (e) {
-      $('proxyTime').textContent = '无法使用';
-      $('proxyEmpty').textContent = e.message;
+      $('proxyEmpty').innerHTML = '<div class="card"><h1>无法使用代理</h1><p>' + String(e.message || '代理暂不可用').replace(/[<>&]/g, function (c) { return ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]); }) + '</p></div>';
       return false;
     }
   }
+  function setAddress(url) {
+    currentUrl = url || '';
+    $('proxyUrl').value = currentUrl;
+  }
   function navigate(raw, addHistory) {
-    let url = String(raw || '').trim();
+    var url = String(raw || '').trim();
     if (!url) return;
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     if (!sid) { toast('代理会话未启动'); return; }
-    $('proxyUrl').value = url;
-    $('proxyFrame').src = '/api/proxy/view?sid=' + encodeURIComponent(sid) + '&url=' + encodeURIComponent(url);
+    setAddress(url);
     $('proxyFrame').style.display = 'block';
     $('proxyEmpty').style.display = 'none';
-    if (addHistory) { history = history.slice(0, historyIndex + 1); history.push(url); historyIndex = history.length - 1; }
+    $('proxyLoading').classList.add('on');
+    $('proxyFrame').src = '/api/proxy/view?sid=' + encodeURIComponent(sid) + '&url=' + encodeURIComponent(url);
+    if (addHistory !== false) {
+      history = history.slice(0, historyIndex + 1);
+      if (history[history.length - 1] !== url) history.push(url);
+      historyIndex = history.length - 1;
+    }
+    updateNav();
   }
-  $('proxyGo').addEventListener('click', () => navigate($('proxyUrl').value, true));
-  $('proxyUrl').addEventListener('keydown', e => { if (e.key === 'Enter') navigate($('proxyUrl').value, true); });
-  $('proxyReload').addEventListener('click', () => { if (historyIndex >= 0) navigate(history[historyIndex], false); });
-  $('proxyBack').addEventListener('click', () => { if (historyIndex > 0) { historyIndex--; navigate(history[historyIndex], false); } });
-
+  function updateNav() {
+    $('proxyBack').disabled = historyIndex <= 0;
+    $('proxyForward').disabled = historyIndex >= history.length - 1;
+  }
+  $('proxyGo').addEventListener('click', function () { navigate($('proxyUrl').value, true); });
+  $('proxyUrl').addEventListener('keydown', function (e) { if (e.key === 'Enter') navigate($('proxyUrl').value, true); });
+  $('proxyBack').addEventListener('click', function () { if (historyIndex > 0) { historyIndex--; navigate(history[historyIndex], false); } });
+  $('proxyForward').addEventListener('click', function () { if (historyIndex < history.length - 1) { historyIndex++; navigate(history[historyIndex], false); } });
+  $('proxyReload').addEventListener('click', function () { if (currentUrl) navigate(currentUrl, false); });
+  $('proxyHandle').addEventListener('click', function () { setChrome(!pinned); });
+  $('proxyClose').addEventListener('click', function () { setChrome(false); });
+  $('proxyFull').addEventListener('click', function () {
+    var shell = $('proxyShell');
+    if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); return; }
+    if (shell.requestFullscreen) shell.requestFullscreen().catch(function () {});
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+  });
+  $('proxyFrame').addEventListener('load', function () { $('proxyLoading').classList.remove('on'); });
+  document.addEventListener('fullscreenchange', function () {
+    var on = !!document.fullscreenElement;
+    $('proxyFull').innerHTML = on
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+    setChrome(on);
+  });
+  document.addEventListener('mousemove', function (e) { if (e.clientY < 42) $('proxyTop').classList.add('show'); });
+  $('proxyTop').addEventListener('mouseleave', function () { if (!pinned) $('proxyTop').classList.remove('show'); });
+  document.addEventListener('mouseleave', function () { if (!pinned) $('proxyTop').classList.remove('show'); });
+  window.addEventListener('message', function (e) {
+    if (!e || !e.data || e.data.type !== 'gb-proxy-url' || !e.data.url) return;
+    try {
+      var frame = $('proxyFrame');
+      if (e.source !== frame.contentWindow) return;
+      var finalUrl = String(e.data.url);
+      if (finalUrl && finalUrl !== currentUrl) {
+        setAddress(finalUrl);
+        history = history.slice(0, historyIndex + 1);
+        if (history[history.length - 1] !== finalUrl) history.push(finalUrl);
+        historyIndex = history.length - 1;
+        updateNav();
+      }
+    } catch (err) {}
+  });
   (async function init() {
-    const ok = await startSession();
+    var ok = await startSession();
     if (!ok) return;
-    const q = new URLSearchParams(location.search).get('url');
+    var q = new URLSearchParams(location.search).get('url');
     if (q) navigate(q, true);
+    else {
+      $('proxyEmpty').innerHTML = '<div class="card"><h1>网页代理</h1><p>在顶部地址栏输入网址，按回车打开。普通用户每天可使用 30 分钟。</p></div>';
+      setChrome(false);
+    }
   })();
 })();
 </script>

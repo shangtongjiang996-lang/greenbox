@@ -3944,7 +3944,18 @@ async function fetchProxyHtml(raw) {
   for (let i = 0; i < 4; i++) {
     const response = await fetch(current.toString(), {
       redirect: 'manual',
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GreenBoxProxy/1.0)', Accept: 'text/html,application/xhtml+xml' },
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'Cache-Control': 'no-cache',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
+        'Upgrade-Insecure-Requests': '1',
+        'Referer': new URL('/', current).href,
+      },
       signal: AbortSignal.timeout(15000),
     });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -3966,7 +3977,7 @@ async function fetchProxyHtml(raw) {
   throw new Error('重定向次数过多');
 }
 
-function sanitizeProxyHtml(html, baseUrl) {
+function sanitizeProxyHtml(html, baseUrl, sid, nonce) {
   let out = String(html || '');
   out = out.replace(/<script\b[\s\S]*?<\/script\s*>/gi, '');
   out = out.replace(/<iframe\b[\s\S]*?<\/iframe\s*>/gi, '');
@@ -3977,10 +3988,22 @@ function sanitizeProxyHtml(html, baseUrl) {
   out = out.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
   out = out.replace(/javascript\s*:/gi, '');
   out = out.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '');
+  // 将普通链接改为通过代理页面打开，保证地址栏和历史记录同步。
+  out = out.replace(/<a\b([^>]*?)href\s*=\s*(["'])(.*?)\2([^>]*)>/gi, (m, before, q, href, after) => {
+    const raw = String(href || '').trim();
+    if (!raw || raw.startsWith('#') || /^(mailto|tel|javascript):/i.test(raw)) return m;
+    try {
+      const abs = new URL(raw, baseUrl).href;
+      const proxied = '/proxy.html?url=' + encodeURIComponent(abs);
+      const cleanAfter = String(after || '').replace(/\s+target\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+      return '<a' + before + 'href="' + proxied + '" target="_top"' + cleanAfter + '>';
+    } catch (e) { return m; }
+  });
   const base = '<base href="' + String(baseUrl).replace(/"/g, '&quot;') + '">';
   const banner = '<div style="position:sticky;top:0;z-index:9999;background:#f0fdf4;border-bottom:1px solid #bbf7d0;padding:8px 12px;font:13px system-ui;color:#166534;">GreenBox 只读网页代理，已移除脚本、表单和登录功能</div>';
-  if (/<head[^>]*>/i.test(out)) out = out.replace(/<head([^>]*)>/i, '<head$1>' + base + '<meta name="referrer" content="no-referrer">');
-  else out = '<head>' + base + '</head>' + out;
+  const notify = '<script nonce="' + String(nonce || '').replace(/"/g, '') + '">try{parent.postMessage({type:"gb-proxy-url",url:' + JSON.stringify(String(baseUrl)) + '},"*");}catch(e){}</script>';
+  if (/<head[^>]*>/i.test(out)) out = out.replace(/<head([^>]*)>/i, '<head$1>' + base + '<meta name="referrer" content="no-referrer">' + notify);
+  else out = '<head>' + base + notify + '</head>' + out;
   if (/<body[^>]*>/i.test(out)) out = out.replace(/<body([^>]*)>/i, '<body$1>' + banner);
   else out = banner + out;
   return out;
@@ -4041,13 +4064,16 @@ app.get('/api/proxy/view', async (req, res) => {
   const target = String(req.query.url || '');
   try {
     const loaded = await fetchProxyHtml(target);
-    const html = sanitizeProxyHtml(loaded.html, loaded.finalUrl);
+    const nonce = crypto.randomBytes(16).toString('base64');
+    const html = sanitizeProxyHtml(loaded.html, loaded.finalUrl, sid, nonce);
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Cache-Control', 'no-store');
-    res.set('Content-Security-Policy', "default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:;");
+    res.set('X-Proxy-Final-Url', encodeURIComponent(loaded.finalUrl));
+    res.set('Content-Security-Policy', `default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:; script-src 'nonce-${nonce}'`);
     res.send(html);
   } catch (e) {
-    res.status(400).type('text/plain').send(e.message || '代理请求失败');
+    const message = e.message || '代理请求失败';
+    res.status(400).type('text/html').send(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:40px 24px;background:#0f172a;color:#e2e8f0;font:15px/1.7 system-ui}main{max-width:560px;margin:auto}h1{font-size:20px;margin:0 0 10px}p{color:#94a3b8}code{color:#86efac;word-break:break-all}.box{background:#111c33;border:1px solid #24324d;border-radius:14px;padding:22px}</style></head><body><main><div class="box"><h1>网页暂时无法打开</h1><p>${String(message).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</p><p><code>${String(target).slice(0,300).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</code></p><p>部分网站会拒绝服务器访问，或依赖 JavaScript、登录和 Cookie，只读代理无法完整显示。</p></div></main></body></html>`);
   }
 });
 
