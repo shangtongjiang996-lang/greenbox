@@ -4041,7 +4041,10 @@ app.post('/api/proxy/session', async (req, res) => {
   if (activeSid) {
     const active = await kvGet(`proxy_session:${activeSid}`);
     if (active && active.expiresAt > Date.now()) {
-      return res.json({ success: true, sid: activeSid, expiresAt: active.expiresAt, remaining: Math.ceil((active.expiresAt - Date.now()) / 1000), reused: true });
+      const adminLongEnough = !isAdmin || (active.isAdmin && active.expiresAt - Date.now() > 24 * 3600 * 1000);
+      if (adminLongEnough) {
+        return res.json({ success: true, sid: activeSid, expiresAt: active.expiresAt, remaining: Math.ceil((active.expiresAt - Date.now()) / 1000), reused: true });
+      }
     }
   }
   const usageKey = `proxy_usage:${session.username}:${todayKey()}`;
@@ -4049,10 +4052,11 @@ app.post('/api/proxy/session', async (req, res) => {
     return res.status(429).json({ error: '今天的 30 分钟网页代理时间已用完，明天再来吧' });
   }
   const now = Date.now();
-  const expiresAt = now + cfg.dailySeconds * 1000;
+  const lifetimeSeconds = isAdmin ? 30 * 24 * 3600 : cfg.dailySeconds;
+  const expiresAt = now + lifetimeSeconds * 1000;
   const sid = 'px_' + crypto.randomBytes(24).toString('hex');
-  await kvPut(`proxy_session:${sid}`, { username: session.username, isAdmin, createdAt: now, expiresAt }, { expirationTtl: cfg.dailySeconds + 300 });
-  await kvPut(`proxy_active:${session.username}`, sid, { expirationTtl: cfg.dailySeconds + 300 });
+  await kvPut(`proxy_session:${sid}`, { username: session.username, isAdmin, createdAt: now, expiresAt }, { expirationTtl: lifetimeSeconds + 300 });
+  await kvPut(`proxy_active:${session.username}`, sid, { expirationTtl: lifetimeSeconds + 300 });
   if (!isAdmin) await kvPut(usageKey, now, { expirationTtl: 48 * 3600 });
   res.json({ success: true, sid, expiresAt, remaining: cfg.dailySeconds, isAdmin });
 });
