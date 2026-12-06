@@ -2878,6 +2878,37 @@ app.get('/api/storage/accounts', async (req, res) => {
   res.json(accounts.filter(a => a.enabled));
 });
 
+async function getDefaultStorageId() {
+  const saved = String(await kvGet('default_storage_id') || DEFAULT_STORAGE_ID);
+  if (!saved || saved === DEFAULT_STORAGE_ID) return DEFAULT_STORAGE_ID;
+  const accounts = await getStorageAccounts(true);
+  const match = accounts.find(a => a.id === saved && a.enabled);
+  return match ? match.id : DEFAULT_STORAGE_ID;
+}
+
+app.get('/api/storage/default', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  res.json({ id: await getDefaultStorageId() });
+});
+
+app.get('/api/admin/storage-default', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  res.json({ id: await getDefaultStorageId() });
+});
+
+app.put('/api/admin/storage-default', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const id = String((req.body && req.body.id) || DEFAULT_STORAGE_ID);
+  if (id !== DEFAULT_STORAGE_ID) {
+    const account = await getStorageAccount(id);
+    if (!account) return res.status(404).json({ error: '存储分区不存在或已停用' });
+  }
+  await kvPut('default_storage_id', id);
+  await writeAudit('admin', 'storage:default', id, '设置默认存储分区');
+  res.json({ success: true, id });
+});
+
 app.post('/api/resource/upload-url', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });

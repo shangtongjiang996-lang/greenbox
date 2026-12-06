@@ -27,6 +27,12 @@
   .rd-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem; margin-bottom: 1rem; }
   .rd-preview { background: #070b12; border-radius: 10px; overflow: hidden; min-height: 180px; display: flex; align-items: center; justify-content: center; }
   .rd-preview video { width: 100%; max-height: 540px; display: block; background: #000; }
+  .rd-video-wrap { position: relative; width: 100%; background: #000; }
+  .rd-fullscreen { position: absolute; top: 10px; right: 10px; z-index: 3; width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.55); color: #fff; font-size: 19px; cursor: pointer; backdrop-filter: blur(6px); }
+  .rd-fullscreen:hover { background: rgba(22,163,74,.9); }
+  .rd-video-wrap video { width: 100%; max-height: 540px; display: block; background: #000; }
+  .rd-video-wrap:fullscreen { display: flex; align-items: center; justify-content: center; width: 100vw; height: 100vh; }
+  .rd-video-wrap:fullscreen video { max-height: 100vh; }
   .rd-preview img { max-width: 100%; max-height: 620px; display: block; object-fit: contain; }
   .rd-preview audio { width: 90%; }
   .rd-file { text-align: center; color: #cbd5e1; padding: 3rem 1rem; }
@@ -97,7 +103,7 @@
   function previewHtml(r) {
     var url = esc(r.playUrl || '');
     if (r.kind === 'video') {
-      return '<div class="rd-preview"><video id="rdVideo" controls preload="metadata" src="' + (r.ext === 'm3u8' ? '' : url) + '" data-src="' + url + '"></video></div>';
+      return '<div class="rd-preview"><div class="rd-video-wrap"><video id="rdVideo" controls playsinline webkit-playsinline preload="metadata" src="' + (r.ext === 'm3u8' ? '' : url) + '" data-src="' + url + '"></video><button class="rd-fullscreen" type="button" id="rdFullscreen" aria-label="全屏播放" title="全屏">⛶</button></div></div>';
     }
     if (r.kind === 'audio') {
       return '<div class="rd-preview"><audio controls src="' + url + '"></audio></div>';
@@ -131,6 +137,13 @@
       '</section>';
 
     var video = document.getElementById('rdVideo');
+    var rdFs = document.getElementById('rdFullscreen');
+    if (rdFs) rdFs.addEventListener('click', function () {
+      var wrap = rdFs.closest('.rd-video-wrap') || video;
+      if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); return; }
+      if (wrap.requestFullscreen) wrap.requestFullscreen().catch(function () {});
+      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+    });
     if (video && r.kind === 'video' && r.ext === 'm3u8' && window.Hls) {
       if (Hls.isSupported()) {
         var hls = new Hls();

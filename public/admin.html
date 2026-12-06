@@ -803,8 +803,17 @@
     <!-- 房间管理 -->
     <div id="tab-storage" class="tab-content">
       <div class="card">
+        <h2>默认存储分区</h2>
+        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">新上传的资源默认使用这个分区。已有资源仍保留原来的存储位置。</p>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:0.7rem;">
+          <select id="defaultStorageSelect" style="min-width:240px;padding:0.55rem 0.7rem;border:1px solid #cbd5e1;border-radius:8px;background:#fff;"></select>
+          <button class="btn btn-primary" type="button" onclick="saveDefaultStorage()">保存默认分区</button>
+          <span id="defaultStorageStatus" style="font-size:0.8rem;color:#64748b;"></span>
+        </div>
+      </div>
+      <div class="card">
         <h2>存储账号</h2>
-        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">可以添加多个 Backblaze B2 或 S3 兼容账号。资源中心上传时用户可选择存储分区；默认存储来自环境变量。</p>
+        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">可以添加多个 Backblaze B2 或 S3 兼容账号。资源中心上传时用户可选择存储分区；默认分区可在上方设置。</p>
         <div id="storageAccountList" style="margin-top:0.8rem;color:#94a3b8;font-size:0.84rem;">加载中...</div>
         <button class="btn btn-primary" style="margin-top:0.8rem;" type="button" onclick="showStorageForm()">+ 添加存储账号</button>
       </div>
@@ -3060,9 +3069,40 @@ async function loadStorageAccounts() {
         ${a.builtin ? '' : `<button class="btn btn-danger-outline btn-sm" type="button" onclick="deleteStorageAccount('${escapeHtmlAdmin(a.id)}')">删除</button>`}
       </div>
     </div>`).join('');
+    loadDefaultStorage(data || []);
   } catch (e) {
     listEl.innerHTML = '<p style="color:#ef4444;">存储账号加载失败：' + escapeHtmlAdmin(e.message) + '</p>';
   }
+}
+
+async function loadDefaultStorage(accounts) {
+  const select = document.getElementById('defaultStorageSelect');
+  if (!select) return;
+  const list = Array.isArray(accounts) ? accounts : [];
+  select.innerHTML = list.map(a => `<option value="${escapeHtmlAdmin(a.id)}">${a.builtin ? '默认存储（环境变量）' : escapeHtmlAdmin(a.name)}${a.bucket ? ' · ' + escapeHtmlAdmin(a.bucket) : ''}</option>`).join('');
+  try {
+    const res = await fetch('/api/admin/storage-default', { headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (res.ok && data.id) select.value = data.id;
+  } catch (e) {}
+}
+
+async function saveDefaultStorage() {
+  const select = document.getElementById('defaultStorageSelect');
+  const status = document.getElementById('defaultStorageStatus');
+  if (!select || !status) return;
+  status.textContent = '保存中...';
+  try {
+    const res = await fetch('/api/admin/storage-default', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ id: select.value })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    status.textContent = '已保存';
+    showToast('默认存储分区已更新', 'success');
+  } catch (e) { status.textContent = e.message; showToast(e.message, 'error'); }
 }
 
 function showStorageForm() {

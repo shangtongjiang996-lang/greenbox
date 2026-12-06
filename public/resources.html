@@ -95,6 +95,88 @@
   .res-item:hover .del-btn { display: block; }
   @media (hover: none) { .del-btn { display: block; } }
   .del-btn:hover { background: #dc2626; }
+
+  /* ===== 资源中心视觉升级 ===== */
+  .res-wrap { max-width: 1180px; margin: 1.4rem auto 2rem; }
+  .res-hero {
+    position: relative; overflow: hidden; border-radius: 22px; padding: 26px 28px;
+    margin-bottom: 18px; color: #fff;
+    background: radial-gradient(circle at 88% 15%, rgba(255,255,255,.22), transparent 28%), linear-gradient(125deg, #15803d 0%, #16a34a 52%, #0f766e 100%);
+    box-shadow: 0 16px 40px rgba(22,163,74,.18);
+  }
+  .res-hero::after { content:""; position:absolute; width:260px; height:260px; border:1px solid rgba(255,255,255,.18); border-radius:50%; right:-80px; top:-100px; }
+  .res-eyebrow { display:inline-flex; align-items:center; gap:7px; font-size:.68rem; letter-spacing:.16em; font-weight:800; opacity:.82; text-transform:uppercase; }
+  .res-eyebrow::before { content:""; width:18px; height:2px; background:#bbf7d0; border-radius:2px; }
+  .res-hero h1 { margin:.35rem 0 .25rem; font-size:clamp(1.65rem,4vw,2.15rem); line-height:1.18; letter-spacing:-.03em; }
+  .res-hero p { margin:0; max-width:640px; color:rgba(255,255,255,.82); font-size:.88rem; line-height:1.7; }
+  .res-hero-bottom { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-top:18px; }
+  .res-stats { display:flex; gap:8px; flex-wrap:wrap; }
+  .res-stat { min-width:94px; padding:8px 12px; border-radius:12px; background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.16); backdrop-filter:blur(6px); }
+  .res-stat b { display:block; font-size:1.05rem; line-height:1.2; }
+  .res-stat span { display:block; font-size:.67rem; color:rgba(255,255,255,.7); margin-top:2px; }
+  .quota-wrap { min-width:190px; color:#fff; }
+  .quota-wrap .quota-bar { background:rgba(255,255,255,.22); }
+  .quota-wrap .quota-bar span { background:#bbf7d0; }
+  .quota-text { font-size:.76rem; font-weight:700; margin-bottom:5px; }
+  .cat-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-bottom:12px; overflow:visible; }
+  .cat-tab { display:flex; align-items:center; justify-content:center; gap:7px; padding:11px 8px; border-radius:12px; font-size:.82rem; font-weight:700; }
+  .cat-tab::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; opacity:.45; }
+  .cat-tab.active::before { background:#fff; opacity:1; }
+  .res-tools { background:var(--card-bg); border:1px solid var(--border); border-radius:14px; padding:9px; margin-bottom:12px; box-shadow:0 2px 10px rgba(15,23,42,.03); }
+  .res-tools input, .res-tools select { border-color:transparent; background:var(--bg-alt); font-size:.78rem; }
+  .res-section-head { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin:16px 2px 10px; }
+  .res-section-head h2 { margin:0; font-size:1.04rem; }
+  .res-section-head p { margin:0; color:var(--muted); font-size:.76rem; }
+  .res-grid { grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:14px; }
+  .res-item { border-radius:15px; transition:transform .18s, box-shadow .18s, border-color .18s; }
+  .res-item:hover { transform:translateY(-2px); border-color:rgba(22,163,74,.35); box-shadow:0 12px 28px rgba(15,23,42,.08); }
+  .res-info { padding:13px 14px 14px; }
+  .res-title { font-size:.95rem; line-height:1.45; margin-bottom:7px; padding-right:0; }
+  .res-kind { margin-bottom:7px; font-size:.66rem; padding:3px 8px; }
+  .res-meta { gap:6px; font-size:.7rem; }
+  .res-actions { gap:6px; margin-top:10px; }
+  .res-action { border-radius:8px; padding:5px 9px; font-size:.7rem; }
+  .res-preview-box { border-bottom:1px solid var(--border); }
+  .player-wrapper { background:#020617; }
+  .player-top { position:absolute; top:0; left:0; right:0; z-index:12; display:flex; justify-content:space-between; align-items:flex-start; padding:9px; background:linear-gradient(rgba(0,0,0,.55),transparent); pointer-events:none; }
+  .player-label { pointer-events:none; display:inline-flex; align-items:center; gap:5px; color:#fff; font-size:.65rem; font-weight:700; background:rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.18); padding:3px 7px; border-radius:999px; backdrop-filter:blur(4px); }
+  .player-fs-corner { pointer-events:auto; width:36px; height:36px; border-radius:10px; border:1px solid rgba(255,255,255,.22); background:rgba(0,0,0,.45); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(5px); font-size:17px; }
+  .player-fs-corner:hover { background:rgba(22,163,74,.85); }
+  .player-center-play { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:9; width:54px; height:54px; border-radius:50%; border:1px solid rgba(255,255,255,.3); background:rgba(0,0,0,.45); color:#fff; font-size:20px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(5px); transition:opacity .2s, transform .2s; }
+  .player-wrapper.playing .player-center-play { opacity:0; pointer-events:none; transform:translate(-50%,-50%) scale(.9); }
+  .player-controls { padding:8px 9px 9px; gap:7px; background:linear-gradient(transparent, rgba(2,6,23,.95)); }
+  .player-controls button { width:31px; height:31px; border-radius:8px; padding:0; font-size:13px; background:rgba(255,255,255,.08); flex:0 0 auto; }
+  .player-controls button:hover { background:rgba(22,163,74,.8); color:#fff; }
+  .player-controls .time-text { font-size:10px; white-space:nowrap; opacity:.9; }
+  .progress-bar { height:5px; margin:0 3px; }
+  .progress-thumb { width:11px; height:11px; }
+  .vol-slider { width:52px; height:3px; }
+  .speed-select { font-size:10px; padding:3px 2px; }
+  .player-wrapper:fullscreen { width:100vw; height:100vh; border-radius:0; }
+  .player-wrapper:fullscreen .player-controls { padding-bottom:22px; }
+  .player-wrapper:fullscreen .player-fs-corner { margin:12px; }
+  @media (max-width:640px) {
+    .res-wrap { margin-top:.8rem; padding:0 .65rem; }
+    .res-hero { padding:20px 17px; border-radius:17px; }
+    .res-hero-bottom { margin-top:14px; }
+    .res-stats { width:100%; }
+    .res-stat { flex:1; min-width:0; padding:7px 9px; }
+    .res-stat b { font-size:.92rem; }
+    .quota-wrap { width:100%; min-width:0; }
+    .cat-tabs { display:flex; gap:7px; overflow-x:auto; padding-bottom:2px; }
+    .cat-tab { flex:0 0 auto; padding:9px 13px; font-size:.76rem; }
+    .res-grid { grid-template-columns:1fr; gap:12px; }
+    .res-tools input { min-width:130px; }
+    .player-controls { padding:7px 6px 8px; gap:4px; opacity:1; }
+    .player-wrapper .player-controls { opacity:1; }
+    .player-controls button { width:29px; height:29px; }
+    .player-controls .vol-slider { display:none; }
+    .player-controls .speed-select { display:none; }
+    .player-controls .time-text { font-size:9px; }
+    .player-fs-corner { width:34px; height:34px; font-size:16px; }
+    .player-center-play { width:48px; height:48px; }
+  }
+
 </style>
 </head>
 <body>
@@ -118,12 +200,25 @@
 </nav>
 
 <div class="res-wrap">
-  <div class="res-header">
-    <h2>资源中心</h2>
-    <div style="min-width:220px;">
-      <div id="quotaDisplay" style="font-size: 14px; font-weight: bold; color: #16a34a;">配额加载中...</div>
-      <div class="quota-bar"><span id="quotaFill"></span></div>
+  <section class="res-hero">
+    <span class="res-eyebrow">GreenBox Library</span>
+    <h1>资源中心</h1>
+    <p>电影、音乐、软件与文件，一处浏览、在线播放和下载。所有资源由社区共同分享。</p>
+    <div class="res-hero-bottom">
+      <div class="res-stats">
+        <div class="res-stat"><b id="heroCount">—</b><span>当前分区资源</span></div>
+        <div class="res-stat"><b id="heroStorageCount">—</b><span>可用存储分区</span></div>
+        <div class="res-stat"><b>30s</b><span>上传断点续传</span></div>
+      </div>
+      <div class="quota-wrap">
+        <div class="quota-text" id="quotaDisplay">配额加载中...</div>
+        <div class="quota-bar"><span id="quotaFill"></span></div>
+      </div>
     </div>
+  </section>
+
+  <div class="res-section-head">
+    <div><h2>资源分区</h2><p>按内容类型浏览，切换分区不会丢失搜索条件。</p></div>
   </div>
 
   <div class="res-card" id="uploadPanel" style="display: none;">
@@ -201,6 +296,11 @@
     <span class="res-count" id="resCount"></span>
   </div>
 
+  <div class="res-section-head">
+    <div><h2 id="resSectionTitle">电影资源</h2><p id="resSectionDesc">适合大屏观看的影片与视频。</p></div>
+    <span class="res-count" id="resCount"></span>
+  </div>
+
   <div class="res-grid" id="resList">
     <p style="text-align:center;width:100%;color:var(--muted);">加载中...</p>
   </div>
@@ -211,6 +311,12 @@
 <script src="script.js"></script>
 <script>
   const token = localStorage.getItem('greenbox_token');
+  const CATEGORY_META = {
+    movie: { title: '电影资源', desc: '适合大屏观看的影片与视频。' },
+    music: { title: '音乐资源', desc: '歌曲、专辑与音频内容。' },
+    software: { title: '软件资源', desc: '应用、安装包与开发工具。' },
+    other: { title: '其他资源', desc: '文档、压缩包和更多社区分享。' }
+  };
   let selectedFile = null;
   let currentCategory = 'movie';
   let currentUser = null;
@@ -313,10 +419,18 @@
     try {
       const list = await api('/api/storage/accounts');
       storageAccounts = Array.isArray(list) ? list : [];
+      let preferred = 'default';
+      try {
+        const def = await api('/api/storage/default');
+        if (def && def.id) preferred = def.id;
+      } catch (e) {}
       select.innerHTML = storageAccounts.map(a =>
-        `<option value="${esc(a.id)}">${esc(a.name)}${a.region ? ' · ' + esc(a.region) : ''}</option>`
+        `<option value="${esc(a.id)}">${a.id === preferred ? '默认 · ' : ''}${esc(a.name)}${a.region ? ' · ' + esc(a.region) : ''}</option>`
       ).join('') || '<option value="default">默认存储</option>';
+      const countEl = document.getElementById('heroStorageCount');
+      if (countEl) countEl.textContent = String(storageAccounts.length || 1);
       if (uploadState && uploadState.storageId) select.value = uploadState.storageId;
+      else select.value = preferred;
     } catch (e) {
       select.innerHTML = '<option value="default">默认存储</option>';
     }
@@ -717,6 +831,9 @@
       const volSlider = wrapper.querySelector('.vol-slider');
       const speedSel = wrapper.querySelector('.speed-select');
       const fsBtn = wrapper.querySelector('.fullscreen-btn');
+      const fsCorner = wrapper.querySelector('.player-fs-corner');
+      const centerBtn = wrapper.querySelector('.player-center-play');
+      const pipBtn = wrapper.querySelector('.pip-btn');
 
       // 处理 HLS (m3u8)
       const src = video.dataset.src;
@@ -728,9 +845,17 @@
         video.src = src;
       }
 
-      video.onplay = () => { playBtn.textContent = '⏸'; wrapper.classList.remove('paused'); };
-      video.onpause = () => { playBtn.textContent = '▶'; wrapper.classList.add('paused'); };
-      playBtn.onclick = () => video.paused ? video.play() : video.pause();
+      video.onplay = () => { playBtn.textContent = '⏸'; wrapper.classList.add('playing'); wrapper.classList.remove('paused'); };
+      video.onpause = () => { playBtn.textContent = '▶'; wrapper.classList.remove('playing'); wrapper.classList.add('paused'); };
+      const togglePlay = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
+      playBtn.onclick = togglePlay;
+      if (centerBtn) centerBtn.onclick = togglePlay;
+      video.addEventListener('click', togglePlay);
+      video.onvolumechange = () => {
+        const muted = video.muted || video.volume === 0;
+        if (volBtn) volBtn.textContent = muted ? '🔇' : '🔊';
+        if (volSlider) volSlider.value = muted ? 0 : video.volume;
+      };
 
       video.onloadedmetadata = () => timeDuration.textContent = formatTime(video.duration);
       video.ontimeupdate = () => {
@@ -742,8 +867,10 @@
         timeCurrent.textContent = formatTime(video.currentTime);
       };
 
-      progressBar.onmousedown = (e) => {
+      progressBar.onpointerdown = (e) => {
+        e.preventDefault();
         wrapper.isSeeking = true;
+        if (progressBar.setPointerCapture) { try { progressBar.setPointerCapture(e.pointerId); } catch (err) {} }
         const updateSeek = (ev) => {
           const rect = progressBar.getBoundingClientRect();
           let p = (ev.clientX - rect.left) / rect.width;
@@ -751,32 +878,48 @@
           progressFill.style.width = (p * 100) + '%';
           progressThumb.style.left = (p * 100) + '%';
           timeCurrent.textContent = formatTime(p * video.duration);
+          return p;
         };
         updateSeek(e);
-        const onMouseMove = (ev) => updateSeek(ev);
-        const onMouseUp = (ev) => {
-          const rect = progressBar.getBoundingClientRect();
-          let p = (ev.clientX - rect.left) / rect.width;
-          video.currentTime = Math.max(0, Math.min(1, p)) * video.duration;
+        const onPointerMove = (ev) => updateSeek(ev);
+        const onPointerUp = (ev) => {
+          const p = updateSeek(ev);
+          if (Number.isFinite(video.duration)) video.currentTime = p * video.duration;
           wrapper.isSeeking = false;
-          document.removeEventListener('mousemove', onMouseMove);
-          document.removeEventListener('mouseup', onMouseUp);
+          document.removeEventListener('pointermove', onPointerMove);
+          document.removeEventListener('pointerup', onPointerUp);
+          document.removeEventListener('pointercancel', onPointerUp);
         };
-        document.addEventListener('mousemove', onMouseMove);
-        document.addEventListener('mouseup', onMouseUp);
+        document.addEventListener('pointermove', onPointerMove);
+        document.addEventListener('pointerup', onPointerUp);
+        document.addEventListener('pointercancel', onPointerUp);
       };
 
-      volBtn.onclick = () => { video.muted = !video.muted; volBtn.textContent = video.muted ? '静音' : '音量'; };
+      volBtn.onclick = () => { video.muted = !video.muted; };
       volSlider.oninput = (e) => {
-        video.volume = e.target.value; video.muted = e.target.value == 0;
-        volBtn.textContent = video.muted ? '静音' : '音量';
+        video.volume = Number(e.target.value); video.muted = Number(e.target.value) === 0;
       };
 
       speedSel.onchange = (e) => video.playbackRate = parseFloat(e.target.value);
-      fsBtn.onclick = () => {
-        if (video.requestFullscreen) video.requestFullscreen();
+      const toggleFullscreen = () => {
+        if (document.fullscreenElement === wrapper) { document.exitFullscreen && document.exitFullscreen(); return; }
+        if (wrapper.requestFullscreen) wrapper.requestFullscreen().catch(() => {});
         else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+        else if (video.requestFullscreen) video.requestFullscreen();
       };
+      if (fsBtn) fsBtn.onclick = toggleFullscreen;
+      if (fsCorner) fsCorner.onclick = toggleFullscreen;
+      document.addEventListener('fullscreenchange', () => {
+        const on = document.fullscreenElement === wrapper;
+        [fsBtn, fsCorner].forEach(b => { if (b) b.textContent = on ? '⤢' : '⛶'; });
+      });
+      if (pipBtn) {
+        if (!document.pictureInPictureEnabled) pipBtn.style.display = 'none';
+        else pipBtn.onclick = () => {
+          if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+          else video.requestPictureInPicture().catch(() => {});
+        };
+      }
     });
   }
 
@@ -795,24 +938,30 @@
     if (kind === 'video') {
       previewHtml = `
         <div class="player-wrapper paused">
-          <video data-src="${playUrl}" preload="metadata"></video>
+          <video data-src="${playUrl}" preload="metadata" playsinline webkit-playsinline></video>
+          <div class="player-top">
+            <span class="player-label">在线播放</span>
+            <button class="player-fs-corner" type="button" aria-label="全屏播放" title="全屏">⛶</button>
+          </div>
+          <button class="player-center-play" type="button" aria-label="播放">▶</button>
           <div class="player-controls">
-            <button class="play-btn">▶</button>
-            <span class="time-current">00:00</span>
+            <button class="play-btn" type="button" aria-label="播放/暂停">▶</button>
+            <span class="time-current time-text">00:00</span>
             <div class="progress-bar">
               <div class="progress-filled"></div>
               <div class="progress-thumb"></div>
             </div>
-            <span class="time-duration">00:00</span>
-            <button class="vol-btn">音量</button>
-            <input type="range" class="vol-slider" min="0" max="1" step="0.05" value="1">
-            <select class="speed-select">
+            <span class="time-duration time-text">00:00</span>
+            <button class="vol-btn" type="button" aria-label="静音">🔊</button>
+            <input type="range" class="vol-slider" min="0" max="1" step="0.05" value="1" aria-label="音量">
+            <select class="speed-select" aria-label="播放速度">
               <option value="0.5">0.5x</option>
               <option value="1" selected>1.0x</option>
               <option value="1.5">1.5x</option>
               <option value="2">2.0x</option>
             </select>
-            <button class="fullscreen-btn">⛶</button>
+            <button class="pip-btn" type="button" aria-label="画中画" title="画中画">◫</button>
+            <button class="fullscreen-btn" type="button" aria-label="全屏" title="全屏">⛶</button>
           </div>
         </div>`;
     } else if (kind === 'audio') {
@@ -928,6 +1077,10 @@
       resPage = data.page || nextPage;
       resTotalPages = data.totalPages || 1;
       countEl.textContent = `共 ${data.total || items.length} 个 · ${formatSize(data.totalSize || 0)}`;
+      document.getElementById('heroCount').textContent = data.total || items.length;
+      const meta = CATEGORY_META[category] || CATEGORY_META.other;
+      document.getElementById('resSectionTitle').textContent = meta.title;
+      document.getElementById('resSectionDesc').textContent = meta.desc;
       moreWrap.style.display = resPage < resTotalPages ? 'flex' : 'none';
       document.getElementById('resMoreBtn').disabled = false;
       document.getElementById('resMoreBtn').textContent = '加载更多';
@@ -947,6 +1100,7 @@
       document.querySelectorAll('.cat-tab').forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
       currentCategory = tab.dataset.cat;
+      document.getElementById('heroCount').textContent = '—';
       loadResources(currentCategory);
     });
   });
