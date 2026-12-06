@@ -26,7 +26,7 @@
   }
   .proxy-top.show { transform:translateY(0); }
   .proxy-handle {
-    position:absolute; z-index:31; top:0; left:50%; transform:translateX(-50%);
+    position:absolute; z-index:33; top:0; left:50%; transform:translateX(-50%);
     width:58px; height:25px; border:0; border-radius:0 0 11px 11px;
     background:rgba(15,23,42,.92); color:#cbd5e1; cursor:pointer;
     display:flex; align-items:center; justify-content:center; padding:0;
@@ -47,6 +47,8 @@
   .proxy-time { font-size:11px; color:#86efac; white-space:nowrap; font-weight:700; padding:0 3px; }
   .proxy-actions { display:flex; gap:5px; align-items:center; flex:0 0 auto; }
   .proxy-loading { position:absolute; z-index:20; top:0; left:0; height:2px; width:0; background:#22c55e; transition:width .25s; opacity:0; }
+  .proxy-hover-zone { position:absolute; z-index:32; top:0; left:0; right:0; height:12px; }
+  .proxy-top.show ~ .proxy-hover-zone { pointer-events:none; }
   .proxy-loading.on { opacity:1; }
   .proxy-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:#94a3b8; background:#0b1220; z-index:5; }
   .proxy-empty .card { max-width:460px; }
@@ -91,6 +93,7 @@
       <button class="proxy-nav" type="button" id="proxyClose" title="收起菜单" aria-label="收起菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
     </div>
   </div>
+  <div class="proxy-hover-zone" id="proxyHover"></div>
   <button class="proxy-handle" id="proxyHandle" type="button" aria-label="打开代理菜单" title="打开菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
 </div>
 <script src="/script.js"></script>
@@ -115,10 +118,9 @@
     if (typeof showToast === 'function') showToast(text, 'info');
     else alert(text);
   }
-  function setChrome(open) {
-    pinned = !!open;
-    $('proxyTop').classList.toggle('show', pinned);
-    if (open) $('proxyTop').classList.add('show');
+  function setChrome(open, pin) {
+    if (pin !== undefined) pinned = !!pin;
+    $('proxyTop').classList.toggle('show', !!open);
   }
   function updateTime() {
     var left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
@@ -174,8 +176,9 @@
   $('proxyBack').addEventListener('click', function () { if (historyIndex > 0) { historyIndex--; navigate(history[historyIndex], false); } });
   $('proxyForward').addEventListener('click', function () { if (historyIndex < history.length - 1) { historyIndex++; navigate(history[historyIndex], false); } });
   $('proxyReload').addEventListener('click', function () { if (currentUrl) navigate(currentUrl, false); });
-  $('proxyHandle').addEventListener('click', function () { setChrome(!pinned); });
-  $('proxyClose').addEventListener('click', function () { setChrome(false); });
+  $('proxyHandle').addEventListener('click', function () { var next = !pinned; setChrome(next, next); });
+  $('proxyHover').addEventListener('mouseenter', function () { setChrome(true, false); });
+  $('proxyClose').addEventListener('click', function () { setChrome(false, false); });
   $('proxyFull').addEventListener('click', function () {
     var shell = $('proxyShell');
     if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); return; }
@@ -188,7 +191,7 @@
     $('proxyFull').innerHTML = on
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>'
       : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
-    setChrome(on);
+    setChrome(on, on);
   });
   document.addEventListener('mousemove', function (e) { if (e.clientY < 42) $('proxyTop').classList.add('show'); });
   $('proxyTop').addEventListener('mouseleave', function () { if (!pinned) $('proxyTop').classList.remove('show'); });
