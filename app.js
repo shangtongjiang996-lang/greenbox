@@ -7327,6 +7327,22 @@ app.get('/api/admin/appeals', async (req, res) => {
   res.json({ appeals: list });
 });
 
+app.get('/api/admin/governance-summary', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const [appeals, reports, feedback, submissions] = await Promise.all([
+    readAppeals(), kvGet('reports'), kvGet('feedback'), kvGet('tool_submissions'),
+  ]);
+  const pending = list => (Array.isArray(list) ? list.filter(x => x && (!x.status || x.status === 'pending' || x.status === 'open' || x.status === 'pending_admin')).length : 0);
+  const reportList = Array.isArray(reports) ? reports.filter(x => x && x.status === 'pending') : [];
+  res.json({
+    appeals: pending(appeals),
+    reports: reportList.length,
+    reportTypes: reportList.reduce((acc, r) => { const t = r.type || 'other'; acc[t] = (acc[t] || 0) + 1; return acc; }, {}),
+    feedback: pending(feedback),
+    submissions: pending(submissions),
+  });
+});
+
 app.post('/api/admin/appeals/:id/review', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const id = String(req.params.id || '');

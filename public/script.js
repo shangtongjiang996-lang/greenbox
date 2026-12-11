@@ -678,18 +678,23 @@ const THEME_ICON = {
     var user = null;
     try { user = JSON.parse(localStorage.getItem('greenbox_user') || 'null'); } catch (e) {}
     if (user && user.role === 'admin') {
-      Promise.all([
-        fetch('/api/admin/appeals', { headers: { Authorization: 'Bearer ' + getToken() } }).then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; }),
-        fetch('/api/admin/reports?status=pending', { headers: { Authorization: 'Bearer ' + getToken() } }).then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; })
-      ]).then(function (results) {
-          var appeals = results[0] && Array.isArray(results[0].appeals) ? results[0].appeals.filter(function (a) { return a.status === 'pending'; }).length : 0;
-          var reports = Array.isArray(results[1]) ? results[1].length : 0;
-          if (!appeals && !reports) return;
+      fetch('/api/admin/governance-summary', { headers: { Authorization: 'Bearer ' + getToken() } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (summary) {
+          if (!summary) return;
+          var parts = [];
+          if (summary.appeals) parts.push(summary.appeals + ' 条申诉');
+          if (summary.reports) parts.push(summary.reports + ' 条举报');
+          if (summary.feedback) parts.push(summary.feedback + ' 条反馈');
+          if (summary.submissions) parts.push(summary.submissions + ' 条投稿');
+          if (!parts.length) return;
+          var typeText = summary.reportTypes && Object.keys(summary.reportTypes).length
+            ? '举报类型：' + Object.keys(summary.reportTypes).map(function (k) { return k + ' ' + summary.reportTypes[k]; }).join('、')
+            : '';
           var el = document.createElement('div');
           el.className = 'gb-gov-notice';
-          el.innerHTML = '<b>待处理治理事项</b>' +
-            (appeals ? appeals + ' 条申诉 · ' : '') + (reports ? reports + ' 条举报 · ' : '') +
-            '<a href="/admin.html">打开后台</a><button class="x" type="button" aria-label="关闭">×</button>';
+          el.innerHTML = '<b>待处理治理事项</b>' + parts.join(' · ') + (typeText ? '<br><span style="color:var(--muted);font-size:.72rem;">' + typeText + '</span>' : '') +
+            '<br><a href="/admin.html">打开后台</a><button class="x" type="button" aria-label="关闭">×</button>';
           el.querySelector('.x').addEventListener('click', function () { try { sessionStorage.setItem(key, '1'); } catch (e) {} el.remove(); });
           document.body.appendChild(el);
         }).catch(function () {});
