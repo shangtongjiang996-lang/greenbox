@@ -55,6 +55,7 @@
   </div>
 </main>
 <script src="/script.js"></script>
+<script src="/dialog.js"></script>
 <script>
 (function () {
   'use strict';
@@ -137,17 +138,18 @@
     }
   }
   async function deleteFile(path) {
-    if (!confirm('删除文件 ' + path + '？')) return;
+    if (!(await gbConfirm('删除文件 ' + path + '？', { title: '删除文件', danger: true, okText: '删除' }))) return;
     try {
       await api('/api/workspace/file?project=' + encodeURIComponent(currentProject) + '&path=' + encodeURIComponent(path), { method: 'DELETE' });
       delete files[currentProject + ':' + path];
       if (currentPath === path) { currentPath = ''; $('wsEditor').value = ''; $('wsEditor').disabled = true; }
       renderFiles();
       $('wsSaveState').textContent = '已删除';
-    } catch (e) { alert(e.message); }
+      showToast('文件已删除', 'success');
+    } catch (e) { showToast(e.message, 'error'); }
   }
   $('wsSave').onclick = async function () {
-    if (!currentProject || !currentPath) { alert('请先选择文件'); return; }
+    if (!currentProject || !currentPath) { showToast('请先选择文件', 'error'); return; }
     var btn = $('wsSave');
     btn.disabled = true;
     $('wsSaveState').textContent = '保存中...';
@@ -156,14 +158,15 @@
       files[currentProject + ':' + currentPath] = $('wsEditor').value;
       $('wsSaveState').textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
       renderFiles();
+      showToast('文件已保存', 'success');
     } catch (e) {
       $('wsSaveState').textContent = '保存失败：' + e.message;
-      alert('保存失败：' + e.message);
+      showToast('保存失败：' + e.message, 'error');
     } finally { btn.disabled = false; }
   };
   $('wsAddProject').onclick = async function () {
     var name = $('wsNewProject').value.trim();
-    if (!name) return;
+    if (!name) { showToast('请输入项目名称', 'error'); return; }
     try {
       var d = await api('/api/workspace/projects', { method: 'POST', body: { name: name } });
       projects.unshift(d.project);
@@ -174,19 +177,29 @@
       $('wsEditor').disabled = true;
       renderProjects();
       renderFiles();
-    } catch (e) { alert(e.message); }
+      showToast('项目已创建', 'success');
+    } catch (e) { showToast(e.message, 'error'); }
   };
-  $('wsAddFile').onclick = function () {
+  $('wsAddFile').onclick = async function () {
     var p = $('wsNewFile').value.trim().replace(/[^a-zA-Z0-9._/-]/g, '').replace(/\.\./g, '');
-    if (!p || !currentProject) { alert('请先选择项目并填写文件名'); return; }
-    files[currentProject + ':' + p] = files[currentProject + ':' + p] || '';
-    $('wsNewFile').value = '';
-    currentPath = p;
-    $('wsEditor').value = '';
-    $('wsEditor').disabled = false;
-    $('wsSaveState').textContent = '新文件，编辑后保存';
-    renderFiles();
-    $('wsEditor').focus();
+    if (!p) { showToast('请输入文件名', 'error'); return; }
+    if (!currentProject) { showToast('请先选择项目', 'error'); return; }
+    var btn = $('wsAddFile');
+    btn.disabled = true;
+    try {
+      await api('/api/workspace/file', { method: 'PUT', body: { project: currentProject, path: p, content: '' } });
+      files[currentProject + ':' + p] = '';
+      $('wsNewFile').value = '';
+      currentPath = p;
+      $('wsEditor').value = '';
+      $('wsEditor').disabled = false;
+      $('wsSaveState').textContent = '新文件，编辑后保存';
+      renderFiles();
+      $('wsEditor').focus();
+      showToast('文件已创建', 'success');
+    } catch (e) {
+      showToast('创建文件失败：' + e.message, 'error');
+    } finally { btn.disabled = false; }
   };
   load().catch(function (e) { $('wsProjects').innerHTML = '<div class="ws-empty">' + esc(e.message) + '</div>'; });
 })();
