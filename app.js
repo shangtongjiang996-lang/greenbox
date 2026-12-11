@@ -1451,6 +1451,97 @@ app.put('/api/assistant/prefs', async (req, res) => {
   res.json({ success: true, callUser, assistantName });
 });
 
+// ===== 云端工作区（按用户隔离，供 AI 工具读写文本文件） =====
+const WORKSPACE_FILE_LIMIT = 200000;
+const WORKSPACE_FILES_LIMIT = 80;
+const WORKSPACE_TOKEN_LIMIT = 50000;
+const WORKSPACE_WINDOW_MS = 5 * 3600 * 1000;
+
+async function getWorkspace(username) {
+  const raw = await kvGet(`workspace:${username}`);
+  const data = raw && typeof raw === 'object' ? raw : {};
+  return {
+    projects: Array.isArray(data.projects) ? data.projects.slice(0, 30) : [],
+    files: data.files && typeof data.files === 'object' ? data.files : {},
+  };
+}
+
+async function workspaceUsage(username) {
+  const bucket = Math.floor(Date.now() / WORKSPACE_WINDOW_MS);
+  const used = parseInt(await kvGet(`workspace_usage:${username}:${bucket}`) || '0', 10) || 0;
+  return { used, limit: WORKSPACE_TOKEN_LIMIT, bucket, resetAt: (bucket + 1) * WORKSPACE_WINDOW_MS };
+}
+
+app.get('/api/workspace', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const space = await getWorkspace(session.username);
+  const usage = await workspaceUsage(session.username);
+  res.json({ projects: space.projects, files: space.files, usage, isAdmin: await isAdminSession(session) });
+});
+
+app.post('/api/workspace/projects', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const name = String((req.body && req.body.name) || '').replace(/[<>]/g, '').trim().slice(0, 40);
+  if (!name) return res.status(400).json({ error: '请输入项目名称' });
+  const space = await getWorkspace(session.username);
+  if (space.projects.length >= 30) return res.status(400).json({ error: '最多 30 个项目' });
+  const project = { id: 'wp_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), name, createdAt: Date.now() };
+  space.projects.unshift(project);
+  await kvPut(`workspace:${session.username}`, space);
+  res.json({ success: true, project });
+});
+
+app.delete('/api/workspace/projects/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const space = await getWorkspace(session.username);
+  const id = String(req.params.id || '');
+  space.projects = space.projects.filter(p => p.id !== id);
+  Object.keys(space.files).forEach(k => { if (k.startsWith(id + ':')) delete space.files[k]; });
+  await kvPut(`workspace:${session.username}`, space);
+  res.json({ success: true });
+});
+
+app.get('/api/workspace/file', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const project = String(req.query.project || '');
+  const path = String(req.query.path || '');
+  const space = await getWorkspace(session.username);
+  res.json({ content: space.files[`${project}:${path}`] || '' });
+});
+
+app.put('/api/workspace/file', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const project = String((req.body && req.body.project) || '');
+  const path = String((req.body && req.body.path) || '').replace(/[^a-zA-Z0-9._/-]/g, '').replace(/\.\./g, '').slice(0, 160);
+  const content = String((req.body && req.body.content) || '');
+  if (!project || !path) return res.status(400).json({ error: '项目和路径不能为空' });
+  if (content.length > WORKSPACE_FILE_LIMIT) return res.status(413).json({ error: '文件不能超过 200KB' });
+  const space = await getWorkspace(session.username);
+  if (!space.projects.some(p => p.id === project)) return res.status(404).json({ error: '项目不存在' });
+  const prefix = project + ':';
+  const count = Object.keys(space.files).filter(k => k.startsWith(prefix)).length;
+  if (count >= WORKSPACE_FILES_LIMIT && !space.files[`${project}:${path}`]) return res.status(400).json({ error: '每个项目最多 80 个文件' });
+  space.files[`${project}:${path}`] = content;
+  await kvPut(`workspace:${session.username}`, space);
+  res.json({ success: true });
+});
+
+app.delete('/api/workspace/file', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const project = String(req.query.project || '');
+  const path = String(req.query.path || '');
+  const space = await getWorkspace(session.username);
+  delete space.files[`${project}:${path}`];
+  await kvPut(`workspace:${session.username}`, space);
+  res.json({ success: true });
+});
+
 app.get('/api/verify', async (req, res) => {
   const token = getBearerToken(req);
   const session = await getSession(token);

@@ -1189,6 +1189,7 @@ const THEME_ICON = {
     + '<a class="gb-sidebar-link" href="/tools.html">' + icon('tool') + '<span>工具中心</span></a>'
     + '<a class="gb-sidebar-link" href="/resources.html">' + icon('download') + '<span>资源中心</span></a>'
     + '<a class="gb-sidebar-link" href="/mystorage.html">' + icon('user') + '<span>私人空间</span></a>'
+    + '<a class="gb-sidebar-link" href="/workspace.html">' + icon('tool') + '<span>云端工作区</span></a>'
     + '<a class="gb-sidebar-link" href="/changelog.html">' + icon('edit') + '<span>更新日志</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="4" href="/proxy.html">' + icon('link') + '<span>网页代理</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="1" href="/notifications.html">' + icon('bell') + '<span>通知中心</span></a>'

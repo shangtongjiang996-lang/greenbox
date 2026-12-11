@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>云端工作区 - GreenBox</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);})();</script>
+<style>
+  .ws-wrap{max-width:1100px;margin:1.4rem auto 3rem;padding:0 1rem}
+  .ws-head{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .ws-head h1{font-size:1.45rem;margin:0}.ws-head p{color:var(--muted);font-size:.8rem;margin:4px 0 0}
+  .ws-usage{font-size:.72rem;color:var(--muted);background:var(--bg-alt);border:1px solid var(--border);padding:5px 9px;border-radius:999px}
+  .ws-layout{display:grid;grid-template-columns:250px 1fr;gap:12px;min-height:520px}
+  .ws-side,.ws-main{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow)}
+  .ws-side{padding:12px}.ws-main{padding:12px;display:flex;flex-direction:column;min-width:0}
+  .ws-side h2{font-size:.8rem;margin:0 0 8px;color:var(--muted)}
+  .ws-row{display:flex;gap:5px;margin-bottom:8px}.ws-row input{flex:1;min-width:0;padding:7px;border:1px solid var(--border);border-radius:7px;background:var(--bg-alt);color:var(--text);font:inherit;font-size:.78rem}
+  .ws-row button{border:0;border-radius:7px;background:var(--primary);color:#fff;padding:0 9px;cursor:pointer;font-weight:700}
+  .ws-proj{display:block;width:100%;text-align:left;border:1px solid transparent;background:transparent;color:var(--text);padding:7px;border-radius:7px;cursor:pointer;font:inherit;font-size:.8rem;margin-bottom:3px}
+  .ws-proj.active{background:var(--primary-light);border-color:var(--primary);color:var(--primary-dark);font-weight:700}
+  .ws-file{display:flex;align-items:center;gap:4px;margin:2px 0}.ws-file button:first-child{flex:1;text-align:left;border:0;background:transparent;color:var(--muted);padding:5px;border-radius:6px;cursor:pointer;font:inherit;font-size:.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ws-file button:first-child:hover{background:var(--bg-alt);color:var(--text)}.ws-file .x{border:0;background:transparent;color:#ef4444;cursor:pointer}
+  .ws-main textarea{flex:1;min-height:400px;width:100%;resize:vertical;border:1px solid var(--border);border-radius:9px;background:var(--bg-alt);color:var(--text);font:12px/1.6 ui-monospace,Consolas,monospace;padding:10px}
+  .ws-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}.ws-path{font:11px ui-monospace,monospace;color:var(--muted)}
+  .ws-btn{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);padding:5px 9px;font:inherit;font-size:.76rem;cursor:pointer}.ws-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:700}
+  .ws-empty{color:var(--muted);font-size:.8rem;padding:1rem;border:1px dashed var(--border);border-radius:9px}
+  @media(max-width:700px){.ws-layout{grid-template-columns:1fr}.ws-main textarea{min-height:300px}}
+</style>
+</head>
+<body>
+<nav class="navbar"><div class="container"><a href="index.html" class="logo">GreenBox</a><ul class="nav-links"><li><a href="index.html">首页</a></li><li><a href="/workspace.html" class="active">云端工作区</a></li><li><a href="/mystorage.html">私人空间</a></li><li id="profile-nav"><a href="/profile.html">个人中心</a></li></ul><div class="navbar-right"><button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button></div></div></nav>
+<main class="ws-wrap">
+  <div class="ws-head"><div><h1>云端工作区</h1><p>按项目保存代码和数据文件，供 AI 工具读写。每个账号独立隔离。</p></div><span class="ws-usage" id="wsUsage">额度加载中...</span></div>
+  <div class="ws-layout">
+    <aside class="ws-side">
+      <h2>项目</h2>
+      <div class="ws-row"><input id="wsNewProject" maxlength="40" placeholder="新项目名称"><button type="button" id="wsAddProject">+</button></div>
+      <div id="wsProjects"><div class="ws-empty">加载中...</div></div>
+      <h2 style="margin-top:14px;">文件</h2>
+      <div class="ws-row"><input id="wsNewFile" placeholder="例如 main.py"><button type="button" id="wsAddFile">+</button></div>
+      <div id="wsFiles"></div>
+    </aside>
+    <section class="ws-main">
+      <div class="ws-toolbar"><span class="ws-path" id="wsPath">未选择文件</span><button class="ws-btn primary" type="button" id="wsSave">保存文件</button></div>
+      <textarea id="wsEditor" placeholder="选择或新建一个文件开始编辑。AI 工具也可以通过 API 读写这里。" spellcheck="false"></textarea>
+    </section>
+  </div>
+</main>
+<script src="/script.js"></script>
+<script>
+(function(){
+  var token=localStorage.getItem('greenbox_token');if(!token){location.href='/login.html?redirect=/workspace.html';return}
+  var $=function(id){return document.getElementById(id)};var projects=[],files={},currentProject='',currentPath='';
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+  async function api(path,opt){opt=opt||{};opt.headers=Object.assign({'Content-Type':'application/json'},opt.headers||{},{Authorization:'Bearer '+token});if(opt.body&&typeof opt.body!=='string')opt.body=JSON.stringify(opt.body);var r=await fetch(path,opt);var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.error||'请求失败');return d}
+  function render(){var ps=$('wsProjects');ps.innerHTML=projects.length?projects.map(function(p){return '<button class="ws-proj '+(p.id===currentProject?'active':'')+'" type="button" data-proj="'+esc(p.id)+'">'+esc(p.name)+'</button>'}).join(''):'<div class="ws-empty">还没有项目</div>';ps.querySelectorAll('[data-proj]').forEach(function(b){b.onclick=function(){currentProject=b.dataset.proj;currentPath='';renderFiles();render()}});
+    var fs=$('wsFiles');var list=Object.keys(files).filter(function(k){return k.startsWith(currentProject+':')}).map(function(k){return k.slice(currentProject.length+1)});fs.innerHTML=currentProject?(list.length?list.map(function(p){return '<div class="ws-file"><button type="button" data-file="'+esc(p)+'">'+esc(p)+'</button><button class="x" type="button" data-del="'+esc(p)+'">×</button></div>'}).join(''):'<div class="ws-empty">暂无文件</div>'):'<div class="ws-empty">先选择项目</div>';fs.querySelectorAll('[data-file]').forEach(function(b){b.onclick=function(){openFile(b.dataset.file)}});fs.querySelectorAll('[data-del]').forEach(function(b){b.onclick=function(){deleteFile(b.dataset.del)}});
+    $('wsPath').textContent=currentPath||'未选择文件';}
+  function renderFiles(){render()}
+  async function load(){var d=await api('/api/workspace');projects=d.projects||[];files=d.files||{};if(!currentProject&&projects[0])currentProject=projects[0].id;$('wsUsage').textContent=d.isAdmin?'管理员 · 不限':'5 小时已用 '+d.usage.used+' / '+d.usage.limit+' tokens';render()}
+  function openFile(path){currentPath=path;render();api('/api/workspace/file?project='+encodeURIComponent(currentProject)+'&path='+encodeURIComponent(path)).then(function(d){$('wsEditor').value=d.content||''}).catch(function(e){alert(e.message)})}
+  async function deleteFile(path){if(!confirm('删除文件 '+path+'？'))return;await api('/api/workspace/file?project='+encodeURIComponent(currentProject)+'&path='+encodeURIComponent(path),{method:'DELETE'});delete files[currentProject+':'+path];if(currentPath===path){currentPath='';$('wsEditor').value=''}render()}
+  $('wsAddProject').onclick=async function(){var name=$('wsNewProject').value.trim();if(!name)return;var d=await api('/api/workspace/projects',{method:'POST',body:{name}});projects.unshift(d.project);$('wsNewProject').value='';currentProject=d.project.id;render()};
+  $('wsAddFile').onclick=function(){var p=$('wsNewFile').value.trim();if(!p||!currentProject){alert('请先选择项目并填写文件名');return}files[currentProject+':'+p]=files[currentProject+':'+p]||'';$('wsNewFile').value='';openFile(p);render()};
+  $('wsSave').onclick=async function(){if(!currentProject||!currentPath){alert('请先选择文件');return}await api('/api/workspace/file',{method:'PUT',body:{project:currentProject,path:currentPath,content:$('wsEditor').value}});files[currentProject+':'+currentPath]=$('wsEditor').value;alert('已保存');render()};
+  load().catch(function(e){$('wsProjects').innerHTML='<div class="ws-empty">'+esc(e.message)+'</div>'});
+})();
+</script>
+</body>
+</html>
