@@ -32,6 +32,8 @@
   .ws-btn{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);padding:5px 9px;font:inherit;font-size:.76rem;cursor:pointer}.ws-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:700}
   .ws-btn:disabled{opacity:.55;cursor:not-allowed}
   .ws-empty{color:var(--muted);font-size:.8rem;padding:1rem;border:1px dashed var(--border);border-radius:9px}
+  .ws-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:10050;background:#0f172a;color:#fff;border-radius:999px;padding:9px 16px;font-size:.8rem;box-shadow:0 10px 30px rgba(0,0,0,.24);transition:opacity .2s}
+  .ws-toast.hide{opacity:0}
   @media(max-width:700px){.ws-layout{grid-template-columns:1fr}.ws-main textarea{min-height:300px}}
 </style>
 </head>
@@ -64,6 +66,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var projects = [], files = {}, currentProject = '', currentPath = '';
 
+  function notice(msg){ var old=document.querySelector(".ws-toast"); if(old) old.remove(); var el=document.createElement("div"); el.className="ws-toast"; el.textContent=String(msg||""); document.body.appendChild(el); setTimeout(function(){ el.classList.add("hide"); setTimeout(function(){ el.remove(); },200); },2200); }
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -145,11 +148,11 @@
       if (currentPath === path) { currentPath = ''; $('wsEditor').value = ''; $('wsEditor').disabled = true; }
       renderFiles();
       $('wsSaveState').textContent = '已删除';
-      showToast('文件已删除', 'success');
-    } catch (e) { showToast(e.message, 'error'); }
+      notice('文件已删除', 'success');
+    } catch (e) { notice(e.message, 'error'); }
   }
   $('wsSave').onclick = async function () {
-    if (!currentProject || !currentPath) { showToast('请先选择文件', 'error'); return; }
+    if (!currentProject || !currentPath) { notice('请先选择文件', 'error'); return; }
     var btn = $('wsSave');
     btn.disabled = true;
     $('wsSaveState').textContent = '保存中...';
@@ -158,15 +161,15 @@
       files[currentProject + ':' + currentPath] = $('wsEditor').value;
       $('wsSaveState').textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
       renderFiles();
-      showToast('文件已保存', 'success');
+      notice('文件已保存', 'success');
     } catch (e) {
       $('wsSaveState').textContent = '保存失败：' + e.message;
-      showToast('保存失败：' + e.message, 'error');
+      notice('保存失败：' + e.message, 'error');
     } finally { btn.disabled = false; }
   };
   $('wsAddProject').onclick = async function () {
     var name = $('wsNewProject').value.trim();
-    if (!name) { showToast('请输入项目名称', 'error'); return; }
+    if (!name) { notice('请输入项目名称', 'error'); return; }
     try {
       var d = await api('/api/workspace/projects', { method: 'POST', body: { name: name } });
       projects.unshift(d.project);
@@ -177,13 +180,13 @@
       $('wsEditor').disabled = true;
       renderProjects();
       renderFiles();
-      showToast('项目已创建', 'success');
-    } catch (e) { showToast(e.message, 'error'); }
+      notice('项目已创建', 'success');
+    } catch (e) { notice(e.message, 'error'); }
   };
   $('wsAddFile').onclick = async function () {
     var p = $('wsNewFile').value.trim().replace(/[^a-zA-Z0-9._/-]/g, '').replace(/\.\./g, '');
-    if (!p) { showToast('请输入文件名', 'error'); return; }
-    if (!currentProject) { showToast('请先选择项目', 'error'); return; }
+    if (!p) { notice('请输入文件名', 'error'); return; }
+    if (!currentProject) { notice('请先选择项目', 'error'); return; }
     var btn = $('wsAddFile');
     btn.disabled = true;
     try {
@@ -196,9 +199,9 @@
       $('wsSaveState').textContent = '新文件，编辑后保存';
       renderFiles();
       $('wsEditor').focus();
-      showToast('文件已创建', 'success');
+      notice('文件已创建', 'success');
     } catch (e) {
-      showToast('创建文件失败：' + e.message, 'error');
+      notice('创建文件失败：' + e.message, 'error');
     } finally { btn.disabled = false; }
   };
   load().catch(function (e) { $('wsProjects').innerHTML = '<div class="ws-empty">' + esc(e.message) + '</div>'; });
