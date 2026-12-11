@@ -1556,18 +1556,22 @@ async function executeWorkspaceTool(username, isAdmin, call) {
   let args = {};
   try { args = JSON.parse((call && call.function && call.function.arguments) || '{}'); } catch (e) {}
   const space = await getWorkspace(username);
+  const resolveProject = value => space.projects.find(p => p && (p.id === value || p.name === value));
   if (name === 'workspace_list') {
-    return { projects: space.projects, files: Object.keys(space.files).filter(k => !args.project || k.startsWith(args.project + ':')).map(k => k.split(':').slice(1).join(':')) };
+    const selected = args.project ? resolveProject(args.project) : null;
+    return { projects: space.projects, files: Object.keys(space.files).filter(k => !selected || k.startsWith(selected.id + ':')).map(k => k.split(':').slice(1).join(':')) };
   }
-  if (!args.project || !space.projects.some(p => p.id === args.project)) return { error: '项目不存在' };
-  if (name === 'workspace_read') return { content: space.files[`${args.project}:${args.path}`] || '' };
+  const project = resolveProject(args.project);
+  if (!project) return { error: '项目不存在' };
+  const projectId = project.id;
+  if (name === 'workspace_read') return { content: space.files[`${projectId}:${args.path}`] || '' };
   if (name === 'workspace_delete') {
-    delete space.files[`${args.project}:${args.path}`];
+    delete space.files[`${projectId}:${args.path}`];
     await kvPut(`workspace:${username}`, space);
-    return { success: true, project: args.project, path: args.path };
+    return { success: true, project: projectId, path: args.path };
   }
   if (name === 'workspace_append' || name === 'workspace_replace') {
-    const old = space.files[`${args.project}:${args.path}`] || '';
+    const old = space.files[`${projectId}:${args.path}`] || '';
     let content;
     if (name === 'workspace_append') content = old + String(args.content || '');
     else {
@@ -1581,9 +1585,9 @@ async function executeWorkspaceTool(username, isAdmin, call) {
       if (usage.used + 400 > usage.limit) return { error: '5 小时工作区 token 额度已用完' };
       await kvIncr(`workspace_usage:${username}:${usage.bucket}`, 400);
     }
-    space.files[`${args.project}:${args.path}`] = content;
+    space.files[`${projectId}:${args.path}`] = content;
     await kvPut(`workspace:${username}`, space);
-    return { success: true, project: args.project, path: args.path };
+    return { success: true, project: projectId, path: args.path };
   }
   if (name === 'workspace_write') {
     const content = String(args.content || '');
@@ -1593,9 +1597,9 @@ async function executeWorkspaceTool(username, isAdmin, call) {
       if (usage.used + 400 > usage.limit) return { error: '5 小时工作区 token 额度已用完' };
       await kvIncr(`workspace_usage:${username}:${usage.bucket}`, 400);
     }
-    space.files[`${args.project}:${args.path}`] = content;
+    space.files[`${projectId}:${args.path}`] = content;
     await kvPut(`workspace:${username}`, space);
-    return { success: true, project: args.project, path: args.path };
+    return { success: true, project: projectId, path: args.path };
   }
   return { error: '未知工作区工具' };
 }
