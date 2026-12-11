@@ -8184,6 +8184,14 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   const cleanCategory = FORUM_CATEGORIES.find(c => c.id === category) ? category : 'general';
   const cleanTags = String(tags).split(/[,\s，]+/).map(t => t.trim()).filter(Boolean).slice(0, 5);
   let postResource = resource;
+  const videoResourceId = String(req.body.videoResourceId || '');
+  if (videoResourceId && /^res_[a-zA-Z0-9]+$/.test(videoResourceId)) {
+    const videoRecord = await kvGet(`resource:${videoResourceId}`);
+    if (videoRecord) {
+      postResource = videoRecord;
+      if (!cleanVideoUrl) cleanVideoUrl = String(videoRecord.playUrl || '').slice(0, 1200);
+    }
+  }
   if (!postResource && cleanVideoUrl && String(req.body.syncResource || '') === '1') {
     const syncCategory = ['movie', 'music', 'software', 'other'].includes(req.body.syncCategory) ? req.body.syncCategory : 'other';
     const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');

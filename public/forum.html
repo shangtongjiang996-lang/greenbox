@@ -809,6 +809,7 @@
         <div class="form-field">
           <label>视频直链（可选，支持 mp4 / webm / m3u8）</label>
           <input type="url" id="newPostVideoUrl" placeholder="https://example.com/video.mp4">
+          <select id="newPostVideoResource" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);"><option value="">从我的资源选择视频</option></select>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--forum-muted);margin-top:8px;"><input type="checkbox" id="newPostSyncResource"> 同时保存到资源中心</label>
           <select id="newPostSyncCategory" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);">
             <option value="movie">电影</option><option value="music">音乐</option><option value="software">软件</option><option value="other">其他</option>
@@ -1853,6 +1854,20 @@
       renderNewPostCats();
       postImages = [];
       renderPostImages();
+      (async function loadVideoResources() {
+        try {
+          const r = await fetch('/api/user/resources', { headers: { Authorization: 'Bearer ' + token } });
+          const d = await r.json();
+          const sel = document.getElementById('newPostVideoResource');
+          if (!sel) return;
+          const videos = (d.items || []).filter(x => x.kind === 'video' || /\.(mp4|webm|m3u8)$/i.test(x.playUrl || ''));
+          sel.innerHTML = '<option value="">从我的资源选择视频</option>' + videos.map(x => '<option value="' + escapeHtml(x.id) + '" data-url="' + escapeHtml(x.playUrl || '') + '">' + escapeHtml(x.title || x.id) + '</option>').join('');
+          sel.onchange = function () {
+            const opt = sel.options[sel.selectedIndex];
+            if (opt && opt.dataset.url) document.getElementById('newPostVideoUrl').value = opt.dataset.url;
+          };
+        } catch (e) {}
+      })();
       document.getElementById('newPostModal').classList.add('show');
       if (draft && (draft.title || draft.content)) showToast('已恢复上次草稿', 'info');
       setTimeout(() => document.getElementById('newPostTitle').focus(), 100);
@@ -1919,6 +1934,7 @@
         fd.append('tags', tags);
         if (resourceId) fd.append('resourceId', resourceId);
         fd.append('videoUrl', (document.getElementById('newPostVideoUrl') || {}).value || '');
+        fd.append('videoResourceId', (document.getElementById('newPostVideoResource') || {}).value || '');
         fd.append('syncResource', (document.getElementById('newPostSyncResource') || {}).checked ? '1' : '0');
         fd.append('syncCategory', (document.getElementById('newPostSyncCategory') || {}).value || 'other');
         postImages.forEach(img => fd.append('images', img.file));
