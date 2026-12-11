@@ -8222,6 +8222,52 @@ app.get('/api/forum/posts', async (req, res) => {
   });
 });
 
+const forumVideoUpload = multer({ dest: '/tmp', limits: { fileSize: 512 * 1024 * 1024 } });
+
+app.post('/api/forum/video', forumVideoUpload.single('video'), async (req, res) => {
+  const fs = require('fs');
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const moderationBlock = await checkModeration(session.username, 'post');
+  if (moderationBlock) return res.status(403).json({ error: moderationBlock });
+  if (!req.file) return res.status(400).json({ error: '没有收到视频文件' });
+  const temp = req.file.path;
+  try {
+    const storage = await getStorageAccount(req.body.storageId);
+    if (!storage || !storage.bucket) return res.status(400).json({ error: '存储分区不存在' });
+    const size = req.file.size;
+    if (session.role !== 'admin') {
+      const used = await usedQuota(session.username);
+      if (used + size > USER_TOTAL_LIMIT) return res.status(429).json({ error: '私人存储空间不足，总容量 512MB' });
+    }
+    const ext = String((req.file.originalname || 'video.mp4').split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'mp4';
+    const objectKey = `resources/${session.username}/${crypto.randomUUID()}.${ext}`;
+    await getStorageClient(storage).send(new PutObjectCommand({
+      Bucket: storage.bucket, Key: objectKey, Body: fs.createReadStream(temp), ContentLength: size,
+      ContentType: req.file.mimetype || 'video/mp4',
+    }));
+    const playUrl = await getSignedUrl(getStorageClient(storage), new GetObjectCommand({ Bucket: storage.bucket, Key: objectKey }), { expiresIn: 7 * 24 * 3600 });
+    const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+    const category = ['movie', 'music', 'software', 'other'].includes(req.body.category) ? req.body.category : 'movie';
+    const record = {
+      id: resourceId, objectKey, playUrl, title: cleanTitle(req.body.title || req.file.originalname || '视频'),
+      category, fileSize: size, uploader: session.username, type: 'file',
+      storageId: storage.id, storageName: storage.name, createdAt: Date.now(),
+    };
+    await kvPut(`resource:${resourceId}`, record);
+    const indexKey = `resource_index:${category}`;
+    const index = (await kvGet(indexKey)) || [];
+    index.unshift(resourceId);
+    await kvPut(indexKey, index.slice(0, 500));
+    if (session.role !== 'admin') await kvPut(`upload_quota:${session.username}`, (await usedQuota(session.username)) + size);
+    res.json({ success: true, resourceId, playUrl, fileSize: size, storageName: storage.name });
+  } catch (e) {
+    res.status(500).json({ error: '视频上传失败：' + (e.message || '未知错误') });
+  } finally {
+    try { fs.unlink(temp, () => {}); } catch (e) {}
+  }
+});
+
 app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   const token = getBearerToken(req);
   const session = await getSession(token);

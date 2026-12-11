@@ -815,6 +815,8 @@
             <option value="movie">电影</option><option value="music">音乐</option><option value="software">软件</option><option value="other">其他</option>
           </select>
           <select id="newPostSyncStorage" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);"><option value="default">默认存储分区</option></select>
+          <div style="margin-top:7px;font-size:12px;color:var(--forum-muted);">或者上传视频到我的私人存储（与 512MB 共用，最大 512MB）</div>
+          <input type="file" id="newPostVideoFile" accept="video/*" style="margin-top:6px;font-size:12px;color:var(--forum-muted);">
           <div style="font-size:11px;color:var(--forum-muted);margin-top:4px;">外链视频只记录链接，不占用 512MB 存储空间。</div>
         </div>
         <div class="form-field">
@@ -1936,6 +1938,20 @@
       btn.innerHTML = '<span class="loading-spinner"></span>';
 
       try {
+        let uploadedVideoResourceId = '';
+        const videoFile = document.getElementById('newPostVideoFile').files[0];
+        if (videoFile) {
+          if (videoFile.size > 512 * 1024 * 1024) throw new Error('视频不能超过 512MB');
+          const uploadFd = new FormData();
+          uploadFd.append('video', videoFile);
+          uploadFd.append('title', title);
+          uploadFd.append('category', (document.getElementById('newPostSyncCategory') || {}).value || 'movie');
+          uploadFd.append('storageId', (document.getElementById('newPostSyncStorage') || {}).value || 'default');
+          const uploadRes = await fetch('/api/forum/video', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: uploadFd });
+          const uploadData = await uploadRes.json();
+          if (!uploadRes.ok) throw new Error(uploadData.error || '视频上传失败');
+          uploadedVideoResourceId = uploadData.resourceId;
+        }
         const fd = new FormData();
         fd.append('title', title);
         fd.append('content', content);
@@ -1943,7 +1959,7 @@
         fd.append('tags', tags);
         if (resourceId) fd.append('resourceId', resourceId);
         fd.append('videoUrl', (document.getElementById('newPostVideoUrl') || {}).value || '');
-        fd.append('videoResourceId', (document.getElementById('newPostVideoResource') || {}).value || '');
+        fd.append('videoResourceId', uploadedVideoResourceId || (document.getElementById('newPostVideoResource') || {}).value || '');
         fd.append('syncResource', (document.getElementById('newPostSyncResource') || {}).checked ? '1' : '0');
         fd.append('syncCategory', (document.getElementById('newPostSyncCategory') || {}).value || 'other');
         fd.append('syncStorageId', (document.getElementById('newPostSyncStorage') || {}).value || 'default');
