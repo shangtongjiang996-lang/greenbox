@@ -1135,6 +1135,13 @@
           <button class="btn btn-outline" type="button" onclick="loadBackupStatus()">刷新备份状态</button>
         </div>
         <div id="backupLast" style="color:#64748b;font-size:0.82rem;margin-bottom:0.7rem;">备份状态加载中...</div>
+        <div style="display:flex;gap:0.55rem;align-items:center;flex-wrap:wrap;margin:0.7rem 0;padding:0.7rem;background:#f8fafc;border-radius:9px;">
+          <label style="font-size:0.82rem;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="backupScheduleEnabled"> 定时备份到 B2</label>
+          <input type="time" id="backupScheduleTime" value="03:30" style="padding:0.38rem 0.5rem;border:1px solid #cbd5e1;border-radius:7px;">
+          <button class="btn btn-outline btn-sm" type="button" onclick="saveBackupSchedule()">保存时间</button>
+          <span id="backupScheduleStatus" style="font-size:0.78rem;color:#64748b;"></span>
+        </div>
+        <div id="backupHistory" style="font-size:0.8rem;color:#64748b;margin-bottom:0.7rem;"></div>
         <hr style="border:none;border-top:1px solid #e2e8f0;margin:1rem 0;">
         <div style="display:flex;flex-direction:column;gap:0.6rem;">
           <input type="file" id="backupFile" accept=".json,application/json">
@@ -3178,11 +3185,37 @@ async function loadBackupStatus() {
     const res = await fetch('/api/admin/backup/status', { headers: { 'Authorization': `Bearer ${token}` } });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '读取失败');
+    if (data.schedule) {
+      document.getElementById('backupScheduleEnabled').checked = !!data.schedule.enabled;
+      document.getElementById('backupScheduleTime').value = data.schedule.time || '03:30';
+    }
+    const hist = Array.isArray(data.history) ? data.history : [];
+    document.getElementById('backupHistory').innerHTML = hist.length
+      ? '<b>最近备份记录</b>' + hist.slice(0, 10).map(function (h) {
+          return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #e2e8f0;"><span>' + new Date(h.lastAt).toLocaleString('zh-CN') + (h.source === 'scheduled' ? ' · 定时' : ' · 手动') + '</span><span>' + (h.size / 1024 / 1024).toFixed(2) + ' MB · ' + h.keys + ' 键</span></div>';
+        }).join('')
+      : '还没有云端备份记录';
     if (!data.status) { el.textContent = data.configured ? '还没有执行过 B2 备份' : '未配置 B2_BUCKET_NAME，只能手动下载'; return; }
     const s = data.status;
     el.textContent = `最近备份：${new Date(s.lastAt).toLocaleString('zh-CN')} · ${s.keys} 个键 · ${(s.size / 1024 / 1024).toFixed(2)} MB`;
   } catch (e) { el.textContent = '备份状态读取失败：' + e.message; }
 }
+
+window.saveBackupSchedule = async function () {
+  const status = document.getElementById('backupScheduleStatus');
+  status.textContent = '保存中...';
+  try {
+    const res = await fetch('/api/admin/backup/schedule', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ enabled: document.getElementById('backupScheduleEnabled').checked, time: document.getElementById('backupScheduleTime').value })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    status.textContent = '已保存';
+    showToast('备份计划已保存', 'success');
+  } catch (e) { status.textContent = e.message; showToast(e.message, 'error'); }
+};
 
 window.runBackup = async function() {
   if (!(await gbConfirm('将把完整数据上传到 B2 备份桶，确定继续？', { title: '立即备份', okText: '开始备份' }))) return;

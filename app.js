@@ -6374,7 +6374,7 @@ async function buildBackupPayload() {
   };
 }
 
-async function uploadBackupToB2(payload) {
+async function uploadBackupToB2(payload, source) {
   if (!process.env.B2_BUCKET_NAME) throw new Error('未配置 B2_BUCKET_NAME');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const key = `backups/greenbox-${stamp}.json`;
@@ -6385,9 +6385,44 @@ async function uploadBackupToB2(payload) {
     Body: body,
     ContentType: 'application/json',
   }));
-  const status = { lastAt: Date.now(), key, size: Buffer.byteLength(body, 'utf8'), keys: Object.keys(payload.keys || {}).length };
+  const status = { lastAt: Date.now(), key, size: Buffer.byteLength(body, 'utf8'), keys: Object.keys(payload.keys || {}).length, source: source || 'manual' };
   await kvPut('backup_status', status);
+  const history = (await kvGet('backup_history')) || [];
+  const list = Array.isArray(history) ? history : [];
+  list.unshift(status);
+  await kvPut('backup_history', list.slice(0, 30));
   return status;
+}
+
+async function getBackupSchedule() {
+  const cfg = await kvGet('backup_schedule');
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(cfg && cfg.time)) ? String(cfg.time) : '03:30';
+  return { enabled: !!(cfg && cfg.enabled), time, updatedAt: (cfg && cfg.updatedAt) || null };
+}
+
+let backupSchedulerStarted = false;
+async function runScheduledBackupIfDue() {
+  try {
+    const schedule = await getBackupSchedule();
+    if (!schedule.enabled || !process.env.B2_BUCKET_NAME) return;
+    const now = new Date(Date.now() + 8 * 3600 * 1000);
+    const hhmm = String(now.getUTCHours()).padStart(2, '0') + ':' + String(now.getUTCMinutes()).padStart(2, '0');
+    if (hhmm !== schedule.time) return;
+    const dateKey = now.toISOString().slice(0, 10);
+    if (String(await kvGet('backup_scheduled_day') || '') === dateKey) return;
+    await kvPut('backup_scheduled_day', dateKey);
+    const payload = await buildBackupPayload();
+    const status = await uploadBackupToB2(payload, 'scheduled');
+    await writeAudit('cron', 'backup:run', status.key, `${status.keys} 个键`);
+  } catch (e) {
+    console.error('scheduled backup:', e.message);
+  }
+}
+function startBackupScheduler() {
+  if (backupSchedulerStarted) return;
+  backupSchedulerStarted = true;
+  setInterval(runScheduledBackupIfDue, 60 * 1000);
+  setTimeout(runScheduledBackupIfDue, 15000);
 }
 
 app.get('/api/admin/backup/export', async (req, res) => {
@@ -6407,7 +6442,18 @@ app.get('/api/admin/backup/export', async (req, res) => {
 app.get('/api/admin/backup/status', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const status = await kvGet('backup_status') || null;
-  res.json({ success: true, status, configured: !!process.env.B2_BUCKET_NAME });
+  const history = await kvGet('backup_history') || [];
+  res.json({ success: true, status, history: Array.isArray(history) ? history : [], schedule: await getBackupSchedule(), configured: !!process.env.B2_BUCKET_NAME });
+});
+
+app.put('/api/admin/backup/schedule', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const time = String((req.body && req.body.time) || '');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return res.status(400).json({ error: '时间格式应为 HH:MM' });
+  const cfg = { enabled: !!(req.body && req.body.enabled), time, updatedAt: Date.now() };
+  await kvPut('backup_schedule', cfg);
+  await writeAudit('admin', 'backup:schedule', time, cfg.enabled ? '启用定时备份' : '停用定时备份');
+  res.json({ success: true, schedule: cfg });
 });
 
 app.post('/api/admin/backup/run', async (req, res) => {
@@ -9263,6 +9309,7 @@ app.use((err, req, res, next) => {
 });
 
 startUptimeMonitor();
+startBackupScheduler();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GreenBox 服务运行在 http://0.0.0.0:${PORT}`);
   console.log(`WebSocket 已就绪（五子棋 + 私聊）`);
