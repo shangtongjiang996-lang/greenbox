@@ -1517,7 +1517,7 @@ app.put('/api/workspace/file', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const project = String((req.body && req.body.project) || '');
-  const path = String((req.body && req.body.path) || '').replace(/[^a-zA-Z0-9._/-]/g, '').replace(/\.\./g, '').slice(0, 160);
+  const path = String((req.body && req.body.path) || '').replace(/[\\:*?"<>|]/g, '').replace(/\.\./g, '').trim().slice(0, 160);
   const content = String((req.body && req.body.content) || '');
   if (!project || !path) return res.status(400).json({ error: '项目和路径不能为空' });
   if (content.length > WORKSPACE_FILE_LIMIT) return res.status(413).json({ error: '文件不能超过 200KB' });

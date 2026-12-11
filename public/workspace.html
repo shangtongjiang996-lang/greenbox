@@ -184,7 +184,7 @@
     } catch (e) { notice(e.message, 'error'); }
   };
   $('wsAddFile').onclick = async function () {
-    var p = $('wsNewFile').value.trim().replace(/[^a-zA-Z0-9._/-]/g, '').replace(/\.\./g, '');
+    var p = $('wsNewFile').value.trim().replace(/[\\:*?"<>|]/g, '').replace(/\.\./g, '').trim();
     if (!p) { notice('请输入文件名', 'error'); return; }
     if (!currentProject) { notice('请先选择项目', 'error'); return; }
     var btn = $('wsAddFile');
