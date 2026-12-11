@@ -63,6 +63,13 @@
   .create-public { font-size:.72rem; color:var(--muted); }
   @media (max-width: 900px) { .create-layout { grid-template-columns:1fr; } .create-preview, .create-preview iframe, .create-preview-empty { min-height:280px; } }
   @media (max-width: 560px) { .create-options { grid-template-columns:1fr; } }
+  .discuss-log{max-height:320px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--bg-alt);margin:8px 0;font-size:.82rem;line-height:1.65}
+  .discuss-msg{margin:0 0 10px;white-space:pre-wrap}
+  .discuss-msg.user{color:var(--primary-dark);font-weight:600}
+  .discuss-msg.ai{color:var(--text)}
+  .discuss-msg .who{display:block;font-size:.68rem;color:var(--muted);font-weight:700;margin-bottom:2px}
+  .discuss-row{display:flex;gap:6px;align-items:flex-end}
+  .discuss-row textarea{flex:1;min-height:64px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--card-bg);color:var(--text);font:inherit;resize:vertical}
 </style>
 </head>
 <body>
@@ -162,6 +169,7 @@
       </div>
       <div class="create-actions">
         <button class="create-btn primary" id="generateBtn" type="button">生成作品</button>
+        <button class="create-btn" id="discussBtn" type="button">先和 AI 讨论</button>
         <button class="create-btn" id="clearBtn" type="button">清空</button>
       </div>
       <div class="create-field" style="margin-top:12px;">
@@ -246,6 +254,23 @@
     <div class="create-field"><label>或者新建作品库</label><div style="display:flex;gap:6px;"><input id="newLibName" placeholder="新作品库名称"><select id="newLibPrivacy" style="width:100px;"><option value="private">私密</option><option value="public">公开</option></select></div></div>
     <div class="create-actions"><button class="create-btn primary" id="confirmSaveBtn" type="button">保存</button><button class="create-btn" id="closeSaveBtn" type="button">取消</button></div>
     <div class="create-status" id="saveModalStatus"></div>
+  </div>
+</div>
+
+<div class="create-modal" id="discussModal">
+  <div class="create-modal-card" style="width:min(700px,96vw);">
+    <h2>先和 AI 讨论细节</h2>
+    <div class="create-note">先把玩法、界面和边界条件聊清楚，再让 AI 开始生成，能明显减少无效 token。</div>
+    <div class="discuss-log" id="discussLog"></div>
+    <div class="discuss-row">
+      <textarea id="discussInput" placeholder="例如：我想要一个竖屏手机游戏，三消玩法，有关卡和道具，先帮我梳理需要确认的细节。"></textarea>
+      <button class="create-btn primary" type="button" id="discussSend">发送</button>
+    </div>
+    <div class="create-actions" style="margin-top:10px;">
+      <button class="create-btn primary" type="button" id="discussStart">按讨论结果开始生成</button>
+      <button class="create-btn" type="button" id="discussClose">关闭</button>
+    </div>
+    <div class="create-status" id="discussStatus"></div>
   </div>
 </div>
 
@@ -431,6 +456,93 @@
   }
   $('generateBtn').addEventListener('click', () => streamGenerate('new'));
   $('reworkBtn').addEventListener('click', () => streamGenerate('rework'));
+
+  // 创作前与 AI 讨论，确认方案后再生成
+  let discussHistory = [];
+  let discussBusy = false;
+  function discussRender() {
+    const log = $('discussLog');
+    log.innerHTML = discussHistory.length ? discussHistory.map(function (m) {
+      return '<div class="discuss-msg ' + (m.role === 'user' ? 'user' : 'ai') + '"><span class="who">' + (m.role === 'user' ? '你' : 'AI') + '</span>' + esc(m.content) + '</div>';
+    }).join('') : '<div class="create-public">先描述你的想法，AI 会帮你把需求拆清楚。</div>';
+    log.scrollTop = log.scrollHeight;
+  }
+  async function discussSend() {
+    if (discussBusy) return;
+    const text = $('discussInput').value.trim();
+    if (!text) return;
+    $('discussInput').value = '';
+    discussHistory.push({ role: 'user', content: text });
+    discussRender();
+    discussBusy = true;
+    $('discussSend').disabled = true;
+    $('discussStatus').textContent = 'AI 正在思考...';
+    const aiMsg = { role: 'assistant', content: '' };
+    discussHistory.push(aiMsg);
+    discussRender();
+    try {
+      const res = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({
+          model: 'glm-4-flash',
+          messages: [
+            { role: 'system', content: '你是 GreenBox 的创作需求顾问。用户在描述想做的网页小工具或小游戏。你的任务是帮用户把需求拆清楚：目标、核心玩法/功能、界面、操作方式、数据保存、边界情况、验收标准。每轮只问最关键的 1 到 3 个问题，并给出建议方案。不要输出 HTML 代码，不要开始生成。' },
+            ...discussHistory.slice(0, -1).map(function (m) { return { role: m.role, content: m.content }; })
+          ]
+        })
+      });
+      if (!res.ok) {
+        let data = null; try { data = await res.json(); } catch (e) {}
+        throw new Error((data && data.error) || 'AI 讨论失败');
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n'); buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find(function (l) { return l.startsWith('data:'); });
+          if (!line) continue;
+          let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+          if (data.content) { aiMsg.content += data.content; discussRender(); }
+          if (data.type === 'error') throw new Error(data.error || 'AI 讨论失败');
+        }
+      }
+      if (!aiMsg.content) aiMsg.content = '我没有收到有效回复，请再发一次或直接开始生成。';
+      discussRender();
+      $('discussStatus').textContent = '可以继续补充，确认方案后点“按讨论结果开始生成”。';
+    } catch (e) {
+      aiMsg.content = aiMsg.content || ('讨论失败：' + e.message);
+      discussRender();
+      $('discussStatus').textContent = e.message;
+    } finally {
+      discussBusy = false;
+      $('discussSend').disabled = false;
+    }
+  }
+  $('discussBtn').addEventListener('click', function () {
+    if (!discussHistory.length && $('createPrompt').value.trim()) {
+      discussHistory.push({ role: 'user', content: $('createPrompt').value.trim() });
+    }
+    $('discussModal').classList.add('show');
+    discussRender();
+    setTimeout(function () { $('discussInput').focus(); }, 50);
+  });
+  $('discussSend').addEventListener('click', discussSend);
+  $('discussInput').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); discussSend(); } });
+  $('discussClose').addEventListener('click', function () { $('discussModal').classList.remove('show'); });
+  $('discussStart').addEventListener('click', function () {
+    const last = discussHistory.slice().reverse().find(function (m) { return m.role === 'assistant' && m.content; });
+    if (!last) { $('discussStatus').textContent = '先和 AI 讨论一轮再开始生成。'; return; }
+    const base = $('createPrompt').value.trim();
+    $('createPrompt').value = (base ? base + '\n\n' : '') + '已确认的方案要点：\n' + last.content.slice(0, 1500);
+    $('discussModal').classList.remove('show');
+    streamGenerate('new');
+  });
 
   async function loadSession() {
     try {
