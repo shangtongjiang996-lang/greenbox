@@ -635,6 +635,7 @@
       <button class="tab-btn" data-tab="feedback">反馈</button>
       <button class="tab-btn" data-tab="review">审核</button>
       <button class="tab-btn" data-tab="moderation">治理</button>
+      <button class="tab-btn" data-tab="appeals">申诉</button>
       <button class="tab-btn" data-tab="backup">备份</button>
       <button class="tab-btn" data-tab="security">安全</button>
       <button class="tab-btn" data-tab="admins" id="admins-tab-btn">管理组</button>
@@ -1125,6 +1126,14 @@
       </div>
     </div>
 
+    <div id="tab-appeals" class="tab-content">
+      <div class="card">
+        <h2>处罚申诉</h2>
+        <p style="color:#64748b;font-size:0.86rem;line-height:1.7;">审核用户提交的处罚申诉。通过后会撤销对应的封禁或禁言。</p>
+        <div id="appealList" style="margin-top:0.8rem;color:#64748b;font-size:0.84rem;">加载中...</div>
+      </div>
+    </div>
+
     <div id="tab-backup" class="tab-content">
       <div class="card">
         <h2>备份与恢复</h2>
@@ -1380,6 +1389,7 @@ function setupTabs() {
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
       if (tabId === 'create') { loadCreateConfig(); loadPlatformAlerts(); }
       if (tabId === 'proxy') { loadProxyConfig(); loadVpnConfig(); }
+      if (tabId === 'appeals') { loadAppeals(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
     });
   });
@@ -2963,7 +2973,7 @@ async function applyAdminTabPermissions() {
     if (data.super || (data.permissions || []).includes('*')) return;
     const map = {
       tools: 'tools', review: 'review', changelog: 'changelog', users: 'users',
-      files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings', proxy: 'settings',
+      files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings', proxy: 'settings', appeals: 'moderation',
       notify: 'notify', feedback: 'feedback', moderation: 'moderation',
       backup: 'backup', security: 'security', settings: 'settings', admins: 'security'
     };
@@ -3177,6 +3187,39 @@ async function deleteStorageAccount(id) {
     showToast('删除失败：' + e.message, 'error');
   }
 }
+
+async function loadAppeals() {
+  const el = document.getElementById('appealList');
+  if (!el) return;
+  try {
+    const res = await fetch('/api/admin/appeals', { headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '加载失败');
+    const list = Array.isArray(data.appeals) ? data.appeals : [];
+    el.innerHTML = list.length ? list.map(function (a) {
+      const badge = { pending: '待审核', approved: '已通过', rejected: '已拒绝' }[a.status] || a.status;
+      const actions = a.status === 'pending'
+        ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" type="button" onclick="reviewAppeal('${escapeHtmlAdmin(a.id)}','approve')">通过并解除处罚</button><button class="btn btn-danger-outline btn-sm" type="button" onclick="reviewAppeal('${escapeHtmlAdmin(a.id)}','reject')">拒绝</button></div>`
+        : '';
+      return `<div style="border:1px solid #e2e8f0;border-radius:9px;padding:0.7rem;margin-bottom:0.55rem;"><b>${escapeHtmlAdmin(a.username)}</b> <span class="notif-type-badge info">${badge}</span><div style="color:#64748b;font-size:0.8rem;margin-top:3px;">${new Date(a.createdAt).toLocaleString('zh-CN')}</div><div style="font-size:0.84rem;margin-top:5px;white-space:pre-wrap;">${escapeHtmlAdmin(a.reason)}</div>${actions}</div>`;
+    }).join('') : '暂无申诉记录';
+  } catch (e) { el.textContent = '加载失败：' + e.message; }
+}
+
+window.reviewAppeal = async function (id, action) {
+  const note = await gbPrompt(action === 'approve' ? '通过申诉并解除处罚，可填写说明' : '拒绝申诉，可填写说明', '', { title: '审核申诉' });
+  if (note === null) return;
+  try {
+    const res = await fetch('/api/admin/appeals/' + encodeURIComponent(id) + '/review', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, note })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '审核失败');
+    showToast('申诉已处理', 'success');
+    loadAppeals();
+  } catch (e) { showToast(e.message, 'error'); }
+};
 
 async function loadBackupStatus() {
   const el = document.getElementById('backupLast');

@@ -6953,6 +6953,97 @@ app.get('/api/user/moderation', async (req, res) => {
   res.json(await getModerationState(session.username));
 });
 
+// ===== 处罚申诉 =====
+async function readAppeals() {
+  const list = await kvGet('appeals');
+  return Array.isArray(list) ? list : [];
+}
+async function saveAppeals(list) {
+  await kvPut('appeals', list.slice(0, 1000));
+}
+
+app.post('/api/appeal', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (session.username === 'admin') return res.status(400).json({ error: '管理员无需申诉' });
+  const reason = String((req.body && req.body.reason) || '').replace(/[<>]/g, '').trim().slice(0, 1000);
+  if (reason.length < 10) return res.status(400).json({ error: '请填写至少 10 个字的申诉理由' });
+  const state = await getModerationState(session.username);
+  if (!state.activeBan && !state.activeMute && !state.upcomingBan && !state.upcomingMute) {
+    return res.status(400).json({ error: '当前没有可申诉的处罚' });
+  }
+  const list = await readAppeals();
+  if (list.some(a => a.username === session.username && a.status === 'pending')) {
+    return res.status(409).json({ error: '你已有一条待处理申诉，请等待管理员审核' });
+  }
+  const item = {
+    id: 'ap_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'),
+    username: session.username,
+    reason,
+    status: 'pending',
+    createdAt: Date.now(),
+    reviewedAt: null,
+    reviewedBy: null,
+    reviewNote: '',
+    moderation: { activeBan: !!state.activeBan, activeMute: !!state.activeMute, banText: state.banText || '', muteText: state.muteText || '' },
+  };
+  list.unshift(item);
+  await saveAppeals(list);
+  await writeAudit(session.username, 'appeal:create', item.id, reason);
+  res.json({ success: true, appeal: item });
+});
+
+app.get('/api/appeal/mine', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await readAppeals();
+  res.json({ appeals: list.filter(a => a.username === session.username) });
+});
+
+app.get('/api/admin/appeals', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const list = await readAppeals();
+  res.json({ appeals: list });
+});
+
+app.post('/api/admin/appeals/:id/review', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const id = String(req.params.id || '');
+  const action = String((req.body && req.body.action) || '');
+  const note = String((req.body && req.body.note) || '').replace(/[<>]/g, '').trim().slice(0, 500);
+  if (!['approve', 'reject'].includes(action)) return res.status(400).json({ error: '审核动作无效' });
+  const list = await readAppeals();
+  const item = list.find(a => a && a.id === id);
+  if (!item) return res.status(404).json({ error: '申诉不存在' });
+  if (item.status !== 'pending') return res.status(409).json({ error: '该申诉已经处理' });
+  const session = await getSession(getBearerToken(req));
+  item.status = action === 'approve' ? 'approved' : 'rejected';
+  item.reviewedAt = Date.now();
+  item.reviewedBy = session ? session.username : 'admin';
+  item.reviewNote = note;
+  if (action === 'approve') {
+    const state = await getModerationState(item.username);
+    const ids = [state.activeBanId, state.activeMuteId].filter(Boolean);
+    if (!ids.length) {
+      for (const record of (state.records || []).slice().reverse()) {
+        if (!record || record.revokedAt) continue;
+        if (record.type === 'ban' || record.type === 'mute') { ids.push(record.id); break; }
+      }
+    }
+    for (const recordId of ids) {
+      try { await revokeModeration(item.username, recordId, item.reviewedBy, '申诉通过：' + (note || '管理员审核通过')); } catch (e) {}
+    }
+  }
+  await saveAppeals(list);
+  await writeAudit(item.reviewedBy, 'appeal:review', id, action);
+  try {
+    await pushSystemNotification(item.username, action === 'approve' ? '申诉已通过' : '申诉未通过',
+      action === 'approve' ? '你的处罚申诉已通过，相关处罚已解除。' + (note ? '说明：' + note : '') : '你的处罚申诉未通过。' + (note ? '说明：' + note : ''),
+      'system', 'review', '/appeal.html');
+  } catch (e) {}
+  res.json({ success: true, appeal: item });
+});
+
 app.get('/api/admin/notifications', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const list = (await kvGet('notifications')) || [];

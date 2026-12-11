@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>处罚申诉 - GreenBox</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);})();</script>
+<style>
+  .ap-wrap{max-width:760px;margin:1.5rem auto 3rem;padding:0 1rem}
+  .ap-card{background:var(--card-bg);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem;margin-bottom:1rem}
+  .ap-card h1{font-size:1.35rem;margin:0 0 .3rem}.ap-card p{color:var(--muted);font-size:.85rem;line-height:1.7;margin:0 0 .8rem}
+  .ap-card label{display:block;font-size:.82rem;font-weight:700;margin:.7rem 0 .35rem}
+  .ap-card textarea{width:100%;min-height:130px;padding:.7rem;border:1px solid var(--border);border-radius:9px;background:var(--bg-alt);color:var(--text);font:inherit;resize:vertical}
+  .ap-card button{border:0;background:var(--primary);color:#fff;border-radius:9px;padding:.55rem 1rem;font:inherit;font-weight:700;cursor:pointer;margin-top:.7rem}
+  .ap-item{border:1px solid var(--border);border-radius:10px;padding:.75rem;margin:.55rem 0;background:var(--bg-alt)}
+  .ap-item b{font-size:.9rem}.ap-item small{display:block;color:var(--muted);margin-top:.2rem;line-height:1.6;white-space:pre-wrap}
+  .ap-status{font-size:.72rem;font-weight:700;border-radius:999px;padding:2px 7px;margin-left:.35rem}
+  .ap-status.pending{background:#fef3c7;color:#92400e}.ap-status.approved{background:#dcfce7;color:#166534}.ap-status.rejected{background:#fee2e2;color:#991b1b}
+</style>
+</head>
+<body>
+<nav class="navbar"><div class="container"><a href="index.html" class="logo">GreenBox</a><ul class="nav-links"><li><a href="index.html">首页</a></li><li><a href="forum.html">论坛</a></li><li><a href="notifications.html">通知</a></li><li id="profile-nav"><a href="/profile.html">个人中心</a></li></ul><div class="navbar-right"><button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button></div></div></nav>
+<main class="ap-wrap">
+  <section class="ap-card">
+    <h1>处罚申诉</h1>
+    <p>如果你认为处罚有误，可以在这里提交申诉。管理员审核后会通过通知中心告知结果。</p>
+    <label for="apReason">申诉理由</label>
+    <textarea id="apReason" maxlength="1000" placeholder="请说明处罚情况、你认为有误的原因，以及希望管理员核实的内容。"></textarea>
+    <button type="button" id="apSubmit">提交申诉</button>
+    <div id="apStatus" class="hint" style="margin-top:.6rem;"></div>
+  </section>
+  <section class="ap-card">
+    <h1 style="font-size:1.05rem;">我的申诉记录</h1>
+    <div id="apList" class="hint">加载中...</div>
+  </section>
+</main>
+<script src="/script.js"></script>
+<script src="/dialog.js"></script>
+<script>
+(function(){
+  var token=localStorage.getItem('greenbox_token');var $=function(id){return document.getElementById(id)};
+  if(!token){location.href='/login.html?redirect=/appeal.html';return}
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+  async function load(){
+    try{var r=await fetch('/api/appeal/mine',{headers:{Authorization:'Bearer '+token}});var d=await r.json();if(!r.ok)throw new Error(d.error||'加载失败');var list=d.appeals||[];
+      $('apList').innerHTML=list.length?list.map(function(a){var label={pending:'待审核',approved:'已通过',rejected:'未通过'}[a.status]||a.status;return '<div class="ap-item"><b>'+new Date(a.createdAt).toLocaleString('zh-CN')+'</b><span class="ap-status '+esc(a.status)+'">'+label+'</span><small>'+esc(a.reason)+'</small>'+(a.reviewNote?'<small>管理员说明：'+esc(a.reviewNote)+'</small>':'')+'</div>'}).join(''):'还没有提交过申诉。';
+    }catch(e){$('apList').textContent=e.message}
+  }
+  $('apSubmit').addEventListener('click',async function(){
+    var reason=$('apReason').value.trim();if(reason.length<10){$('apStatus').textContent='请填写至少 10 个字的理由';return}
+    $('apStatus').textContent='提交中...';
+    try{var r=await fetch('/api/appeal',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({reason})});var d=await r.json();if(!r.ok)throw new Error(d.error||'提交失败');$('apStatus').textContent='申诉已提交，请等待管理员审核。';$('apReason').value='';load()}catch(e){$('apStatus').textContent=e.message}
+  });
+  load();
+})();
+</script>
+</body>
+</html>

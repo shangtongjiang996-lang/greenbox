@@ -605,6 +605,7 @@ const THEME_ICON = {
       banner.innerHTML = '<b>' + escHtml(title) + '</b>' +
         (endText ? '<span>' + escHtml(endText) + '</span>' : '') +
         (reason ? '<span class="reason">原因：' + escHtml(reason) + '</span>' : '') +
+        '<a href="/appeal.html">申诉</a>' +
         '<a href="/notifications.html">查看通知</a>' +
         '<button type="button" class="gb-mod-x" aria-label="临时关闭">×</button>';
       banner.querySelector('.gb-mod-x').addEventListener('click', function () {
