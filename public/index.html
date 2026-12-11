@@ -1141,6 +1141,8 @@
       <div class="ai-model-bar">
         <span class="ai-model-label">模型</span>
         <select id="aiModelSelect" class="ai-model-select" aria-label="选择 AI 模型" title="选择 AI 模型"></select>
+        <label style="font-size:10px;color:var(--muted);display:flex;align-items:center;gap:3px;white-space:nowrap;"><input type="checkbox" id="aiUseOwnKey"> 我的 Key</label>
+        <select id="aiOwnKeySelect" style="display:none;max-width:130px;font-size:10px;border:1px solid var(--border);border-radius:6px;background:var(--card-bg);color:var(--text);"></select>
         <span class="ai-model-hint" id="aiModelQuotaText">可切换不同服务商</span>
         <button type="button" class="ai-model-quota-btn" id="aiModelQuotaBtn">查看各模型额度</button>
       </div>
@@ -2120,6 +2122,8 @@
             deepThink: deepThinkEnabled,
             browserInfo: collectBrowserInfo(),
             model: selectedModelId || undefined,
+            useOwnKey: !!document.getElementById('aiUseOwnKey').checked,
+            keyId: (document.getElementById('aiOwnKeySelect') || {}).value || undefined,
           };
           const res = await fetch('/api/chat/stream', {
             method: 'POST',
@@ -2504,6 +2508,23 @@
             populateModels(data.models, data.model);
           }
         } catch (e) {}
+        (async function loadOwnKeys() {
+          try {
+            const tk = localStorage.getItem('greenbox_token');
+            if (!tk) return;
+            const r = await fetch('/api/create/key', { headers: { Authorization: 'Bearer ' + tk } });
+            if (!r.ok) return;
+            const d = await r.json();
+            const keys = Array.isArray(d.keys) ? d.keys : [];
+            const sel = document.getElementById('aiOwnKeySelect');
+            const cb = document.getElementById('aiUseOwnKey');
+            if (!sel || !cb) return;
+            sel.innerHTML = keys.map(function (k) { return '<option value="' + k.id + '">' + String(k.label || k.model).replace(/[<>&]/g, '') + '</option>'; }).join('');
+            cb.disabled = !keys.length;
+            cb.title = keys.length ? '使用创作中心保存的自定义 Key' : '先到创作中心添加自定义 Key';
+            cb.addEventListener('change', function () { sel.style.display = cb.checked ? 'inline-block' : 'none'; });
+          } catch (e) {}
+        })();
         renderQuickPhrases();
         if (!cfg.enableDeepThink) thinkBtn.style.display = 'none';
         if (!cfg.enableHistory) {

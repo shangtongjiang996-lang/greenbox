@@ -5752,7 +5752,23 @@ app.post('/api/chat/stream', async (req, res) => {
     let providerRes = null;
     let usedModel = null;
     let lastProviderError = '';
-    for (const candidate of modelCandidates) {
+    if (body.useOwnKey) {
+      const own = await getCreateOwnKey(username, body.keyId);
+      if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key，请先到创作中心添加' });
+      await consumeCreateKeyQuota(username, own, isAdmin);
+      const upstream = await fetch(own.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + own.key },
+        body: JSON.stringify({ model: own.model, messages, temperature: 0.7, max_tokens: 4000, stream: true }),
+      });
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => '');
+        return res.status(502).json({ error: `自定义 Key 请求失败（HTTP ${upstream.status}）${errText ? '：' + errText.replace(/[<>]/g, '').slice(0, 160) : ''}` });
+      }
+      providerRes = upstream;
+      usedModel = { id: 'own', label: own.model, provider: 'custom', model: own.model };
+    }
+    for (const candidate of (providerRes ? [] : modelCandidates)) {
       try {
         const attempt = await fetchChatProvider(candidate, messages, cfg, getModelOutputLimit(cfg, candidate.id, isAdmin));
         if (attempt.response.ok) {
