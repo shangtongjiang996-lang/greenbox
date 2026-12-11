@@ -675,6 +675,22 @@ const THEME_ICON = {
     if (!getToken() || document.querySelector('.gb-gov-notice')) return;
     var key = 'gb-gov-notice-dismissed:' + String(getToken() || '').slice(0, 12);
     try { if (sessionStorage.getItem(key)) return; } catch (e) {}
+    var user = null;
+    try { user = JSON.parse(localStorage.getItem('greenbox_user') || 'null'); } catch (e) {}
+    if (user && user.role === 'admin') {
+      fetch('/api/admin/appeals', { headers: { Authorization: 'Bearer ' + getToken() } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          var pending = data && Array.isArray(data.appeals) ? data.appeals.filter(function (a) { return a.status === 'pending'; }).length : 0;
+          if (!pending) return;
+          var el = document.createElement('div');
+          el.className = 'gb-gov-notice';
+          el.innerHTML = '<b>有 ' + pending + ' 条申诉待审核</b>请到后台申诉页面处理。<a href="/admin.html">打开后台</a><button class="x" type="button" aria-label="关闭">×</button>';
+          el.querySelector('.x').addEventListener('click', function () { try { sessionStorage.setItem(key, '1'); } catch (e) {} el.remove(); });
+          document.body.appendChild(el);
+        }).catch(function () {});
+      return;
+    }
     fetch('/api/appeal/mine', { headers: { Authorization: 'Bearer ' + getToken() } })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
