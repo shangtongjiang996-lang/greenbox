@@ -809,6 +809,11 @@
         <div class="form-field">
           <label>视频直链（可选，支持 mp4 / webm / m3u8）</label>
           <input type="url" id="newPostVideoUrl" placeholder="https://example.com/video.mp4">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--forum-muted);margin-top:8px;"><input type="checkbox" id="newPostSyncResource"> 同时保存到资源中心</label>
+          <select id="newPostSyncCategory" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);">
+            <option value="movie">电影</option><option value="music">音乐</option><option value="software">软件</option><option value="other">其他</option>
+          </select>
+          <div style="font-size:11px;color:var(--forum-muted);margin-top:4px;">外链视频只记录链接，不占用 512MB 存储空间。</div>
         </div>
         <div class="form-field">
           <label>标签（可选，最多 5 个，用逗号或空格分隔）</label>
@@ -1914,6 +1919,8 @@
         fd.append('tags', tags);
         if (resourceId) fd.append('resourceId', resourceId);
         fd.append('videoUrl', (document.getElementById('newPostVideoUrl') || {}).value || '');
+        fd.append('syncResource', (document.getElementById('newPostSyncResource') || {}).checked ? '1' : '0');
+        fd.append('syncCategory', (document.getElementById('newPostSyncCategory') || {}).value || 'other');
         postImages.forEach(img => fd.append('images', img.file));
 
         const res = await fetch('/api/forum/posts', {

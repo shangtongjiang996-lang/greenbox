@@ -8155,6 +8155,22 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   const cleanContent = String(content || '').trim().slice(0, 10000);
   const cleanCategory = FORUM_CATEGORIES.find(c => c.id === category) ? category : 'general';
   const cleanTags = String(tags).split(/[,\s，]+/).map(t => t.trim()).filter(Boolean).slice(0, 5);
+  let postResource = resource;
+  if (!postResource && cleanVideoUrl && String(req.body.syncResource || '') === '1') {
+    const syncCategory = ['movie', 'music', 'software', 'other'].includes(req.body.syncCategory) ? req.body.syncCategory : 'other';
+    const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+    postResource = {
+      id: resourceId, objectKey: 'external', playUrl: cleanVideoUrl,
+      title: cleanTitle, category: syncCategory, fileSize: 0,
+      uploader: session.username, type: 'link', storageId: '', storageName: '外链',
+      createdAt: Date.now(),
+    };
+    await kvPut(`resource:${resourceId}`, postResource);
+    const resourceIndexKey = `resource_index:${syncCategory}`;
+    const resourceIndex = (await kvGet(resourceIndexKey)) || [];
+    resourceIndex.unshift(resourceId);
+    await kvPut(resourceIndexKey, resourceIndex.slice(0, 500));
+  }
 
   const images = [];
   if (req.files && req.files.length) {
@@ -8197,7 +8213,7 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
     images: imageUrls,
     videoUrl: cleanVideoUrl,
     links,
-    resource: resource || null,
+    resource: postResource || null,
     likes: [],
     views: 0,
     commentCount: 0,
@@ -8219,7 +8235,7 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
     tags: post.tags,
     hasImages: imageUrls.length > 0,
     hasLinks: links.length > 0,
-    resource: resource || null,
+    resource: postResource || null,
     coverImage: imageUrls.length ? `/api/forum/posts/${post.id}/cover` : null,
     likes: 0,
     views: 0,
