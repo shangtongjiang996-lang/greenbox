@@ -596,6 +596,8 @@ const THEME_ICON = {
         endText = state.muteText ? '禁言至：' + state.muteText : '';
       }
       if (!title) return;
+      var dismissKey = 'gb-mod-dismiss:' + kind + ':' + (state.banReason || state.muteReason || state.reason || '') + ':' + String(getToken() || '').slice(0, 12);
+      if (sessionStorage.getItem(dismissKey)) return;
       var banner = document.createElement('div');
       banner.id = 'gb-moderation-banner';
       banner.className = 'gb-moderation-banner ' + kind;
@@ -603,7 +605,12 @@ const THEME_ICON = {
       banner.innerHTML = '<b>' + escHtml(title) + '</b>' +
         (endText ? '<span>' + escHtml(endText) + '</span>' : '') +
         (reason ? '<span class="reason">原因：' + escHtml(reason) + '</span>' : '') +
-        '<a href="/notifications.html">查看通知</a>';
+        '<a href="/notifications.html">查看通知</a>' +
+        '<button type="button" class="gb-mod-x" aria-label="临时关闭">×</button>';
+      banner.querySelector('.gb-mod-x').addEventListener('click', function () {
+        try { sessionStorage.setItem(dismissKey, '1'); } catch (e) {}
+        banner.remove();
+      });
       document.body.insertBefore(banner, document.body.firstChild);
     }
     function refresh() {

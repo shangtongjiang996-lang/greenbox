@@ -615,6 +615,15 @@ body.gb-scroll-locked { overflow: hidden !important; }
 .gb-moderation-banner b { font-weight: 800; }
 .gb-moderation-banner .reason { font-weight: 500; opacity: .9; }
 .gb-moderation-banner a { color: inherit; text-decoration: underline; font-weight: 700; }
+.gb-moderation-banner { position: sticky; }
+.gb-mod-x {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; border: 0; border-radius: 50%;
+  background: rgba(0,0,0,.08); color: inherit; cursor: pointer;
+  font-size: 16px; line-height: 1; display: flex; align-items: center; justify-content: center;
+}
+.gb-mod-x:hover { background: rgba(0,0,0,.16); }
+@media (max-width: 600px) { .gb-moderation-banner { padding-right: 38px; text-align: left; justify-content: flex-start; } }
 
 .user-area { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .user-area .user-name { font-weight: 600; color: var(--text); font-size: 0.92rem; }

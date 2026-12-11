@@ -1122,6 +1122,17 @@ app.post('/api/login', async (req, res) => {
   if (!user) return res.status(401).json({ error: '用户名或密码错误' });
   const result = await verifyUserRecord(user, password);
   if (!result.ok) return res.status(401).json({ error: '用户名或密码错误' });
+
+  const pendingDeletions = await getDeletionRequests();
+  const pendingDeletion = pendingDeletions[username];
+  if (pendingDeletion) {
+    if (Number(pendingDeletion.deleteAt) <= Date.now()) {
+      await deleteUserAccount(username, token);
+      return res.status(410).json({ error: '账号注销冷静期已结束，账号已删除' });
+    }
+    delete pendingDeletions[username];
+    await kvPut('deletion_requests', pendingDeletions);
+  }
   
   if (result.needsUpgrade) {
     const upgraded = result.upgradedRecord;
@@ -1531,6 +1542,73 @@ app.post('/api/user/email-prompt/dismiss', async (req, res) => {
   res.json({ success: true });
 });
 
+const DELETION_GRACE_MS = 7 * 24 * 3600 * 1000;
+async function getDeletionRequests() {
+  const value = await kvGet('deletion_requests');
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+async function deleteUserAccount(username, token) {
+  const users = await kvGet('users') || {};
+  const user = users[username];
+  if (!user) return false;
+  const deletedEmail = normalizeEmail(user.email);
+  if (deletedEmail) await kvDelete(emailOwnerKey(deletedEmail));
+  await kvUpdate('users', current => {
+    if (current && current[username]) delete current[username];
+    return current;
+  }, {});
+  const oldSessions = (await kvGet(`user_sessions:${username}`)) || [];
+  for (const entry of oldSessions) {
+    if (entry && entry.token) await kvDelete(`session:${entry.token}`);
+  }
+  await kvDelete(`user_sessions:${username}`);
+  if (token) await kvDelete(`session:${token}`);
+  await kvDelete(`user_profile:${username}`);
+  await kvDelete(`user_avatar:${username}`);
+  await kvDelete(`notif_read:${username}`);
+  await kvDelete(`notif_deleted:${username}`);
+  await kvDelete(`notif_prefs:${username}`);
+  await kvDelete(`push_subs:${username}`);
+  await kvDelete(`chat_sessions:${username}`);
+  await kvDelete(`chat_limit:${username}`);
+  await kvDelete(`user_settings:${username}`);
+  await kvDelete(`email_prompt_dismissed:${username}`);
+  await kvDelete(`friends:${username}`);
+  await kvDelete(`friend_requests:${username}`);
+  await kvDelete(`friend_requests_out:${username}`);
+  await kvDelete(`dm_convos:${username}`);
+  await kvDelete(`assistant_prefs:${username}`);
+  try {
+    const { removeUserFromAllFriends } = require('./social');
+    await removeUserFromAllFriends(username);
+  } catch (e) {}
+  try {
+    const requests = await getDeletionRequests();
+    if (requests[username]) {
+      delete requests[username];
+      await kvPut('deletion_requests', requests);
+    }
+  } catch (e) {}
+  return true;
+}
+
+async function runPendingDeletions() {
+  try {
+    const requests = await getDeletionRequests();
+    const now = Date.now();
+    let changed = false;
+    for (const [username, request] of Object.entries(requests)) {
+      if (!request || Number(request.deleteAt) > now) continue;
+      await deleteUserAccount(username);
+      changed = true;
+    }
+    if (changed) await kvPut('deletion_requests', await getDeletionRequests());
+  } catch (e) {
+    console.error('pending deletion:', e.message);
+  }
+}
+
 app.post('/api/delete-account', async (req, res) => {
   const token = getBearerToken(req);
   const session = await getSession(token);
@@ -1538,39 +1616,22 @@ app.post('/api/delete-account', async (req, res) => {
   if (session.username === 'admin') return res.status(403).json({ error: '不能删除管理员' });
   const users = await kvGet('users') || {};
   if (!users[session.username]) return res.status(404).json({ error: '用户不存在' });
-  const deletedEmail = normalizeEmail(users[session.username].email);
-  if (deletedEmail) await kvDelete(emailOwnerKey(deletedEmail));
-  await kvUpdate('users', current => {
-    if (current && current[session.username]) delete current[session.username];
-    return current;
-  }, {});
-  const oldSessions = (await kvGet(`user_sessions:${session.username}`)) || [];
-  for (const entry of oldSessions) {
-    if (entry && entry.token) await kvDelete(`session:${entry.token}`);
+  const requests = await getDeletionRequests();
+  if (!requests[session.username]) {
+    requests[session.username] = { requestedAt: Date.now(), deleteAt: Date.now() + DELETION_GRACE_MS, email: normalizeEmail(users[session.username].email) || '' };
+    await kvPut('deletion_requests', requests);
+    await writeAudit(session.username, 'account:delete-request', session.username, '申请注销，进入 7 天冷静期');
   }
-  await kvDelete(`user_sessions:${session.username}`);
-  await kvDelete(`session:${token}`);
-  await kvDelete(`user_profile:${session.username}`);
-  await kvDelete(`user_avatar:${session.username}`);
-  await kvDelete(`notif_read:${session.username}`);
-  await kvDelete(`notif_deleted:${session.username}`);
-  await kvDelete(`notif_prefs:${session.username}`);
-  await kvDelete(`push_subs:${session.username}`);
-  await kvDelete(`chat_sessions:${session.username}`);
-  await kvDelete(`chat_limit:${session.username}`);
-  
-  await kvDelete(`user_settings:${session.username}`);
-  await kvDelete(`email_prompt_dismissed:${session.username}`);
-  await kvDelete(`friends:${session.username}`);
-  await kvDelete(`friend_requests:${session.username}`);
-  await kvDelete(`friend_requests_out:${session.username}`);
-  await kvDelete(`dm_convos:${session.username}`);
-  
-  try {
-    const { removeUserFromAllFriends } = require('./social');
-    await removeUserFromAllFriends(session.username);
-  } catch (e) {}
-  res.json({ success: true });
+  res.json({ success: true, pending: true, deleteAt: requests[session.username].deleteAt, graceDays: 7 });
+});
+
+app.get('/api/delete-account/status', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (session.username === 'admin') return res.json({ pending: false });
+  const requests = await getDeletionRequests();
+  const request = requests[session.username];
+  res.json({ pending: !!request, deleteAt: request ? request.deleteAt : null, graceDays: 7 });
 });
 // ======== 用户资料 API ========
 app.get('/api/user/profile/:username', async (req, res) => {
@@ -6425,6 +6486,14 @@ function startBackupScheduler() {
   setTimeout(runScheduledBackupIfDue, 15000);
 }
 
+let deletionSchedulerStarted = false;
+function startDeletionScheduler() {
+  if (deletionSchedulerStarted) return;
+  deletionSchedulerStarted = true;
+  setTimeout(runPendingDeletions, 20000);
+  setInterval(runPendingDeletions, 60 * 60 * 1000);
+}
+
 app.get('/api/admin/backup/export', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   try {
@@ -9310,6 +9379,7 @@ app.use((err, req, res, next) => {
 
 startUptimeMonitor();
 startBackupScheduler();
+startDeletionScheduler();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GreenBox 服务运行在 http://0.0.0.0:${PORT}`);
   console.log(`WebSocket 已就绪（五子棋 + 私聊）`);
