@@ -5174,8 +5174,9 @@ app.post('/api/create/generate', async (req, res) => {
   if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
   const isAdmin = await isAdminSession(session);
   const body = req.body || {};
-  const requirement = String(body.prompt || '').replace(/[<>]/g, '').trim().slice(0, 4000);
-  if (requirement.length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
+  const workspaceContext = String(body.workspaceContext || '').slice(0, 15000);
+  const requirement = (String(body.prompt || '').replace(/[<>]/g, '').trim() + (workspaceContext ? '\n\n工作区参考文件内容：\n' + workspaceContext : '')).slice(0, 16000);
+  if (String(body.prompt || '').trim().length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
   const options = {};
   if (body.options && typeof body.options === 'object') {
     for (const key of CREATE_OPTION_KEYS) {
@@ -5286,8 +5287,9 @@ app.post('/api/create/stream', async (req, res) => {
   if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
   const isAdmin = await isAdminSession(session);
   const body = req.body || {};
-  const requirement = String(body.prompt || '').replace(/[<>]/g, '').trim().slice(0, 4000);
-  if (requirement.length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
+  const workspaceContext = String(body.workspaceContext || '').slice(0, 15000);
+  const requirement = (String(body.prompt || '').replace(/[<>]/g, '').trim() + (workspaceContext ? '\n\n工作区参考文件内容：\n' + workspaceContext : '')).slice(0, 16000);
+  if (String(body.prompt || '').trim().length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
   const mode = body.mode === 'rework' ? 'rework' : 'new';
   const saved = await getCreateSession(session.username);
   const baseHtml = String(body.baseHtml || (saved && saved.html) || '').slice(0, 80000);

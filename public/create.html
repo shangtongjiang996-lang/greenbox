@@ -167,6 +167,10 @@
         </div>
         <div class="create-status" id="createStatus">加载中...</div>
       </div>
+      <div class="create-field">
+        <label>工作区参考文件</label>
+        <select id="createWorkspaceFile"><option value="">不使用工作区文件</option></select>
+      </div>
       <div class="create-actions">
         <button class="create-btn primary" id="generateBtn" type="button">生成作品</button>
         <button class="create-btn" id="discussBtn" type="button">先和 AI 讨论</button>
@@ -405,6 +409,7 @@
           mode, prompt, baseHtml: mode === 'rework' ? currentHtml : '',
           options: options(), kind: $('optKind').value, model: requestedModel || $('createModel').value,
           useOwnKey: $('useOwnKey').checked, keyId: $('ownKeySelect').value || null,
+          workspaceContext: await getWorkspaceContext(),
         })
       });
       if (!res.ok) {
@@ -736,8 +741,36 @@
     try { await api('/api/create/key/' + encodeURIComponent(id), { method: 'DELETE' }); $('keyStatus').textContent = '已删除。'; toast('已删除', 'success'); loadStatus(); } catch (e) { toast(e.message, 'error'); }
   });
 
+  async function loadWorkspaceFiles() {
+    try {
+      const data = await api('/api/workspace');
+      const sel = $('createWorkspaceFile');
+      if (!sel) return;
+      const projects = data.projects || [], files = data.files || {};
+      const opts = [];
+      projects.forEach(function (p) {
+        Object.keys(files).forEach(function (key) {
+          if (!key.startsWith(p.id + ':')) return;
+          opts.push('<option value="' + esc(p.id + ':' + key.slice(p.id.length + 1)) + '">' + esc(p.name + ' / ' + key.slice(p.id.length + 1)) + '</option>');
+        });
+      });
+      sel.innerHTML = '<option value="">不使用工作区文件</option>' + opts.join('');
+    } catch (e) {}
+  }
+
+  async function getWorkspaceContext() {
+    const val = $('createWorkspaceFile') ? $('createWorkspaceFile').value : '';
+    if (!val) return '';
+    const idx = val.indexOf(':');
+    const project = val.slice(0, idx), path = val.slice(idx + 1);
+    try {
+      const data = await api('/api/workspace/file?project=' + encodeURIComponent(project) + '&path=' + encodeURIComponent(path));
+      return String(data.content || '').slice(0, 15000);
+    } catch (e) { return ''; }
+  }
+
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-  loadSession(); loadStatus(); loadLibraries();
+  loadSession(); loadStatus(); loadLibraries(); loadWorkspaceFiles();
 })();
 </script>
 </body>
