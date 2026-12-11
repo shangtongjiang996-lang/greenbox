@@ -814,6 +814,7 @@
           <select id="newPostSyncCategory" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);">
             <option value="movie">电影</option><option value="music">音乐</option><option value="software">软件</option><option value="other">其他</option>
           </select>
+          <select id="newPostSyncStorage" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);"><option value="default">默认存储分区</option></select>
           <div style="font-size:11px;color:var(--forum-muted);margin-top:4px;">外链视频只记录链接，不占用 512MB 存储空间。</div>
         </div>
         <div class="form-field">
@@ -1866,6 +1867,14 @@
             const opt = sel.options[sel.selectedIndex];
             if (opt && opt.dataset.url) document.getElementById('newPostVideoUrl').value = opt.dataset.url;
           };
+          try {
+            const sr = await fetch('/api/storage/accounts', { headers: { Authorization: 'Bearer ' + token } });
+            const accounts = await sr.json();
+            const storageSel = document.getElementById('newPostSyncStorage');
+            if (storageSel && Array.isArray(accounts)) {
+              storageSel.innerHTML = accounts.map(a => '<option value="' + escapeHtml(a.id) + '">' + escapeHtml(a.name) + '</option>').join('') || '<option value="default">默认存储分区</option>';
+            }
+          } catch (e) {}
         } catch (e) {}
       })();
       document.getElementById('newPostModal').classList.add('show');
@@ -1937,6 +1946,7 @@
         fd.append('videoResourceId', (document.getElementById('newPostVideoResource') || {}).value || '');
         fd.append('syncResource', (document.getElementById('newPostSyncResource') || {}).checked ? '1' : '0');
         fd.append('syncCategory', (document.getElementById('newPostSyncCategory') || {}).value || 'other');
+        fd.append('syncStorageId', (document.getElementById('newPostSyncStorage') || {}).value || 'default');
         postImages.forEach(img => fd.append('images', img.file));
 
         const res = await fetch('/api/forum/posts', {

@@ -8261,11 +8261,13 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   }
   if (!postResource && cleanVideoUrl && String(req.body.syncResource || '') === '1') {
     const syncCategory = ['movie', 'music', 'software', 'other'].includes(req.body.syncCategory) ? req.body.syncCategory : 'other';
+    const syncStorage = await getStorageAccount(req.body.syncStorageId);
     const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
     postResource = {
       id: resourceId, objectKey: 'external', playUrl: cleanVideoUrl,
       title: cleanTitle, category: syncCategory, fileSize: 0,
-      uploader: session.username, type: 'link', storageId: '', storageName: '外链',
+      uploader: session.username, type: 'link',
+      storageId: syncStorage ? syncStorage.id : '', storageName: syncStorage ? syncStorage.name : '外链',
       createdAt: Date.now(),
     };
     await kvPut(`resource:${resourceId}`, postResource);
