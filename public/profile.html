@@ -527,6 +527,25 @@
           </div>
         </div>
 
+        <div class="profile-section" id="user2faSection">
+          <div class="profile-section-title">二次验证（2FA）</div>
+          <div id="user2faStatus" class="hint" style="text-align:left;">检查中...</div>
+          <div id="user2faSetupBox" style="display:none;margin-top:0.6rem;padding:0.7rem;border:1px solid var(--border);border-radius:9px;">
+            <div class="hint" style="text-align:left;">在身份验证器中添加以下密钥：</div>
+            <code id="user2faSecret" style="display:block;word-break:break-all;background:var(--bg-alt);padding:0.45rem;border-radius:6px;margin:0.4rem 0;"></code>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+              <input id="user2faCode" inputmode="numeric" maxlength="8" placeholder="输入 6 位验证码" style="padding:0.4rem;border:1px solid var(--border);border-radius:7px;">
+              <button class="pbtn pbtn-primary" type="button" id="user2faEnableBtn">开启</button>
+              <button class="pbtn pbtn-outline" type="button" id="user2faCancelSetup">取消</button>
+            </div>
+            <div id="user2faRecovery" class="hint" style="text-align:left;margin-top:0.5rem;"></div>
+          </div>
+          <div class="btn-row" style="margin-top:0.6rem;">
+            <button class="pbtn pbtn-outline" id="user2faSetupBtn">设置二次验证</button>
+            <button class="pbtn pbtn-danger" id="user2faDisableBtn" style="display:none;">关闭二次验证</button>
+          </div>
+        </div>
+
         <div class="profile-section">
           <div class="profile-section-title">危险操作</div>
           <div class="btn-row">
@@ -1125,8 +1144,77 @@
       window.location.href = '/';
     });
 
-    document.getElementById('deleteAccountBtn').addEventListener('click', async () => {
-      if (!(await gbConfirm('注销申请会进入 7 天冷静期，期间登录可撤销；7 天后所有数据将永久删除。确定继续吗？', { title: '注销账号', danger: true, okText: '继续' }))) return;
+    async function loadUser2fa() {
+      const status = document.getElementById('user2faStatus');
+      if (!status) return;
+      try {
+        const res = await fetch('/api/user/2fa/status', { headers: { Authorization: `Bearer ${token}` } });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '读取失败');
+        status.textContent = data.enabled
+          ? `已开启${data.recoveryCount ? ' · 剩余恢复码 ' + data.recoveryCount + ' 个' : ''}`
+          : '未开启，建议使用身份验证器保护账号';
+        document.getElementById('user2faSetupBtn').style.display = data.enabled ? 'none' : 'inline-flex';
+        document.getElementById('user2faDisableBtn').style.display = data.enabled ? 'inline-flex' : 'none';
+        if (!data.enabled && !localStorage.getItem('gb_2fa_prompted')) {
+          localStorage.setItem('gb_2fa_prompted', '1');
+          setTimeout(async function () {
+            if (await gbConfirm('建议开启二次验证，登录时需要身份验证器验证码。现在去设置吗？', { title: '账号安全', okText: '去设置', cancelText: '以后再说' })) {
+              document.getElementById('user2faSetupBtn').click();
+            }
+          }, 900);
+        }
+      } catch (e) { status.textContent = '2FA 状态读取失败'; }
+    }
+
+    document.getElementById('user2faSetupBtn').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/user/2fa/setup', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '生成失败');
+        document.getElementById('user2faSecret').textContent = data.secret;
+        document.getElementById('user2faSetupBox').style.display = 'block';
+        document.getElementById('user2faRecovery').textContent = '';
+        showToast('请用身份验证器添加密钥，再输入验证码', 'info');
+      } catch (e) { showToast(e.message, 'error'); }
+    });
+
+    document.getElementById('user2faCancelSetup').addEventListener('click', function () {
+      document.getElementById('user2faSetupBox').style.display = 'none';
+    });
+
+    document.getElementById('user2faEnableBtn').addEventListener('click', async () => {
+      const code = document.getElementById('user2faCode').value.trim();
+      if (!code) return showToast('请输入 6 位验证码', 'error');
+      try {
+        const res = await fetch('/api/user/2fa/enable', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ code })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '开启失败');
+        document.getElementById('user2faRecovery').textContent = '恢复码（只显示一次）：' + (data.recoveryCodes || []).join('  ');
+        showToast('二次验证已开启', 'success');
+        loadUser2fa();
+      } catch (e) { showToast(e.message, 'error'); }
+    });
+
+    document.getElementById('user2faDisableBtn').addEventListener('click', async () => {
+      const code = await gbPrompt('输入当前 6 位验证码或恢复码以关闭 2FA', '', { title: '关闭二次验证' });
+      if (!code) return;
+      try {
+        const res = await fetch('/api/user/2fa/disable', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ code })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '关闭失败');
+        showToast('二次验证已关闭', 'success');
+        loadUser2fa();
+      } catch (e) { showToast(e.message, 'error'); }
+    });
+
+    document.getElementById('deleteAccountBtn').addEventListener('click', async () => {      if (!(await gbConfirm('注销申请会进入 7 天冷静期，期间登录可撤销；7 天后所有数据将永久删除。确定继续吗？', { title: '注销账号', danger: true, okText: '继续' }))) return;
       if (!(await gbConfirm('二次确认：提交注销申请吗？', { title: '再次确认', danger: true, okText: '提交' }))) return;
 
       try {
@@ -1193,6 +1281,7 @@
     }
 
     loadProfile().then(renderUserArea);
+    loadUser2fa();
   </script>
 <script src="/dialog.js"></script>
 </body>

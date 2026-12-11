@@ -1141,9 +1141,81 @@ app.post('/api/login', async (req, res) => {
       return users;
     }, {});
   }
+  const userTfa = await kvGet(userTfaKey(username));
+  if (userTfa && userTfa.enabled && userTfa.secret) {
+    const challengeId = crypto.randomUUID();
+    await kvPut(`2fa_challenge:${challengeId}`, {
+      username, role: user.role || 'user', attempts: 0, createdAt: Date.now(),
+    }, { expirationTtl: 300 });
+    return res.json({ success: true, twoFactorRequired: true, challengeId, expiresIn: 300 });
+  }
   const token = await createSession(username, user.role || 'user', requestMeta(req));
   const needsUpgrade = !!result.needsUpgrade || user.algo !== 'pbkdf2-sha256' || !user.iterations;
   res.json({ success: true, token, username, role: user.role || 'user', needsUpgrade });
+});
+
+// ===== 普通用户二次验证 =====
+function userTfaKey(username) { return `user_2fa:${username}`; }
+function userTfaSetupKey(username) { return `user_2fa_setup:${username}`; }
+
+app.get('/api/user/2fa/status', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const tfa = await kvGet(userTfaKey(session.username));
+  const setup = await kvGet(userTfaSetupKey(session.username));
+  res.json({
+    enabled: !!(tfa && tfa.enabled),
+    recoveryCount: Array.isArray(tfa && tfa.recoveryCodes) ? tfa.recoveryCodes.length : 0,
+    pendingSetup: !!(setup && setup.secret),
+  });
+});
+
+app.post('/api/user/2fa/setup', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (session.username === 'admin') return res.status(400).json({ error: '管理员请使用管理员安全设置' });
+  const tfa = await kvGet(userTfaKey(session.username));
+  if (tfa && tfa.enabled) return res.status(400).json({ error: '二次验证已经开启' });
+  const secret = generateTotpSecret();
+  await kvPut(userTfaSetupKey(session.username), { secret, createdAt: Date.now() }, { expirationTtl: 600 });
+  res.json({ success: true, secret, uri: totpUri(secret, 'GreenBox:' + session.username) });
+});
+
+app.post('/api/user/2fa/enable', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (session.username === 'admin') return res.status(400).json({ error: '管理员请使用管理员安全设置' });
+  const code = String((req.body && req.body.code) || '').trim();
+  const setup = await kvGet(userTfaSetupKey(session.username));
+  if (!setup || !setup.secret) return res.status(400).json({ error: '请先生成 2FA 密钥' });
+  if (!verifyTotp(setup.secret, code)) return res.status(401).json({ error: '验证码错误' });
+  const recoveryCodes = generateRecoveryCodes(10);
+  await kvPut(userTfaKey(session.username), {
+    secret: setup.secret, enabled: true,
+    recoveryCodes: recoveryCodes.map(hashRecoveryCode), createdAt: Date.now(),
+  });
+  await kvDelete(userTfaSetupKey(session.username));
+  await writeAudit(session.username, 'user:2fa:enable', session.username, '用户开启二次验证');
+  res.json({ success: true, recoveryCodes });
+});
+
+app.post('/api/user/2fa/disable', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (session.username === 'admin') return res.status(400).json({ error: '管理员请使用管理员安全设置' });
+  const code = String((req.body && req.body.code) || '').trim();
+  const tfa = await kvGet(userTfaKey(session.username));
+  if (!tfa || !tfa.enabled || !tfa.secret) return res.status(400).json({ error: '二次验证未开启' });
+  let valid = verifyTotp(tfa.secret, code);
+  if (!valid) {
+    const hash = hashRecoveryCode(code);
+    valid = Array.isArray(tfa.recoveryCodes) && tfa.recoveryCodes.includes(hash);
+  }
+  if (!valid) return res.status(401).json({ error: '验证码错误' });
+  await kvDelete(userTfaKey(session.username));
+  await kvDelete(userTfaSetupKey(session.username));
+  await writeAudit(session.username, 'user:2fa:disable', session.username, '用户关闭二次验证');
+  res.json({ success: true });
 });
 
 app.post('/api/login/2fa', async (req, res) => {
@@ -1158,10 +1230,11 @@ app.post('/api/login/2fa', async (req, res) => {
     await kvDelete(challengeKey);
     return res.status(429).json({ error: '尝试次数过多，请重新登录' });
   }
-  const tfa = await kvGet('admin_2fa');
+  const tfaKey = challenge.username === 'admin' ? 'admin_2fa' : userTfaKey(challenge.username);
+  const tfa = await kvGet(tfaKey);
   if (!tfa || !tfa.enabled || !tfa.secret) {
     await kvDelete(challengeKey);
-    return res.status(400).json({ error: '管理员未启用二次验证' });
+    return res.status(400).json({ error: '二次验证未启用' });
   }
 
   let valid = verifyTotp(tfa.secret, code);
@@ -1169,7 +1242,7 @@ app.post('/api/login/2fa', async (req, res) => {
     const hash = hashRecoveryCode(code);
     if (Array.isArray(tfa.recoveryCodes) && tfa.recoveryCodes.includes(hash)) {
       valid = true;
-      await kvUpdate('admin_2fa', current => {
+      await kvUpdate(tfaKey, current => {
         if (!current || !Array.isArray(current.recoveryCodes)) return current;
         current.recoveryCodes = current.recoveryCodes.filter(h => h !== hash);
         return current;
@@ -1183,8 +1256,8 @@ app.post('/api/login/2fa', async (req, res) => {
   }
 
   await kvDelete(challengeKey);
-  const token = await createSession('admin', 'admin', requestMeta(req));
-  res.json({ success: true, token, username: 'admin', role: 'admin', needsUpgrade: false });
+  const token = await createSession(challenge.username, challenge.role || 'user', requestMeta(req));
+  res.json({ success: true, token, username: challenge.username, role: challenge.role || 'user', needsUpgrade: false });
 });
 
 // ===== 登录设备与管理员 2FA =====
