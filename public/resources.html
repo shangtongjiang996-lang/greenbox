@@ -29,6 +29,14 @@
   .upload-status { font-size: 12px; color: var(--muted); margin-top: 8px; min-height: 18px; line-height: 1.5; }
   .resume-panel { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--bg-alt); }
   .resume-text { font-size: 13px; margin-bottom: 8px; color: var(--text); line-height: 1.6; }
+  .offline-box { margin: 12px 0 4px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-alt); }
+  .offline-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+  .offline-head b { font-size:13px; }
+  .offline-head span { font-size:11px; color:var(--muted); }
+  .offline-row { display:flex; gap:7px; flex-wrap:wrap; }
+  .offline-row input, .offline-row select { padding:8px 9px; border:1px solid var(--border); border-radius:8px; background:var(--card-bg); color:var(--text); font:inherit; font-size:12px; }
+  .offline-row input[type=url] { flex:2; min-width:220px; }
+  .offline-row input[type=text] { flex:1; min-width:120px; }
   
   .progress-bar { width: 100%; height: 10px; background: var(--bg-alt); border-radius: 5px; overflow: hidden; display: none; margin-top: 10px; }
   .progress-fill { height: 100%; background: var(--primary); width: 0%; transition: width 0.2s; }
@@ -236,6 +244,23 @@
     </div>
     <div class="drop-zone" id="dropZone">也可以把文件拖到这里上传</div>
     <div id="fileName" style="font-size: 12px; color: var(--muted); margin-bottom: 10px;"></div>
+
+    <div class="offline-box">
+      <div class="offline-head"><b>离线下载</b><span>服务器下载后直接转存到所选 B2 分区</span></div>
+      <div class="offline-row">
+        <input type="url" id="offlineUrl" placeholder="粘贴文件直链，例如 https://example.com/video.mp4">
+        <input type="text" id="offlineTitle" placeholder="标题（可选）">
+        <select id="offlineCategory">
+          <option value="movie">电影</option>
+          <option value="music">音乐</option>
+          <option value="software">软件</option>
+          <option value="other">其他</option>
+        </select>
+        <select id="offlineStorage"><option value="default">默认存储</option></select>
+        <button class="btn-upload" type="button" id="offlineStart">开始下载</button>
+      </div>
+      <div class="upload-status" id="offlineStatus"></div>
+    </div>
     
     <div class="progress-bar" id="progressBar"><div class="progress-fill" id="progressFill"></div></div>
     <div class="upload-actions">
@@ -411,8 +436,8 @@
         el.textContent = '管理员 · 无限配额';
         fill.style.width = '100%';
       } else {
-        el.textContent = `已用 ${formatSize(q.used || 0)} / 50 MB`;
-        const percent = Math.min(100, ((q.used || 0) / (q.limit || 50 * 1024 * 1024)) * 100);
+        el.textContent = `已用 ${formatSize(q.used || 0)} / ${formatSize(q.limit || 512 * 1024 * 1024)}`;
+        const percent = Math.min(100, ((q.used || 0) / (q.limit || 512 * 1024 * 1024)) * 100);
         fill.style.width = percent.toFixed(1) + '%';
         fill.style.background = percent > 85 ? '#ef4444' : 'var(--primary)';
       }
@@ -439,6 +464,8 @@
       if (countEl) countEl.textContent = String(storageAccounts.length || 1);
       if (uploadState && uploadState.storageId) select.value = uploadState.storageId;
       else select.value = preferred;
+      const offlineSelect = document.getElementById('offlineStorage');
+      if (offlineSelect) { offlineSelect.innerHTML = select.innerHTML; offlineSelect.value = preferred; }
     } catch (e) {
       select.innerHTML = '<option value="default">默认存储</option>';
     }
@@ -787,6 +814,32 @@
   });
 
   document.getElementById('discardBtn').addEventListener('click', discardUpload);
+  document.getElementById('offlineStart').addEventListener('click', async function () {
+    const url = document.getElementById('offlineUrl').value.trim();
+    const status = document.getElementById('offlineStatus');
+    const btn = document.getElementById('offlineStart');
+    if (!url) { status.textContent = '请先粘贴文件直链'; return; }
+    btn.disabled = true;
+    status.textContent = '服务器正在下载，完成后会直接转存 B2，请勿关闭页面...';
+    try {
+      const data = await api('/api/resource/offline', {
+        method: 'POST',
+        body: {
+          url,
+          title: document.getElementById('offlineTitle').value.trim(),
+          category: document.getElementById('offlineCategory').value,
+          storageId: document.getElementById('offlineStorage').value || 'default'
+        }
+      });
+      status.textContent = `已保存：${formatSize(data.fileSize || 0)} · ${data.storageName || ''}`;
+      document.getElementById('offlineUrl').value = '';
+      document.getElementById('offlineTitle').value = '';
+      loadResources(currentCategory);
+      loadQuota();
+    } catch (e) {
+      status.textContent = '离线下载失败：' + e.message;
+    } finally { btn.disabled = false; }
+  });
   document.getElementById('cancelUploadBtn').addEventListener('click', discardUpload);
 
   window.addLink = async function(event) {

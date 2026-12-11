@@ -1000,11 +1000,11 @@ async function getStorageForRecord(record) {
   return { account: fallback, client: b2Client };
 }
 
-const USER_TOTAL_LIMIT = 50 * 1024 * 1024; // 普通用户总容量 50 MB
+const USER_TOTAL_LIMIT = 512 * 1024 * 1024; // 普通用户总容量 512 MB
 
 // 资源中心分片上传（支持断点续传）
 const RES_MULTIPART_PART_SIZE = 8 * 1024 * 1024;
-const RES_MULTIPART_MAX = 2 * 1024 * 1024 * 1024;
+const RES_MULTIPART_MAX = 10 * 1024 * 1024 * 1024;
 const RES_MULTIPART_PREFIX = 'resources/';
 
 async function usedQuota(username) {
@@ -3005,6 +3005,89 @@ app.put('/api/admin/storage-default', async (req, res) => {
   res.json({ success: true, id });
 });
 
+app.post('/api/resource/offline', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const rawUrl = String((req.body && req.body.url) || '').trim();
+  const titleInput = String((req.body && req.body.title) || '').trim();
+  const category = ['movie', 'music', 'software', 'other'].includes(req.body && req.body.category) ? req.body.category : 'other';
+  const storage = await getStorageAccount(req.body && req.body.storageId);
+  if (!storage || !storage.bucket) return res.status(400).json({ error: '存储分区不存在或未启用' });
+  let target = await validateProxyTarget(rawUrl);
+  if (!target) return res.status(400).json({ error: '下载地址不允许访问' });
+  if (session.role !== 'admin') {
+    const used = await usedQuota(session.username);
+    if (used >= USER_TOTAL_LIMIT) return res.status(429).json({ error: '空间已满，总容量 512MB' });
+  }
+  const fs = require('fs');
+  const os = require('os');
+  const { Readable } = require('stream');
+  const { pipeline } = require('stream/promises');
+  const tempFile = `${os.tmpdir()}/greenbox-offline-${crypto.randomUUID()}`;
+  let response;
+  try {
+    for (let i = 0; i < 5; i++) {
+      response = await fetch(target.toString(), {
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: '*/*', 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          Referer: new URL('/', target).href,
+        },
+        signal: AbortSignal.timeout(10 * 60 * 1000),
+      });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const loc = response.headers.get('location');
+        if (!loc) throw new Error('下载地址重定向无效');
+        target = await validateProxyTarget(new URL(loc, target).toString());
+        if (!target) throw new Error('下载地址重定向到不允许的地址');
+        continue;
+      }
+      break;
+    }
+    if (!response || !response.ok || !response.body) throw new Error(`下载失败 HTTP ${response ? response.status : 0}`);
+    const expected = Number(response.headers.get('content-length') || 0);
+    if (session.role !== 'admin' && expected > USER_TOTAL_LIMIT) throw new Error('文件超过个人总容量 512MB');
+    await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tempFile));
+    const size = (await fs.promises.stat(tempFile)).size;
+    if (!size) throw new Error('下载文件为空');
+    if (session.role !== 'admin') {
+      const used = await usedQuota(session.username);
+      if (used + size > USER_TOTAL_LIMIT) throw new Error('空间不足，个人总容量 512MB');
+    }
+    const nameFromUrl = decodeURIComponent((target.pathname.split('/').pop() || '').replace(/[?#].*$/, '')) || 'download.bin';
+    const ext = String(nameFromUrl.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'bin';
+    const objectKey = `resources/${session.username}/${crypto.randomUUID()}.${ext}`;
+    const contentType = response.headers.get('content-type') || 'application/octet-stream';
+    await getStorageClient(storage).send(new PutObjectCommand({
+      Bucket: storage.bucket, Key: objectKey, Body: fs.createReadStream(tempFile),
+      ContentLength: size, ContentType: String(contentType).slice(0, 120),
+    }));
+    const playUrl = await getSignedUrl(getStorageClient(storage), new GetObjectCommand({ Bucket: storage.bucket, Key: objectKey }), { expiresIn: 7 * 24 * 3600 });
+    const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+    const record = {
+      id: resourceId, objectKey, playUrl,
+      title: cleanTitle(titleInput || nameFromUrl.replace(/\.[^.]+$/, '')),
+      category, fileSize: size, uploader: session.username, type: 'file',
+      storageId: storage.id, storageName: storage.name, createdAt: Date.now(),
+    };
+    await kvPut(`resource:${resourceId}`, record);
+    const indexKey = `resource_index:${category}`;
+    const index = (await kvGet(indexKey)) || [];
+    index.unshift(resourceId);
+    await kvPut(indexKey, index.slice(0, 500));
+    if (session.role !== 'admin') {
+      const used = await usedQuota(session.username);
+      await kvPut(`upload_quota:${session.username}`, used + size);
+    }
+    res.json({ success: true, resourceId, playUrl, fileSize: size, storageName: storage.name });
+  } catch (e) {
+    res.status(400).json({ error: e.message || '离线下载失败' });
+  } finally {
+    try { await fs.promises.unlink(tempFile); } catch (e) {}
+  }
+});
+
 app.post('/api/resource/upload-url', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
@@ -3016,11 +3099,11 @@ app.post('/api/resource/upload-url', async (req, res) => {
 
   // 配额检查（管理员无限，普通用户上限 50MB）
   if (session.role !== 'admin') {
-    if (fileSize > USER_TOTAL_LIMIT) return res.status(400).json({ error: '单个文件不能超过 50MB' });
+    if (fileSize > USER_TOTAL_LIMIT) return res.status(400).json({ error: '单个文件不能超过 512MB' });
     const quotaKey = `upload_quota:${session.username}`;
     const used = parseInt(await kvGet(quotaKey) || '0', 10);
     if (used + fileSize > USER_TOTAL_LIMIT) {
-      return res.status(429).json({ error: `空间不足。已用 ${(used / 1024 / 1024).toFixed(1)} MB，总容量 50 MB` });
+      return res.status(429).json({ error: `空间不足。已用 ${(used / 1024 / 1024).toFixed(1)} MB，总容量 512 MB` });
     }
   }
 
@@ -3332,15 +3415,15 @@ app.post('/api/resource/multipart/create', async (req, res) => {
       return res.status(400).json({ error: '缺少文件信息' });
     }
     if (size > RES_MULTIPART_MAX) {
-      return res.status(413).json({ error: '文件不能超过 2GB' });
+      return res.status(413).json({ error: session.role === 'admin' ? '文件不能超过 10GB' : '文件不能超过 512MB' });
     }
     if (session.role !== 'admin') {
       if (size > USER_TOTAL_LIMIT) {
-        return res.status(400).json({ error: '单个文件不能超过 50MB' });
+        return res.status(400).json({ error: '单个文件不能超过 512MB' });
       }
       const used = await usedQuota(session.username);
       if (used + size > USER_TOTAL_LIMIT) {
-        return res.status(429).json({ error: `空间不足。已用 ${(used / 1024 / 1024).toFixed(1)} MB，总容量 50 MB` });
+        return res.status(429).json({ error: `空间不足。已用 ${(used / 1024 / 1024).toFixed(1)} MB，总容量 512 MB` });
       }
     }
     const ext = String(filename).split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'bin';
