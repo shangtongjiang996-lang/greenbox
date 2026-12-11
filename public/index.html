@@ -461,6 +461,11 @@
     .ai-chat-msgs::-webkit-scrollbar-thumb { background: var(--ai-border); border-radius: 6px; }
 
     .ai-msg-row { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
+    .ai-tool-log { display: flex; flex-direction: column; gap: 4px; margin: 0 0 7px; }
+    .ai-tool-event { font-size: 11px; line-height: 1.5; color: var(--ai-muted); background: var(--ai-bg-soft); border: 1px solid var(--ai-border); border-radius: 7px; padding: 5px 8px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+    .ai-tool-name { color: var(--ai-primary); font-weight: 800; font-family: ui-monospace, monospace; }
+    .ai-tool-detail { color: var(--ai-text); }
+    .ai-tool-event code { display: block; width: 100%; color: var(--ai-muted); background: transparent; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ai-msg-row.user { flex-direction: row-reverse; }
 
     .ai-avatar {
@@ -2075,6 +2080,7 @@
               <summary>思考过程</summary>
               <div class="ai-thought-content"></div>
             </details>
+            <div class="ai-tool-log"></div>
             <div class="msg-content"><div class="ai-typing"><span></span><span></span><span></span></div></div>
           </div></div>
         `;
@@ -2083,6 +2089,7 @@
 
         const thoughtDetails = row.querySelector('.ai-thought');
         const thoughtContentEl = row.querySelector('.ai-thought-content');
+        const toolLogEl = row.querySelector('.ai-tool-log');
         const contentEl = row.querySelector('.msg-content');
 
         sending = true;
@@ -2202,6 +2209,20 @@
 
               if (json.error) {
                 contentEl.innerHTML = `<span style="color:#ef4444;">${escapeHtml(json.error)}</span>`;
+                continue;
+              }
+
+              if (json.type === 'tool') {
+                if (toolLogEl) {
+                  const args = json.args && Object.keys(json.args).length ? JSON.stringify(json.args).slice(0, 180) : '';
+                  const item = document.createElement('div');
+                  item.className = 'ai-tool-event';
+                  item.innerHTML = '<span class="ai-tool-name">' + escapeHtml(json.name || 'tool') + '</span>' +
+                    '<span class="ai-tool-detail">' + escapeHtml(json.detail || '') + '</span>' +
+                    (args ? '<code>' + escapeHtml(args) + '</code>' : '');
+                  toolLogEl.appendChild(item);
+                  scrollIfSticky();
+                }
                 continue;
               }
 

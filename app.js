@@ -1545,7 +1545,10 @@ app.delete('/api/workspace/file', async (req, res) => {
 const WORKSPACE_TOOL_DEFS = [
   { type: 'function', function: { name: 'workspace_list', description: '列出用户云端工作区的项目和文件', parameters: { type: 'object', properties: { project: { type: 'string', description: '可选项目 ID' } } } } },
   { type: 'function', function: { name: 'workspace_read', description: '读取用户云端工作区中的文件', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' } }, required: ['project', 'path'] } } },
-  { type: 'function', function: { name: 'workspace_write', description: '向用户云端工作区写入文件', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, content: { type: 'string' } }, required: ['project', 'path', 'content'] } } }
+  { type: 'function', function: { name: 'workspace_write', description: '向用户云端工作区写入文件', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, content: { type: 'string' } }, required: ['project', 'path', 'content'] } } },
+  { type: 'function', function: { name: 'workspace_append', description: '在用户云端工作区文件末尾追加内容', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, content: { type: 'string' } }, required: ['project', 'path', 'content'] } } },
+  { type: 'function', function: { name: 'workspace_replace', description: '替换用户云端工作区文件中的文本', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, find: { type: 'string' }, replace: { type: 'string' } }, required: ['project', 'path', 'find', 'replace'] } } },
+  { type: 'function', function: { name: 'workspace_delete', description: '删除用户云端工作区文件', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' } }, required: ['project', 'path'] } } }
 ];
 
 async function executeWorkspaceTool(username, isAdmin, call) {
@@ -1558,6 +1561,30 @@ async function executeWorkspaceTool(username, isAdmin, call) {
   }
   if (!args.project || !space.projects.some(p => p.id === args.project)) return { error: '项目不存在' };
   if (name === 'workspace_read') return { content: space.files[`${args.project}:${args.path}`] || '' };
+  if (name === 'workspace_delete') {
+    delete space.files[`${args.project}:${args.path}`];
+    await kvPut(`workspace:${username}`, space);
+    return { success: true, project: args.project, path: args.path };
+  }
+  if (name === 'workspace_append' || name === 'workspace_replace') {
+    const old = space.files[`${args.project}:${args.path}`] || '';
+    let content;
+    if (name === 'workspace_append') content = old + String(args.content || '');
+    else {
+      const find = String(args.find || '');
+      if (!find) return { error: '要替换的文本不能为空' };
+      content = old.split(find).join(String(args.replace || ''));
+    }
+    if (content.length > WORKSPACE_FILE_LIMIT) return { error: '文件不能超过 200KB' };
+    if (!isAdmin) {
+      const usage = await workspaceUsage(username);
+      if (usage.used + 400 > usage.limit) return { error: '5 小时工作区 token 额度已用完' };
+      await kvIncr(`workspace_usage:${username}:${usage.bucket}`, 400);
+    }
+    space.files[`${args.project}:${args.path}`] = content;
+    await kvPut(`workspace:${username}`, space);
+    return { success: true, project: args.project, path: args.path };
+  }
   if (name === 'workspace_write') {
     const content = String(args.content || '');
     if (content.length > WORKSPACE_FILE_LIMIT) return { error: '文件不能超过 200KB' };
@@ -1583,13 +1610,15 @@ async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg
       if (!Array.isArray(toolCalls) || !toolCalls.length) return null;
       const nextMessages = messages.slice();
       nextMessages.push({ role: 'assistant', content: json.choices[0].message.content || '', tool_calls: toolCalls });
+      const events = [];
       for (const call of toolCalls.slice(0, 3)) {
         const result = await executeWorkspaceTool(username, isAdmin, call);
+        events.push({ name: (call.function && call.function.name) || 'workspace', args: (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })(), result });
         nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
       }
       const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
       if (!final.response.ok) return null;
-      return { response: final.response, candidate, messages: nextMessages };
+      return { response: final.response, candidate, messages: nextMessages, events };
     } catch (e) {
       // 不支持 tool calling 的服务商直接回退到普通聊天
     }
@@ -5859,12 +5888,14 @@ app.post('/api/chat/stream', async (req, res) => {
     let providerRes = null;
     let usedModel = null;
     let lastProviderError = '';
+    let toolEvents = [];
     if (body.workspaceTools && !body.useOwnKey) {
       const toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
       if (toolLoop) {
         providerRes = toolLoop.response;
         usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
         messages = toolLoop.messages;
+        toolEvents = toolLoop.events || [];
       }
     }
     if (body.useOwnKey) {
@@ -5910,6 +5941,11 @@ app.post('/api/chat/stream', async (req, res) => {
     res.setHeader('X-Accel-Buffering', 'no');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
     res.write(`data: ${JSON.stringify({ model: usedModel.id, modelLabel: usedModel.label })}\n\n`);
+    for (const ev of toolEvents) {
+      const result = ev.result || {};
+      const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
+      res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
+    }
 
     let fullResponse = '';
     let buffer = '';

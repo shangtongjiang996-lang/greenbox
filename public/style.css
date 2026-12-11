@@ -1305,14 +1305,14 @@ footer { margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--border);
 .gb-sidebar-head strong { font-size: 1rem; }
 .gb-sidebar-close { border:0; background:transparent; color:var(--muted); cursor:pointer; padding:6px; border-radius:8px; }
 .gb-sidebar-close:hover { background:var(--bg-alt); color:var(--text); }
-.gb-sidebar-sub { font-size:11px; color:var(--muted); padding: 0 7px 10px; }
-.gb-sidebar-nav { display:flex; flex-direction:column; gap:4px; }
+.gb-sidebar-sub { font-size:11px; color:var(--muted); padding: 0 7px 10px; line-height:1.55; }
+.gb-sidebar-nav { display:flex; flex-direction:column; gap:4px; flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:2px; }
 .gb-sidebar-link { display:flex; align-items:center; gap:10px; padding:11px 10px; border-radius:10px; color:var(--text); text-decoration:none; font-weight:600; font-size:.9rem; transition:background .15s, color .15s; position:relative; }
 .gb-sidebar-link:hover { background:var(--bg-alt); color:var(--primary-dark); }
 .gb-sidebar-link .ico { width:18px; height:18px; flex-shrink:0; color:var(--primary); }
 .gb-sidebar-link small { margin-left:auto; font-size:10px; font-weight:600; color:var(--muted); }
 .gb-sidebar-link.gb-tour-active { background: var(--primary-light); color: var(--primary-dark); }
-.gb-sidebar-foot { margin-top:auto; border-top:1px solid var(--border); padding:12px 6px 4px; font-size:11px; color:var(--muted); line-height:1.6; }
+.gb-sidebar-foot { margin-top:auto; border-top:1px solid var(--border); padding:12px 6px calc(12px + env(safe-area-inset-bottom)); font-size:11px; color:var(--muted); line-height:1.6; flex-shrink:0; }
 .gb-sidebar-guide { display:none; position:fixed; z-index:120; width:260px; background:var(--card-bg); border:1px solid var(--primary); border-radius:14px; padding:14px; box-shadow:0 16px 40px rgba(15,23,42,.25); }
 .gb-sidebar-guide.show { display:block; animation: gbGuideIn .2s ease; }
 @keyframes gbGuideIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
