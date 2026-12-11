@@ -7972,6 +7972,17 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   if (moderationBlock) return res.status(403).json({ error: moderationBlock });
 
   const { title, content, category = 'general', tags = '', resourceId } = req.body;
+  const rawVideoUrl = String(req.body.videoUrl || '').trim();
+  let cleanVideoUrl = '';
+  if (rawVideoUrl) {
+    try {
+      const parsed = new URL(rawVideoUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('bad');
+      cleanVideoUrl = parsed.toString().slice(0, 1200);
+    } catch (e) {
+      return res.status(400).json({ error: '视频链接格式不正确' });
+    }
+  }
   if (!title || !String(title).trim()) return res.status(400).json({ error: '标题不能为空' });
   const resource = await getResourceSnapshot(resourceId);
   if (resourceId && !resource) return res.status(404).json({ error: '分享的资源不存在' });
@@ -8021,6 +8032,7 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
     category: cleanCategory,
     tags: cleanTags,
     images: imageUrls,
+    videoUrl: cleanVideoUrl,
     links,
     resource: resource || null,
     likes: [],

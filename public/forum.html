@@ -807,6 +807,10 @@
           <input type="file" id="postImageInput" accept="image/*" multiple style="display:none">
         </div>
         <div class="form-field">
+          <label>视频直链（可选，支持 mp4 / webm / m3u8）</label>
+          <input type="url" id="newPostVideoUrl" placeholder="https://example.com/video.mp4">
+        </div>
+        <div class="form-field">
           <label>标签（可选，最多 5 个，用逗号或空格分隔）</label>
           <input type="text" id="newPostTags" placeholder="例如：闲聊 分享 求助">
         </div>
@@ -1478,7 +1482,8 @@
           ).join('')}</div>`
         : '';
 
-      const contentHtml = `<div class="post-detail-content">${linkify(post.content)}</div>` + resourceCardHtml(post.resource);
+      const contentHtml = `<div class="post-detail-content">${linkify(post.content)}</div>` + resourceCardHtml(post.resource) +
+        (post.videoUrl ? `<div style="margin:12px 0;"><video controls preload="metadata" playsinline style="width:100%;max-height:520px;background:#000;border-radius:10px;" src="${escapeHtml(post.videoUrl)}"></video></div>` : '');
 
       const linksHtml = (post.links || []).length > 0
         ? `<div style="margin-bottom:20px;">
@@ -1908,6 +1913,7 @@
         fd.append('category', selectedPostCategory);
         fd.append('tags', tags);
         if (resourceId) fd.append('resourceId', resourceId);
+        fd.append('videoUrl', (document.getElementById('newPostVideoUrl') || {}).value || '');
         postImages.forEach(img => fd.append('images', img.file));
 
         const res = await fetch('/api/forum/posts', {
