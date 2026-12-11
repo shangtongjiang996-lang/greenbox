@@ -5907,7 +5907,7 @@ app.post('/api/chat/stream', async (req, res) => {
 
     if (messages.length === 0) return res.status(400).json({ error: '消息内容为空' });
     const lastUserMessage = messages.slice().reverse().find(m => m.role === 'user');
-    const wantsWorkspace = !!body.workspaceTools || /工作区|项目文件|代码文件|读取文件|修改文件/.test(String(lastUserMessage && lastUserMessage.content || ''));
+    const wantsWorkspace = !!body.workspaceTools || /工作区|项目|读取|修改|文件|代码/.test(String(lastUserMessage && lastUserMessage.content || ''));
 
     const requestedModelId = String((body && body.model) || '').trim();
     const explicitModel = !!requestedModelId;
