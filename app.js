@@ -1127,7 +1127,7 @@ app.post('/api/login', async (req, res) => {
   const pendingDeletion = pendingDeletions[username];
   if (pendingDeletion) {
     if (Number(pendingDeletion.deleteAt) <= Date.now()) {
-      await deleteUserAccount(username, token);
+      await deleteUserAccount(username);
       return res.status(410).json({ error: '账号注销冷静期已结束，账号已删除' });
     }
     delete pendingDeletions[username];
