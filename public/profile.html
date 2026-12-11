@@ -546,6 +546,16 @@
           </div>
         </div>
 
+        <div class="profile-section" id="assistantSection">
+          <div class="profile-section-title">AI 助手</div>
+          <div class="hint" style="text-align:left;margin-bottom:0.5rem;">设置 AI 对你的称呼，以及 AI 自己的名字。</div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <input id="assistantCallUser" maxlength="30" placeholder="AI 怎么称呼你，例如：小林" style="flex:1;min-width:160px;padding:0.5rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);">
+            <input id="assistantName" maxlength="30" placeholder="AI 的名字，例如：绿宝" style="flex:1;min-width:160px;padding:0.5rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);">
+            <button class="pbtn pbtn-outline" type="button" id="assistantSaveBtn">保存</button>
+          </div>
+        </div>
+
         <div class="profile-section">
           <div class="profile-section-title">危险操作</div>
           <div class="btn-row">
@@ -1144,6 +1154,32 @@
       window.location.href = '/';
     });
 
+    async function loadAssistantPrefs() {
+      try {
+        const res = await fetch('/api/assistant/prefs', { headers: { Authorization: `Bearer ${token}` } });
+        const data = await res.json();
+        if (res.ok) {
+          document.getElementById('assistantCallUser').value = data.callUser || '';
+          document.getElementById('assistantName').value = data.assistantName || '';
+        }
+      } catch (e) {}
+    }
+
+    document.getElementById('assistantSaveBtn').addEventListener('click', async function () {
+      try {
+        const res = await fetch('/api/assistant/prefs', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            callUser: document.getElementById('assistantCallUser').value.trim(),
+            assistantName: document.getElementById('assistantName').value.trim()
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '保存失败');
+        showToast('AI 助手称呼已保存', 'success');
+      } catch (e) { showToast(e.message, 'error'); }
+    });
+
     async function loadUser2fa() {
       const status = document.getElementById('user2faStatus');
       if (!status) return;
@@ -1282,6 +1318,7 @@
 
     loadProfile().then(renderUserArea);
     loadUser2fa();
+    loadAssistantPrefs();
   </script>
 <script src="/dialog.js"></script>
 </body>

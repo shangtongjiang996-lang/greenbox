@@ -1411,6 +1411,25 @@ app.put('/api/user/settings', async (req, res) => {
   res.json(normalized);
 });
 
+app.get('/api/assistant/prefs', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const prefs = await kvGet(`assistant_prefs:${session.username}`) || {};
+  res.json({
+    callUser: String(prefs.callUser || '').slice(0, 30),
+    assistantName: String(prefs.assistantName || 'GreenBox AI').slice(0, 30),
+  });
+});
+
+app.put('/api/assistant/prefs', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const callUser = String((req.body && req.body.callUser) || '').replace(/[<>]/g, '').trim().slice(0, 30);
+  const assistantName = String((req.body && req.body.assistantName) || '').replace(/[<>]/g, '').trim().slice(0, 30) || 'GreenBox AI';
+  await kvPut(`assistant_prefs:${session.username}`, { callUser, assistantName, updatedAt: Date.now() });
+  res.json({ success: true, callUser, assistantName });
+});
+
 app.get('/api/verify', async (req, res) => {
   const token = getBearerToken(req);
   const session = await getSession(token);
@@ -5541,6 +5560,9 @@ app.post('/api/chat/stream', async (req, res) => {
     }
 
     let sysPrompt = cfg.systemPrompt || DEFAULT_CHAT_CONFIG.systemPrompt;
+    const assistantPrefs = await kvGet(`assistant_prefs:${session.username}`) || {};
+    if (assistantPrefs.callUser) sysPrompt += `\n用户希望你称呼TA为“${String(assistantPrefs.callUser).slice(0, 30)}”。`;
+    if (assistantPrefs.assistantName) sysPrompt += `\n你的名字是“${String(assistantPrefs.assistantName).slice(0, 30)}”。`;
 
     if (cfg.enableBrowserInfo && browserInfo && typeof browserInfo === 'object') {
       const tpl = cfg.browserInfoTemplate || DEFAULT_CHAT_CONFIG.browserInfoTemplate;
