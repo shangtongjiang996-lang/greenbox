@@ -1601,9 +1601,11 @@ async function executeWorkspaceTool(username, isAdmin, call) {
 }
 
 async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg) {
+  const lastUser = messages.slice().reverse().find(m => m.role === 'user');
+  const wantsTool = /工作区|项目|文件|代码|读取|修改|写入|替换|删除/.test(String(lastUser && lastUser.content || ''));
   for (const candidate of candidates) {
     try {
-      const attempt = await fetchChatProvider(candidate, messages, cfg, 2000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: 'auto' });
+      const attempt = await fetchChatProvider(candidate, messages, cfg, 2000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: wantsTool ? 'required' : 'auto' });
       if (!attempt.response.ok) continue;
       const json = await attempt.response.json();
       const toolCalls = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.tool_calls;
@@ -5867,6 +5869,12 @@ app.post('/api/chat/stream', async (req, res) => {
     const assistantPrefs = await kvGet(`assistant_prefs:${session.username}`) || {};
     if (assistantPrefs.callUser) sysPrompt += `\n用户希望你称呼TA为“${String(assistantPrefs.callUser).slice(0, 30)}”。`;
     if (assistantPrefs.assistantName) sysPrompt += `\n你的名字是“${String(assistantPrefs.assistantName).slice(0, 30)}”。`;
+    if (body.workspaceTools) {
+      const space = await getWorkspace(username);
+      const projectText = space.projects.length ? space.projects.map(p => p.name + ' (' + p.id + ')').join('、') : '暂无项目';
+      sysPrompt += `\n\n你拥有 GreenBox 云端工作区的访问权限，这不是用户电脑本地文件。当前用户项目：${projectText}。`;
+      sysPrompt += '\n当用户提到工作区、项目文件、代码文件、读取或修改文件时，必须调用 workspace_list / workspace_read / workspace_write / workspace_append / workspace_replace / workspace_delete 工具完成操作，不要声称“没有权限读取工作区”。';
+    }
 
     if (cfg.enableBrowserInfo && browserInfo && typeof browserInfo === 'object') {
       const tpl = cfg.browserInfoTemplate || DEFAULT_CHAT_CONFIG.browserInfoTemplate;
