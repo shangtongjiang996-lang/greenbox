@@ -671,6 +671,27 @@ const THEME_ICON = {
     window.__gbModerationTimer = timer;
   }
 
+  function setupGovernanceNotice() {
+    if (!getToken() || document.querySelector('.gb-gov-notice')) return;
+    var key = 'gb-gov-notice-dismissed:' + String(getToken() || '').slice(0, 12);
+    try { if (sessionStorage.getItem(key)) return; } catch (e) {}
+    fetch('/api/appeal/mine', { headers: { Authorization: 'Bearer ' + getToken() } })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        var pending = data && Array.isArray(data.appeals) ? data.appeals.filter(function (a) { return a.status === 'pending'; }) : [];
+        if (!pending.length) return;
+        if (document.querySelector('.gb-gov-notice')) return;
+        var el = document.createElement('div');
+        el.className = 'gb-gov-notice';
+        el.innerHTML = '<b>申诉审核中</b>你有一条处罚申诉正在等待管理员处理。<a href="/appeal.html">查看进度</a><button class="x" type="button" aria-label="关闭">×</button>';
+        el.querySelector('.x').addEventListener('click', function () {
+          try { sessionStorage.setItem(key, '1'); } catch (e) {}
+          el.remove();
+        });
+        document.body.appendChild(el);
+      }).catch(function () {});
+  }
+
   function setupEmailPrompt() {
     if (!getToken()) return;
     if (/\/profile\.html$/i.test(location.pathname)) return;
@@ -1049,6 +1070,7 @@ const THEME_ICON = {
     setupTour();
     setupMajorNotices();
     setupModerationBanner();
+    setupGovernanceNotice();
     setupEmailPrompt();
     setTimeout(checkFriendRequests, 4200);
     setupPresence();

@@ -623,6 +623,21 @@ body.gb-scroll-locked { overflow: hidden !important; }
   font-size: 16px; line-height: 1; display: flex; align-items: center; justify-content: center;
 }
 .gb-mod-x:hover { background: rgba(0,0,0,.16); }
+.gb-gov-notice {
+  position: fixed; right: 16px; bottom: 18px; z-index: 10040;
+  width: min(330px, calc(100vw - 32px));
+  background: var(--card-bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 13px;
+  box-shadow: 0 14px 38px rgba(15,23,42,.22); padding: 12px 34px 12px 14px;
+  font-size: .8rem; line-height: 1.6;
+}
+.gb-gov-notice b { display:block; margin-bottom:2px; }
+.gb-gov-notice a { color: var(--primary-dark); font-weight:700; text-decoration:none; }
+.gb-gov-notice .x {
+  position:absolute; right:7px; top:7px; width:22px; height:22px;
+  border:0; border-radius:50%; background:var(--bg-alt); color:var(--muted);
+  cursor:pointer; font-size:14px; line-height:1;
+}
 @media (max-width: 600px) { .gb-moderation-banner { padding-right: 38px; text-align: left; justify-content: flex-start; } }
 
 .user-area { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
