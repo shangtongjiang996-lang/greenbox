@@ -1142,6 +1142,7 @@
         <span class="ai-model-label">模型</span>
         <select id="aiModelSelect" class="ai-model-select" aria-label="选择 AI 模型" title="选择 AI 模型"></select>
         <label style="font-size:10px;color:var(--muted);display:flex;align-items:center;gap:3px;white-space:nowrap;"><input type="checkbox" id="aiUseOwnKey"> 我的 Key</label>
+        <label style="font-size:10px;color:var(--muted);display:flex;align-items:center;gap:3px;white-space:nowrap;"><input type="checkbox" id="aiUseWorkspace"> 工作区</label>
         <select id="aiOwnKeySelect" style="display:none;max-width:130px;font-size:10px;border:1px solid var(--border);border-radius:6px;background:var(--card-bg);color:var(--text);"></select>
         <span class="ai-model-hint" id="aiModelQuotaText">可切换不同服务商</span>
         <button type="button" class="ai-model-quota-btn" id="aiModelQuotaBtn">查看各模型额度</button>
@@ -2124,6 +2125,7 @@
             model: selectedModelId || undefined,
             useOwnKey: !!document.getElementById('aiUseOwnKey').checked,
             keyId: (document.getElementById('aiOwnKeySelect') || {}).value || undefined,
+            workspaceTools: !!document.getElementById('aiUseWorkspace').checked,
           };
           const res = await fetch('/api/chat/stream', {
             method: 'POST',

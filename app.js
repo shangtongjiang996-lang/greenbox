@@ -1542,9 +1542,63 @@ app.delete('/api/workspace/file', async (req, res) => {
   res.json({ success: true });
 });
 
+const WORKSPACE_TOOL_DEFS = [
+  { type: 'function', function: { name: 'workspace_list', description: '列出用户云端工作区的项目和文件', parameters: { type: 'object', properties: { project: { type: 'string', description: '可选项目 ID' } } } } },
+  { type: 'function', function: { name: 'workspace_read', description: '读取用户云端工作区中的文件', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' } }, required: ['project', 'path'] } } },
+  { type: 'function', function: { name: 'workspace_write', description: '向用户云端工作区写入文件', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' }, content: { type: 'string' } }, required: ['project', 'path', 'content'] } } }
+];
+
+async function executeWorkspaceTool(username, isAdmin, call) {
+  const name = call && call.function && call.function.name;
+  let args = {};
+  try { args = JSON.parse((call && call.function && call.function.arguments) || '{}'); } catch (e) {}
+  const space = await getWorkspace(username);
+  if (name === 'workspace_list') {
+    return { projects: space.projects, files: Object.keys(space.files).filter(k => !args.project || k.startsWith(args.project + ':')).map(k => k.split(':').slice(1).join(':')) };
+  }
+  if (!args.project || !space.projects.some(p => p.id === args.project)) return { error: '项目不存在' };
+  if (name === 'workspace_read') return { content: space.files[`${args.project}:${args.path}`] || '' };
+  if (name === 'workspace_write') {
+    const content = String(args.content || '');
+    if (content.length > WORKSPACE_FILE_LIMIT) return { error: '文件不能超过 200KB' };
+    if (!isAdmin) {
+      const usage = await workspaceUsage(username);
+      if (usage.used + 400 > usage.limit) return { error: '5 小时工作区 token 额度已用完' };
+      await kvIncr(`workspace_usage:${username}:${usage.bucket}`, 400);
+    }
+    space.files[`${args.project}:${args.path}`] = content;
+    await kvPut(`workspace:${username}`, space);
+    return { success: true, project: args.project, path: args.path };
+  }
+  return { error: '未知工作区工具' };
+}
+
+async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg) {
+  for (const candidate of candidates) {
+    try {
+      const attempt = await fetchChatProvider(candidate, messages, cfg, 2000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: 'auto' });
+      if (!attempt.response.ok) continue;
+      const json = await attempt.response.json();
+      const toolCalls = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.tool_calls;
+      if (!Array.isArray(toolCalls) || !toolCalls.length) return null;
+      const nextMessages = messages.slice();
+      nextMessages.push({ role: 'assistant', content: json.choices[0].message.content || '', tool_calls: toolCalls });
+      for (const call of toolCalls.slice(0, 3)) {
+        const result = await executeWorkspaceTool(username, isAdmin, call);
+        nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
+      }
+      const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
+      if (!final.response.ok) return null;
+      return { response: final.response, candidate, messages: nextMessages };
+    } catch (e) {
+      // 不支持 tool calling 的服务商直接回退到普通聊天
+    }
+  }
+  return null;
+}
+
 // AI / 云端工具统一读写入口，按 5 小时 token 额度计量
-app.post('/api/workspace/tool', async (req, res) => {
-  const session = await getSession(getBearerToken(req));
+app.post('/api/workspace/tool', async (req, res) => {  const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const isAdmin = await isAdminSession(session);
   const action = String((req.body && req.body.action) || '');
@@ -4128,7 +4182,8 @@ function chatFallbackModels(primary) {
     .forEach(m => list.push(m));
   return list;
 }
-async function fetchChatProvider(spec, messages, cfg, maxTokens) {
+async function fetchChatProvider(spec, messages, cfg, maxTokens, options) {
+  options = options || {};
   const provider = AI_PROVIDERS[spec.provider];
   if (!provider) throw new Error('未知 AI 服务商');
   const key = provider.keyEnv ? String(process.env[provider.keyEnv] || '').trim() : '';
@@ -4145,9 +4200,13 @@ async function fetchChatProvider(spec, messages, cfg, maxTokens) {
     messages,
     temperature: typeof cfg.temperature === 'number' ? cfg.temperature : 0.7,
     // Pollinations 的 OpenAI 兼容端点对 stream:true 支持不稳定，使用一次性 JSON 响应。
-    stream: spec.provider === 'pollinations' ? false : true,
+    stream: options.stream !== false && spec.provider !== 'pollinations',
   };
   if (maxTokens && maxTokens > 0) body.max_tokens = maxTokens;
+  if (Array.isArray(options.tools) && options.tools.length) {
+    body.tools = options.tools;
+    body.tool_choice = options.toolChoice || 'auto';
+  }
   const response = await fetch(provider.url, {
     method: 'POST',
     headers,
@@ -5780,6 +5839,14 @@ app.post('/api/chat/stream', async (req, res) => {
     let providerRes = null;
     let usedModel = null;
     let lastProviderError = '';
+    if (body.workspaceTools && !body.useOwnKey) {
+      const toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
+      if (toolLoop) {
+        providerRes = toolLoop.response;
+        usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
+        messages = toolLoop.messages;
+      }
+    }
     if (body.useOwnKey) {
       const own = await getCreateOwnKey(username, body.keyId);
       if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key，请先到创作中心添加' });
