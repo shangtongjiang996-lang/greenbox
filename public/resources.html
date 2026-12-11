@@ -59,6 +59,7 @@
   .res-action:hover { border-color: var(--primary); color: var(--primary); }
   .res-action-danger { color: #ef4444; }
   .res-action-danger:hover { border-color: #ef4444; color: #ef4444; }
+  .res-action.faved { border-color: var(--primary); color: var(--primary-dark); background: var(--primary-light); font-weight: 700; }
   .res-kind { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--bg-alt); color: var(--muted); margin-bottom: 6px; }
   .quota-bar { width: 100%; height: 7px; background: var(--bg-alt); border-radius: 999px; overflow: hidden; margin-top: 6px; }
   .quota-bar span { display: block; height: 100%; width: 0; background: var(--primary); border-radius: 999px; transition: width 0.25s; }
@@ -354,6 +355,7 @@
   let currentCategory = 'movie';
   let currentUser = null;
   let storageAccounts = [];
+  let favSet = new Set();
   let resPage = 1;
   let resTotalPages = 1;
   let resLoading = false;
@@ -1050,6 +1052,7 @@
             <a class="res-action" href="/resource.html?id=${encodeURIComponent(item.id)}">详情</a>
             ${/^(txt|md|markdown|json|js|mjs|ts|tsx|jsx|css|html|xml|yml|yaml|csv|log|py|java|c|cpp|go|rs|php|sh|sql)$/i.test(item.ext || '') ? `<a class="res-action" href="/resource.html?id=${encodeURIComponent(item.id)}&preview=1">预览</a>` : ''}
             <button class="res-action" type="button" onclick="copyResourceLink('${rid}')">复制链接</button>
+            <button class="res-action ${favSet.has(item.id) ? 'faved' : ''}" type="button" data-fav-id="${rid}" onclick="toggleFavorite('${rid}')">${favSet.has(item.id) ? '已收藏' : '收藏'}</button>
             <button class="res-action" type="button" onclick="shareResourceToForum('${rid}')">分享到论坛</button>
             <button class="res-action" type="button" onclick="shareResourceToDM('${rid}')">分享到私聊</button>
             <a class="res-action" href="${playUrl}" target="_blank" rel="noopener" ${item.type === 'link' ? '' : 'download'}>${item.type === 'link' ? '打开' : '下载'}</a>
@@ -1073,8 +1076,28 @@
     showResToast.timer = setTimeout(function () { el.classList.remove('show'); }, 1800);
   }
 
-  function copyResourceLink(id) {
-    const item = resItemMap.get(id);
+  async function loadFavorites() {
+    if (!token) return;
+    try {
+      const data = await api('/api/user/favorites');
+      favSet = new Set((data.items || []).map(function (x) { return x.id; }));
+    } catch (e) {}
+  }
+
+  async function toggleFavorite(id) {
+    if (!token) { showResToast('请先登录'); return; }
+    try {
+      const data = await api('/api/user/favorites/' + encodeURIComponent(id), { method: 'POST' });
+      if (data.favorited) favSet.add(id); else favSet.delete(id);
+      document.querySelectorAll('[data-fav-id="' + id + '"]').forEach(function (btn) {
+        btn.textContent = data.favorited ? '已收藏' : '收藏';
+        btn.classList.toggle('faved', !!data.favorited);
+      });
+      showResToast(data.favorited ? '已收藏，不占存储空间' : '已取消收藏');
+    } catch (e) { showResToast(e.message || '操作失败'); }
+  }
+
+  function copyResourceLink(id) {    const item = resItemMap.get(id);
     if (!item || !item.playUrl) return;
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(item.playUrl).then(function () {
@@ -1188,6 +1211,7 @@
 
   (async function() {
     await init();
+    await loadFavorites();
     loadResources(currentCategory);
   })();
 </script>

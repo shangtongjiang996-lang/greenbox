@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>私人空间 - GreenBox</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);})();</script>
+<style>
+  .ms-wrap{max-width:1100px;margin:1.4rem auto 3rem;padding:0 1rem}
+  .ms-hero{border-radius:18px;padding:20px 22px;background:linear-gradient(125deg,#15803d,#0f766e);color:#fff;margin-bottom:1rem}
+  .ms-hero h1{margin:0 0 5px;font-size:1.45rem}.ms-hero p{margin:0;color:rgba(255,255,255,.82);font-size:.84rem}
+  .ms-quota{margin-top:12px;height:8px;background:rgba(255,255,255,.22);border-radius:999px;overflow:hidden}.ms-quota i{display:block;height:100%;width:0;background:#bbf7d0;border-radius:999px}
+  .ms-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;font-size:.78rem;color:rgba(255,255,255,.82)}
+  .ms-stats b{color:#fff}
+  .ms-section{margin-top:1rem}.ms-section h2{font-size:1.02rem;margin:0 0 8px}
+  .ms-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+  .ms-card{display:flex;gap:10px;align-items:center;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:10px;text-decoration:none;color:var(--text)}
+  .ms-card:hover{border-color:var(--primary)}
+  .ms-thumb{width:72px;height:52px;border-radius:8px;background:var(--bg-alt);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:.7rem;flex:0 0 auto;overflow:hidden}
+  .ms-thumb img{width:100%;height:100%;object-fit:cover}.ms-card b{font-size:.84rem;display:block;line-height:1.4;word-break:break-all}.ms-card small{display:block;color:var(--muted);font-size:.7rem;margin-top:3px}
+  .ms-empty{color:var(--muted);font-size:.84rem;padding:1rem;border:1px dashed var(--border);border-radius:10px}
+</style>
+</head>
+<body>
+<nav class="navbar"><div class="container"><a href="index.html" class="logo">GreenBox</a><ul class="nav-links"><li><a href="index.html">首页</a></li><li><a href="resources.html">资源中心</a></li><li><a href="/mystorage.html" class="active">私人空间</a></li><li id="profile-nav"><a href="/profile.html">个人中心</a></li></ul><div class="navbar-right"><button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button></div></div></nav>
+<main class="ms-wrap">
+  <section class="ms-hero">
+    <h1>私人空间</h1>
+    <p>你的资源和收藏集中在这里。收藏其他用户的公开资源只记录链接，不占用存储空间。</p>
+    <div class="ms-quota"><i id="msQuotaFill"></i></div>
+    <div class="ms-stats"><span id="msQuotaText">配额加载中...</span><span>我的资源 <b id="msOwnCount">0</b></span><span>收藏 <b id="msFavCount">0</b></span></div>
+  </section>
+  <section class="ms-section"><h2>我的资源</h2><div class="ms-grid" id="msOwn"><div class="ms-empty">加载中...</div></div></section>
+  <section class="ms-section"><h2>我的收藏</h2><div class="ms-grid" id="msFav"><div class="ms-empty">加载中...</div></div></section>
+</main>
+<script src="/script.js"></script>
+<script>
+(function(){
+  var token=localStorage.getItem('greenbox_token');if(!token){location.href='/login.html?redirect=/mystorage.html';return}
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+  function size(n){n=Number(n)||0;if(!n)return '外链';if(n<1024*1024)return (n/1024).toFixed(1)+' KB';if(n<1024*1024*1024)return (n/1024/1024).toFixed(1)+' MB';return (n/1024/1024/1024).toFixed(2)+' GB'}
+  function card(r){var kind=r.type==='link'?'外链':String(r.ext||'FILE').toUpperCase();return '<a class="ms-card" href="/resource.html?id='+encodeURIComponent(r.id)+'"><span class="ms-thumb">'+esc(kind)+'</span><span><b>'+esc(r.title||'未命名资源')+'</b><small>'+size(r.fileSize)+' · '+new Date(r.createdAt||Date.now()).toLocaleDateString('zh-CN')+'</small></span></a>'}
+  async function load(){
+    try{var q=await (await fetch('/api/resource/quota',{headers:{Authorization:'Bearer '+token}})).json();var limit=q.limit||536870912;var used=q.used||0;document.getElementById('msQuotaText').textContent=q.unlimited?'管理员 · 不限容量':('已用 '+size(used)+' / '+size(limit));document.getElementById('msQuotaFill').style.width=(q.unlimited?100:Math.min(100,used/limit*100))+'%'}catch(e){}
+    try{var own=await (await fetch('/api/user/resources',{headers:{Authorization:'Bearer '+token}})).json();var list=own.items||[];document.getElementById('msOwnCount').textContent=list.length;document.getElementById('msOwn').innerHTML=list.length?list.map(card).join(''):'<div class="ms-empty">还没有上传资源，去资源中心上传吧。</div>'}catch(e){document.getElementById('msOwn').innerHTML='<div class="ms-empty">加载失败</div>'}
+    try{var fav=await (await fetch('/api/user/favorites',{headers:{Authorization:'Bearer '+token}})).json();var fl=fav.items||[];document.getElementById('msFavCount').textContent=fl.length;document.getElementById('msFav').innerHTML=fl.length?fl.map(card).join(''):'<div class="ms-empty">还没有收藏资源。在资源中心点击“收藏”即可加入这里，不占空间。</div>'}catch(e){document.getElementById('msFav').innerHTML='<div class="ms-empty">加载失败</div>'}
+  }
+  load();
+})();
+</script>
+</body>
+</html>

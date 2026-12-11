@@ -3457,6 +3457,46 @@ async function getResourceSnapshot(resourceId) {
   };
 }
 
+app.get('/api/user/favorites', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const ids = (await kvGet(`resource_favorites:${session.username}`)) || [];
+  const items = [];
+  for (const id of (Array.isArray(ids) ? ids : []).slice(0, 500)) {
+    const record = await kvGet(`resource:${id}`);
+    if (record) items.push(record);
+  }
+  res.json({ items });
+});
+
+app.post('/api/user/favorites/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const id = String(req.params.id || '');
+  if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
+  if (!(await kvGet(`resource:${id}`))) return res.status(404).json({ error: '资源不存在' });
+  const key = `resource_favorites:${session.username}`;
+  let ids = (await kvGet(key)) || [];
+  ids = Array.isArray(ids) ? ids : [];
+  const exists = ids.includes(id);
+  ids = exists ? ids.filter(x => x !== id) : [id, ...ids].slice(0, 500);
+  await kvPut(key, ids);
+  res.json({ success: true, favorited: !exists, count: ids.length });
+});
+
+app.get('/api/user/resources', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const keys = await kvScan('resource:*', 500);
+  const items = [];
+  for (const key of keys) {
+    const record = await kvGet(key);
+    if (record && record.uploader === session.username) items.push(record);
+  }
+  items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  res.json({ items: items.slice(0, 500) });
+});
+
 app.get('/api/resource/:id', async (req, res) => {
   const id = String(req.params.id || '');
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
