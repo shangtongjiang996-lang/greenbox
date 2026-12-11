@@ -1632,7 +1632,7 @@ async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg
           else text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
         }
         const sse = `data: ${JSON.stringify({ content: text })}\n\ndata: ${JSON.stringify({ done: true, reply: text, model: candidate.id })}\n\n`;
-        return { response: new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } }), candidate, messages: nextMessages, events };
+        return { directText: text, candidate, messages: nextMessages, events };
       }
     } catch (e) {
       // 不支持原生工具调用时走文本 XML 兼容通道
@@ -1696,7 +1696,7 @@ async function tryWorkspaceXmlLoop(username, isAdmin, candidates, messages, cfg)
         }
       }
       const sse = `data: ${JSON.stringify({ content: text })}\n\ndata: ${JSON.stringify({ done: true, reply: text, model: candidate.id })}\n\n`;
-      return { response: new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } }), candidate, messages: nextMessages, events, directText: text };
+      return { directText: text, candidate, messages: nextMessages, events };
     } catch (e) {}
   }
   return null;
@@ -5973,14 +5973,15 @@ app.post('/api/chat/stream', async (req, res) => {
     let usedModel = null;
     let lastProviderError = '';
     let toolEvents = [];
+    let directToolText = '';
     if (wantsWorkspace && !body.useOwnKey) {
       let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
       if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, modelCandidates, messages, cfg);
       if (toolLoop) {
-        providerRes = toolLoop.response;
         usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
         messages = toolLoop.messages;
         toolEvents = toolLoop.events || [];
+        directToolText = toolLoop.directText || '';
       }
     }
     if (body.useOwnKey) {
@@ -6015,7 +6016,7 @@ app.post('/api/chat/stream', async (req, res) => {
         console.error('AI provider fetch error:', candidate.provider, candidate.model, e.message);
       }
     }
-    if (!providerRes || !usedModel) {
+    if ((!providerRes && !directToolText) || !usedModel) {
       const prefix = explicitModel ? `模型“${primaryModel.label}”请求失败` : 'AI 服务暂时不可用';
       return res.status(503).json({ error: prefix + (lastProviderError ? '：' + lastProviderError : '，请稍后再试') });
     }
@@ -6030,6 +6031,11 @@ app.post('/api/chat/stream', async (req, res) => {
       const result = ev.result || {};
       const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
+    }
+    if (directToolText) {
+      res.write(`data: ${JSON.stringify({ content: directToolText })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, reply: directToolText, used: used, limit: limit, remaining: isAdmin ? null : Math.max(0, limit - used - 1), unlimited: isAdmin, model: usedModel.id })}\n\n`);
+      return res.end();
     }
 
     let fullResponse = '';
