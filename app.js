@@ -1676,9 +1676,20 @@ async function tryWorkspaceXmlLoop(username, isAdmin, candidates, messages, cfg)
         { role: 'assistant', content: String(content).slice(0, 3000) },
         { role: 'user', content: 'GreenBox 工作区工具真实执行结果如下，请基于结果继续回答，不要再声称没有权限：\n' + JSON.stringify(results).slice(0, 8000) }
       ]);
-      const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
-      if (!final.response.ok) return null;
-      return { response: final.response, candidate, messages: nextMessages, events };
+      let text = '工作区工具已执行完成。\n';
+      for (const event of events) {
+        const r = event.result || {};
+        if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
+        else if (typeof r.content === 'string') {
+          text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
+        } else if (Array.isArray(r.projects)) {
+          text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
+        } else {
+          text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
+        }
+      }
+      const sse = `data: ${JSON.stringify({ content: text })}\n\ndata: ${JSON.stringify({ done: true, reply: text, model: candidate.id })}\n\n`;
+      return { response: new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } }), candidate, messages: nextMessages, events, directText: text };
     } catch (e) {}
   }
   return null;
@@ -5895,6 +5906,8 @@ app.post('/api/chat/stream', async (req, res) => {
     })).filter(m => m.content);
 
     if (messages.length === 0) return res.status(400).json({ error: '消息内容为空' });
+    const lastUserMessage = messages.slice().reverse().find(m => m.role === 'user');
+    const wantsWorkspace = !!body.workspaceTools || /工作区|项目文件|代码文件|读取文件|修改文件/.test(String(lastUserMessage && lastUserMessage.content || ''));
 
     const requestedModelId = String((body && body.model) || '').trim();
     const explicitModel = !!requestedModelId;
@@ -5925,7 +5938,7 @@ app.post('/api/chat/stream', async (req, res) => {
     const assistantPrefs = await kvGet(`assistant_prefs:${session.username}`) || {};
     if (assistantPrefs.callUser) sysPrompt += `\n用户希望你称呼TA为“${String(assistantPrefs.callUser).slice(0, 30)}”。`;
     if (assistantPrefs.assistantName) sysPrompt += `\n你的名字是“${String(assistantPrefs.assistantName).slice(0, 30)}”。`;
-    if (body.workspaceTools) {
+    if (wantsWorkspace) {
       const space = await getWorkspace(username);
       const projectText = space.projects.length ? space.projects.map(p => p.name + ' (' + p.id + ')').join('、') : '暂无项目';
       sysPrompt += `\n\n你拥有 GreenBox 云端工作区的访问权限，这不是用户电脑本地文件。当前用户项目：${projectText}。`;
@@ -5953,7 +5966,7 @@ app.post('/api/chat/stream', async (req, res) => {
     let usedModel = null;
     let lastProviderError = '';
     let toolEvents = [];
-    if (body.workspaceTools && !body.useOwnKey) {
+    if (wantsWorkspace && !body.useOwnKey) {
       let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
       if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, modelCandidates, messages, cfg);
       if (toolLoop) {
