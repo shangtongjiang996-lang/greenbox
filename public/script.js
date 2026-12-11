@@ -678,14 +678,18 @@ const THEME_ICON = {
     var user = null;
     try { user = JSON.parse(localStorage.getItem('greenbox_user') || 'null'); } catch (e) {}
     if (user && user.role === 'admin') {
-      fetch('/api/admin/appeals', { headers: { Authorization: 'Bearer ' + getToken() } })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) {
-          var pending = data && Array.isArray(data.appeals) ? data.appeals.filter(function (a) { return a.status === 'pending'; }).length : 0;
-          if (!pending) return;
+      Promise.all([
+        fetch('/api/admin/appeals', { headers: { Authorization: 'Bearer ' + getToken() } }).then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; }),
+        fetch('/api/admin/reports?status=pending', { headers: { Authorization: 'Bearer ' + getToken() } }).then(function (res) { return res.ok ? res.json() : null; }).catch(function () { return null; })
+      ]).then(function (results) {
+          var appeals = results[0] && Array.isArray(results[0].appeals) ? results[0].appeals.filter(function (a) { return a.status === 'pending'; }).length : 0;
+          var reports = Array.isArray(results[1]) ? results[1].length : 0;
+          if (!appeals && !reports) return;
           var el = document.createElement('div');
           el.className = 'gb-gov-notice';
-          el.innerHTML = '<b>有 ' + pending + ' 条申诉待审核</b>请到后台申诉页面处理。<a href="/admin.html">打开后台</a><button class="x" type="button" aria-label="关闭">×</button>';
+          el.innerHTML = '<b>待处理治理事项</b>' +
+            (appeals ? appeals + ' 条申诉 · ' : '') + (reports ? reports + ' 条举报 · ' : '') +
+            '<a href="/admin.html">打开后台</a><button class="x" type="button" aria-label="关闭">×</button>';
           el.querySelector('.x').addEventListener('click', function () { try { sessionStorage.setItem(key, '1'); } catch (e) {} el.remove(); });
           document.body.appendChild(el);
         }).catch(function () {});
