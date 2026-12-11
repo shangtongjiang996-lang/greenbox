@@ -1603,27 +1603,79 @@ async function executeWorkspaceTool(username, isAdmin, call) {
 async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg) {
   const lastUser = messages.slice().reverse().find(m => m.role === 'user');
   const wantsTool = /工作区|项目|文件|代码|读取|修改|写入|替换|删除/.test(String(lastUser && lastUser.content || ''));
+  if (!wantsTool) return null;
   for (const candidate of candidates) {
     try {
-      const attempt = await fetchChatProvider(candidate, messages, cfg, 2000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: wantsTool ? 'required' : 'auto' });
+      const attempt = await fetchChatProvider(candidate, messages, cfg, 2000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: 'required' });
       if (!attempt.response.ok) continue;
       const json = await attempt.response.json();
       const toolCalls = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.tool_calls;
-      if (!Array.isArray(toolCalls) || !toolCalls.length) return null;
-      const nextMessages = messages.slice();
-      nextMessages.push({ role: 'assistant', content: json.choices[0].message.content || '', tool_calls: toolCalls });
-      const events = [];
-      for (const call of toolCalls.slice(0, 3)) {
-        const result = await executeWorkspaceTool(username, isAdmin, call);
-        events.push({ name: (call.function && call.function.name) || 'workspace', args: (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })(), result });
-        nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
+      if (Array.isArray(toolCalls) && toolCalls.length) {
+        const nextMessages = messages.slice();
+        nextMessages.push({ role: 'assistant', content: json.choices[0].message.content || '', tool_calls: toolCalls });
+        const events = [];
+        for (const call of toolCalls.slice(0, 3)) {
+          const result = await executeWorkspaceTool(username, isAdmin, call);
+          events.push({ name: (call.function && call.function.name) || 'workspace', args: (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })(), result });
+          nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
+        }
+        const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
+        if (!final.response.ok) return null;
+        return { response: final.response, candidate, messages: nextMessages, events };
       }
+    } catch (e) {
+      // 不支持原生工具调用时走文本 XML 兼容通道
+    }
+  }
+  return null;
+}
+
+function parseWorkspaceXml(content) {
+  const text = String(content || '');
+  const actions = [];
+  const re = /<workspace_(list|read|write|append|replace|delete)>([\s\S]*?)<\/workspace_\1>/gi;
+  let match;
+  while ((match = re.exec(text))) {
+    const name = 'workspace_' + match[1].toLowerCase();
+    const inner = match[2];
+    const one = tag => { const m = inner.match(new RegExp('<' + tag + '>([\\s\\S]*?)<\\/' + tag + '>')); return m ? m[1].trim() : ''; };
+    const rawPath = one('path');
+    const project = one('project') || (rawPath.includes('/') ? rawPath.split('/')[0] : '');
+    const path = one('path') && rawPath.includes('/') ? rawPath.split('/').slice(1).join('/') : rawPath;
+    actions.push({ name, args: { project, path, content: one('content'), find: one('find'), replace: one('replace') } });
+  }
+  return actions.slice(0, 3);
+}
+
+async function tryWorkspaceXmlLoop(username, isAdmin, candidates, messages, cfg) {
+  for (const candidate of candidates) {
+    try {
+      const xmlMessages = messages.concat([{
+        role: 'system',
+        content: '如果当前模型不支持正式工具调用，请只输出以下 XML，由 GreenBox 服务端执行后把真实结果返回给你，禁止声称没有工作区权限：\n<workspace_list><path>项目ID</path></workspace_list>\n<workspace_read><path>项目ID/文件路径</path></workspace_read>\n<workspace_write><path>项目ID/文件路径</path><content>内容</content></workspace_write>\n<workspace_append><path>项目ID/文件路径</path><content>追加内容</content></workspace_append>\n<workspace_replace><path>项目ID/文件路径</path><find>旧文本</find><replace>新文本</replace></workspace_replace>\n<workspace_delete><path>项目ID/文件路径</path></workspace_delete>'
+      }]);
+      const attempt = await fetchChatProvider(candidate, xmlMessages, cfg, 2000, { stream: false });
+      if (!attempt.response.ok) continue;
+      const json = await attempt.response.json();
+      const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+      const actions = parseWorkspaceXml(content);
+      if (!actions.length) return null;
+      const events = [];
+      const results = [];
+      for (const action of actions) {
+        const call = { function: { name: action.name, arguments: JSON.stringify(action.args) } };
+        const result = await executeWorkspaceTool(username, isAdmin, call);
+        events.push({ name: action.name, args: action.args, result });
+        results.push({ action: action.name, args: action.args, result });
+      }
+      const nextMessages = messages.concat([
+        { role: 'assistant', content: String(content).slice(0, 3000) },
+        { role: 'user', content: 'GreenBox 工作区工具真实执行结果如下，请基于结果继续回答，不要再声称没有权限：\n' + JSON.stringify(results).slice(0, 8000) }
+      ]);
       const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
       if (!final.response.ok) return null;
       return { response: final.response, candidate, messages: nextMessages, events };
-    } catch (e) {
-      // 不支持 tool calling 的服务商直接回退到普通聊天
-    }
+    } catch (e) {}
   }
   return null;
 }
@@ -5898,7 +5950,8 @@ app.post('/api/chat/stream', async (req, res) => {
     let lastProviderError = '';
     let toolEvents = [];
     if (body.workspaceTools && !body.useOwnKey) {
-      const toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
+      let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
+      if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, modelCandidates, messages, cfg);
       if (toolLoop) {
         providerRes = toolLoop.response;
         usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
