@@ -1623,9 +1623,16 @@ async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg
           events.push({ name: (call.function && call.function.name) || 'workspace', args: (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })(), result });
           nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
         }
-        const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
-        if (!final.response.ok) return null;
-        return { response: final.response, candidate, messages: nextMessages, events };
+        let text = '工作区工具已执行完成。\n';
+        for (const event of events) {
+          const r = event.result || {};
+          if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
+          else if (typeof r.content === 'string') text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
+          else if (Array.isArray(r.projects)) text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
+          else text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
+        }
+        const sse = `data: ${JSON.stringify({ content: text })}\n\ndata: ${JSON.stringify({ done: true, reply: text, model: candidate.id })}\n\n`;
+        return { response: new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } }), candidate, messages: nextMessages, events };
       }
     } catch (e) {
       // 不支持原生工具调用时走文本 XML 兼容通道
