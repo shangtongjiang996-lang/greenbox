@@ -5174,7 +5174,16 @@ app.post('/api/create/generate', async (req, res) => {
   if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
   const isAdmin = await isAdminSession(session);
   const body = req.body || {};
-  const workspaceContext = String(body.workspaceContext || '').slice(0, 15000);
+  let workspaceContext = String(body.workspaceContext || '').slice(0, 15000);
+  if (body.workspaceAll === true) {
+    const space = await getWorkspace(session.username);
+    const parts = [];
+    for (const [key, value] of Object.entries(space.files)) {
+      if (parts.join('\n').length > 14000) break;
+      parts.push('### ' + key.split(':').slice(1).join(':') + '\n' + String(value || '').slice(0, 6000));
+    }
+    workspaceContext = (workspaceContext + '\n' + parts.join('\n\n')).slice(0, 15000);
+  }
   const requirement = (String(body.prompt || '').replace(/[<>]/g, '').trim() + (workspaceContext ? '\n\n工作区参考文件内容：\n' + workspaceContext : '')).slice(0, 16000);
   if (String(body.prompt || '').trim().length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
   const options = {};
@@ -5287,7 +5296,16 @@ app.post('/api/create/stream', async (req, res) => {
   if (config.enabled === false) return res.status(403).json({ error: '创作平台暂未开放' });
   const isAdmin = await isAdminSession(session);
   const body = req.body || {};
-  const workspaceContext = String(body.workspaceContext || '').slice(0, 15000);
+  let workspaceContext = String(body.workspaceContext || '').slice(0, 15000);
+  if (body.workspaceAll === true) {
+    const space = await getWorkspace(session.username);
+    const parts = [];
+    for (const [key, value] of Object.entries(space.files)) {
+      if (parts.join('\n').length > 14000) break;
+      parts.push('### ' + key.split(':').slice(1).join(':') + '\n' + String(value || '').slice(0, 6000));
+    }
+    workspaceContext = (workspaceContext + '\n' + parts.join('\n\n')).slice(0, 15000);
+  }
   const requirement = (String(body.prompt || '').replace(/[<>]/g, '').trim() + (workspaceContext ? '\n\n工作区参考文件内容：\n' + workspaceContext : '')).slice(0, 16000);
   if (String(body.prompt || '').trim().length < 4) return res.status(400).json({ error: '请把需求描述得更具体一些' });
   const mode = body.mode === 'rework' ? 'rework' : 'new';
