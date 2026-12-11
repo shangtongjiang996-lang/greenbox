@@ -1542,6 +1542,34 @@ app.delete('/api/workspace/file', async (req, res) => {
   res.json({ success: true });
 });
 
+// AI / 云端工具统一读写入口，按 5 小时 token 额度计量
+app.post('/api/workspace/tool', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const isAdmin = await isAdminSession(session);
+  const action = String((req.body && req.body.action) || '');
+  const project = String((req.body && req.body.project) || '');
+  const path = String((req.body && req.body.path) || '');
+  const space = await getWorkspace(session.username);
+  if (!['list', 'read', 'write'].includes(action)) return res.status(400).json({ error: '工具动作无效' });
+  if (action === 'list') {
+    return res.json({ success: true, projects: space.projects, files: Object.keys(space.files).filter(k => !project || k.startsWith(project + ':')).map(k => k.split(':').slice(1).join(':')) });
+  }
+  if (!project || !space.projects.some(p => p.id === project)) return res.status(404).json({ error: '项目不存在' });
+  if (action === 'read') return res.json({ success: true, content: space.files[`${project}:${path}`] || '' });
+  const content = String((req.body && req.body.content) || '');
+  if (content.length > WORKSPACE_FILE_LIMIT) return res.status(413).json({ error: '文件不能超过 200KB' });
+  const tokens = Math.max(0, Math.min(100000, parseInt(req.body && req.body.tokens, 10) || 0));
+  if (!isAdmin) {
+    const usage = await workspaceUsage(session.username);
+    if (usage.used + tokens > usage.limit) return res.status(429).json({ error: '5 小时工作区 token 额度已用完', usage });
+    if (tokens > 0) await kvIncr(`workspace_usage:${session.username}:${usage.bucket}`, Math.ceil(WORKSPACE_WINDOW_MS / 1000));
+  }
+  space.files[`${project}:${path}`] = content;
+  await kvPut(`workspace:${session.username}`, space);
+  res.json({ success: true });
+});
+
 app.get('/api/verify', async (req, res) => {
   const token = getBearerToken(req);
   const session = await getSession(token);
