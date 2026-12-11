@@ -1370,15 +1370,24 @@ app.post('/api/admin/users/:username/sessions/:sid/revoke', async (req, res) => 
 const DEFAULT_USER_SETTINGS = {
   themeMode: 'system',
   accent: 'green',
+  background: 'default',
+  customBackground: '',
+  backgroundDim: 20,
 };
 const ALLOWED_THEME_MODES = ['system', 'light', 'dark'];
 const ALLOWED_ACCENTS = ['green', 'blue', 'violet', 'orange', 'rose'];
+const ALLOWED_BACKGROUNDS = ['default', 'aurora', 'sunset', 'forest', 'ocean', 'paper', 'custom'];
 
 function normalizeUserSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const background = ALLOWED_BACKGROUNDS.includes(src.background) ? src.background : 'default';
+  const customBackground = typeof src.customBackground === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(src.customBackground) && src.customBackground.length <= 190000 ? src.customBackground : '';
   return {
     themeMode: ALLOWED_THEME_MODES.includes(src.themeMode) ? src.themeMode : DEFAULT_USER_SETTINGS.themeMode,
     accent: ALLOWED_ACCENTS.includes(src.accent) ? src.accent : DEFAULT_USER_SETTINGS.accent,
+    background: background === 'custom' && !customBackground ? 'default' : background,
+    customBackground,
+    backgroundDim: Math.max(0, Math.min(70, parseInt(src.backgroundDim, 10) || 20)),
     updatedAt: src.updatedAt || null,
   };
 }
@@ -1399,11 +1408,23 @@ app.put('/api/user/settings', async (req, res) => {
   if (body.accent !== undefined && !ALLOWED_ACCENTS.includes(body.accent)) {
     return res.status(400).json({ error: '无效的强调色' });
   }
+  if (body.background !== undefined && !ALLOWED_BACKGROUNDS.includes(body.background)) {
+    return res.status(400).json({ error: '无效的背景' });
+  }
+  if (body.customBackground !== undefined && body.customBackground && !/^data:image\/(jpeg|png|webp);base64,/i.test(body.customBackground)) {
+    return res.status(400).json({ error: '自定义背景格式无效' });
+  }
+  if (typeof body.customBackground === 'string' && body.customBackground.length > 190000) {
+    return res.status(413).json({ error: '自定义背景过大' });
+  }
   const key = `user_settings:${session.username}`;
   const next = await kvUpdate(key, current => {
     const settings = current && typeof current === 'object' && !Array.isArray(current) ? Object.assign({}, current) : {};
     if (body.themeMode !== undefined) settings.themeMode = body.themeMode;
     if (body.accent !== undefined) settings.accent = body.accent;
+    if (body.background !== undefined) settings.background = body.background;
+    if (body.customBackground !== undefined) settings.customBackground = body.customBackground;
+    if (body.backgroundDim !== undefined) settings.backgroundDim = Math.max(0, Math.min(70, parseInt(body.backgroundDim, 10) || 20));
     settings.updatedAt = Date.now();
     return settings;
   }, Object.assign({}, DEFAULT_USER_SETTINGS));

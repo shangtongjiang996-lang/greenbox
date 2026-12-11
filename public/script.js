@@ -7,8 +7,44 @@ const THEME_ICON = {
   var root = document.documentElement;
   var VALID_MODES = ['system', 'light', 'dark'];
   var VALID_ACCENTS = ['green', 'blue', 'violet', 'orange', 'rose'];
+  var VALID_BACKGROUNDS = ['default', 'aurora', 'sunset', 'forest', 'ocean', 'paper', 'custom'];
+  var BG_PRESETS = {
+    aurora: 'radial-gradient(circle at 12% 8%, rgba(74,222,128,.22), transparent 34%), radial-gradient(circle at 88% 10%, rgba(59,130,246,.2), transparent 36%), linear-gradient(135deg, #ecfdf5, #eff6ff 55%, #f5f3ff)',
+    sunset: 'radial-gradient(circle at 88% 15%, rgba(251,146,60,.32), transparent 38%), linear-gradient(135deg, #fff7ed, #fdf2f8 55%, #fef2f2)',
+    forest: 'radial-gradient(circle at 15% 10%, rgba(22,163,74,.26), transparent 36%), linear-gradient(135deg, #f0fdf4, #ecfdf5 55%, #f7fee7)',
+    ocean: 'radial-gradient(circle at 80% 8%, rgba(14,165,233,.25), transparent 38%), linear-gradient(135deg, #f0f9ff, #ecfeff 55%, #eef2ff)',
+    paper: 'linear-gradient(135deg, #fafaf9, #f5f5f4 55%, #faf5ff)'
+  };
   var toggle = document.getElementById('theme-toggle');
   var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function readBg() {
+    try {
+      return {
+        background: localStorage.getItem('gbBackground') || 'default',
+        customBackground: localStorage.getItem('gbCustomBackground') || '',
+        backgroundDim: parseInt(localStorage.getItem('gbBackgroundDim') || '20', 10) || 0
+      };
+    } catch (e) { return { background: 'default', customBackground: '', backgroundDim: 20 }; }
+  }
+
+  function applyBackground(background, customBackground, dim) {
+    if (VALID_BACKGROUNDS.indexOf(background) < 0) background = 'default';
+    var image = background === 'custom' && customBackground ? 'url("' + customBackground + '")' : (BG_PRESETS[background] || 'none');
+    document.body.style.backgroundImage = image;
+    document.body.style.backgroundSize = 'cover';
+    document.body.style.backgroundPosition = 'center';
+    document.body.style.backgroundAttachment = 'fixed';
+    document.body.style.backgroundRepeat = 'no-repeat';
+    document.body.style.setProperty('--gb-bg-dim', String(Math.max(0, Math.min(70, dim || 0))) + '%');
+    try {
+      localStorage.setItem('gbBackground', background);
+      localStorage.setItem('gbCustomBackground', customBackground || '');
+      localStorage.setItem('gbBackgroundDim', String(dim || 0));
+    } catch (e) {}
+    window.dispatchEvent(new CustomEvent('gb-background-change', { detail: { background: background, customBackground: customBackground || '', dim: dim || 0 } }));
+  }
+
 
   function systemTheme() {
     return media && media.matches ? 'dark' : 'light';
@@ -90,11 +126,13 @@ const THEME_ICON = {
   window.GBTheme = {
     modes: VALID_MODES,
     accents: VALID_ACCENTS,
+    backgrounds: VALID_BACKGROUNDS,
     getMode: readMode,
     getTheme: function () { return root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'; },
     getAccent: function () {
       try { return localStorage.getItem('accent') || root.getAttribute('data-accent') || 'green'; } catch (e) { return 'green'; }
     },
+    getBackground: function () { return readBg(); },
     setThemeMode: function (mode) {
       applyThemeMode(mode);
       return saveCloud({ themeMode: mode });
@@ -102,6 +140,10 @@ const THEME_ICON = {
     setAccent: function (accent) {
       applyAccent(accent);
       return saveCloud({ accent: accent });
+    },
+    setBackground: function (background, customBackground, dim) {
+      applyBackground(background, customBackground, dim);
+      return saveCloud({ background: background, customBackground: customBackground || '', backgroundDim: dim || 0 });
     },
     sync: function () {
       var token = getToken();
@@ -111,6 +153,7 @@ const THEME_ICON = {
         .then(function (settings) {
           applyThemeMode(settings.themeMode || 'system', { silent: true });
           applyAccent(settings.accent || 'green', { silent: true });
+          applyBackground(settings.background || 'default', settings.customBackground || '', settings.backgroundDim || 0);
           window.dispatchEvent(new CustomEvent('gb-settings-loaded', { detail: settings }));
           return settings;
         }).catch(function () { return null; });
@@ -119,6 +162,8 @@ const THEME_ICON = {
 
   applyThemeMode(readMode(), { silent: true });
   applyAccent((function () { try { return localStorage.getItem('accent') || 'green'; } catch (e) { return 'green'; } })(), { silent: true });
+  var initialBg = readBg();
+  applyBackground(initialBg.background, initialBg.customBackground, initialBg.backgroundDim);
 
   if (toggle) {
     toggle.addEventListener('click', function () {
