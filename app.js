@@ -4581,6 +4581,19 @@ async function getCreateOwnKey(username, keyId) {
   return { ...record, key };
 }
 
+async function consumeCreateKeyQuota(username, keyRecord, isAdmin) {
+  if (isAdmin || !keyRecord) return;
+  const limit = Math.max(1, Math.min(1000, parseInt(keyRecord.dailyLimit, 10) || 100));
+  const key = `create_key_usage:${username}:${keyRecord.id}:${todayKey()}`;
+  const used = parseInt(await kvGet(key) || '0', 10);
+  if (used >= limit) {
+    const err = new Error(`这个自定义 Key 今天已使用 ${used}/${limit} 次`);
+    err.statusCode = 429;
+    throw err;
+  }
+  await kvIncr(key, 48 * 3600);
+}
+
 async function callOpenAICompatible(baseUrl, apiKey, model, messages, maxTokens) {
   const response = await fetch(baseUrl.replace(/\/+$/, '') + '/chat/completions', {
     method: 'POST',
@@ -4893,8 +4906,8 @@ app.get('/api/create/status', async (req, res) => {
     models,
     isAdmin,
     hasOwnKey: keys.length > 0,
-    keys: keys.map(k => ({ id: k.id, label: k.label || '未命名 Key', baseUrl: k.baseUrl, model: k.model, updatedAt: k.updatedAt })),
-    ownKey: keys[0] ? { id: keys[0].id, baseUrl: keys[0].baseUrl, model: keys[0].model, updatedAt: keys[0].updatedAt } : null,
+    keys: keys.map(k => ({ id: k.id, label: k.label || '未命名 Key', baseUrl: k.baseUrl, model: k.model, dailyLimit: k.dailyLimit || 100, updatedAt: k.updatedAt })),
+    ownKey: keys[0] ? { id: keys[0].id, baseUrl: keys[0].baseUrl, model: keys[0].model, dailyLimit: keys[0].dailyLimit || 100, updatedAt: keys[0].updatedAt } : null,
     options: {
       orientations: [{ id: 'landscape', label: '横屏' }, { id: 'portrait', label: '竖屏' }, { id: 'auto', label: '自适应' }],
       themes: [{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'auto', label: '跟随系统' }],
@@ -4927,11 +4940,12 @@ async function addCreateKey(session, body) {
   const model = String((body && body.model) || '').replace(/[<>]/g, '').trim().slice(0, 120);
   if (!model) { const err = new Error('请填写模型名称'); err.statusCode = 400; throw err; }
   const label = String((body && body.label) || '').replace(/[<>]/g, '').trim().slice(0, 40) || '未命名 Key';
+  const dailyLimit = Math.max(1, Math.min(1000, parseInt(body && body.dailyLimit, 10) || 100));
   const keys = await getCreateOwnKeys(session.username);
   if (keys.length >= 10) { const err = new Error('最多保存 10 个 API Key'); err.statusCode = 400; throw err; }
   const record = {
     id: 'ck_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
-    label, baseUrl, model, encrypted: encryptCreateKey(apiKey), updatedAt: Date.now(),
+    label, baseUrl, model, dailyLimit, encrypted: encryptCreateKey(apiKey), updatedAt: Date.now(),
   };
   await kvPut(`create_api_keys:${session.username}`, [record, ...keys.filter(k => k.id !== 'legacy')]);
   await kvDelete(`create_api_key:${session.username}`);
@@ -4943,7 +4957,7 @@ app.post('/api/create/key', async (req, res) => {
   if (!session) return res.status(401).json({ error: '请先登录' });
   try {
     const record = await addCreateKey(session, req.body || {});
-    res.json({ success: true, key: { id: record.id, label: record.label, baseUrl: record.baseUrl, model: record.model } });
+    res.json({ success: true, key: { id: record.id, label: record.label, baseUrl: record.baseUrl, model: record.model, dailyLimit: record.dailyLimit } });
   } catch (e) { res.status(e.statusCode || 400).json({ error: e.message }); }
 });
 
@@ -4952,7 +4966,7 @@ app.put('/api/create/key', async (req, res) => {
   if (!session) return res.status(401).json({ error: '请先登录' });
   try {
     const record = await addCreateKey(session, req.body || {});
-    res.json({ success: true, key: { id: record.id, label: record.label, baseUrl: record.baseUrl, model: record.model } });
+    res.json({ success: true, key: { id: record.id, label: record.label, baseUrl: record.baseUrl, model: record.model, dailyLimit: record.dailyLimit } });
   } catch (e) { res.status(e.statusCode || 400).json({ error: e.message }); }
 });
 
@@ -4999,6 +5013,7 @@ app.post('/api/create/generate', async (req, res) => {
     if (useOwnKey) {
       const own = await getCreateOwnKey(session.username, body.keyId);
       if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key' });
+      await consumeCreateKeyQuota(session.username, own, isAdmin);
       const messages = createMessages(config, options, requirement);
       const text = await callOpenAICompatible(own.baseUrl, own.key, own.model, messages, 8000);
       html = parseModelOutput(text);
@@ -5112,6 +5127,7 @@ app.post('/api/create/stream', async (req, res) => {
     if (useOwnKey) {
       const own = await getCreateOwnKey(session.username, body.keyId);
       if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key' });
+      await consumeCreateKeyQuota(session.username, own, isAdmin);
       const messages = mode === 'rework' ? createReworkMessages(config, options, requirement, baseHtml) : createMessages(config, options, requirement);
       upstream = await fetch(own.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
         method: 'POST',

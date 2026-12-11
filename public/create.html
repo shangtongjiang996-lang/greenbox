@@ -220,6 +220,7 @@
     <div class="create-field"><label>Base URL</label><input id="keyBaseUrl" placeholder="https://api.openai.com/v1"></div>
     <div class="create-field"><label>模型名称</label><input id="keyModel" placeholder="gpt-4o-mini"></div>
     <div class="create-field"><label>API Key</label><input id="keyValue" type="password" autocomplete="new-password" placeholder="sk-..."></div>
+    <div class="create-field"><label>每日可用次数</label><input id="keyDailyLimit" type="number" min="1" max="1000" value="100"></div>
     <div id="keyList" style="font-size:.78rem;color:var(--muted);margin:6px 0;"></div>
     <div class="create-actions"><button class="create-btn primary" id="saveKeyBtn" type="button">添加 Key</button><button class="create-btn danger" id="deleteKeyBtn" type="button">删除选中的 Key</button><button class="create-btn" id="closeKeyBtn" type="button">关闭</button></div>
     <div class="create-status" id="keyStatus"></div>
@@ -723,7 +724,7 @@
   });
   $('saveKeyBtn').addEventListener('click', async () => {
     try {
-      await api('/api/create/key', { method: 'POST', body: JSON.stringify({ apiKey: $('keyValue').value.trim(), baseUrl: $('keyBaseUrl').value.trim(), model: $('keyModel').value.trim(), label: $('keyLabel').value.trim() }) });
+      await api('/api/create/key', { method: 'POST', body: JSON.stringify({ apiKey: $('keyValue').value.trim(), baseUrl: $('keyBaseUrl').value.trim(), model: $('keyModel').value.trim(), label: $('keyLabel').value.trim(), dailyLimit: parseInt($('keyDailyLimit').value, 10) || 100 }) });
       $('keyValue').value = ''; $('keyLabel').value = ''; $('keyStatus').textContent = '已加密保存，不会显示完整 Key。'; toast('Key 已添加', 'success'); loadStatus();
     } catch (e) { $('keyStatus').textContent = e.message; }
   });
