@@ -1159,9 +1159,7 @@
       <div class="ai-model-bar">
         <span class="ai-model-label">模型</span>
         <select id="aiModelSelect" class="ai-model-select" aria-label="选择 AI 模型" title="选择 AI 模型"></select>
-        <label class="ai-toggle"><input type="checkbox" id="aiUseOwnKey"> 我的 Key</label>
         <label class="ai-toggle"><input type="checkbox" id="aiUseWorkspace"> 工作区</label>
-        <select id="aiOwnKeySelect" class="ai-own-key-select" style="display:none;"></select>
         <a href="/workspace.html" target="_blank" rel="noopener" class="ai-workspace-open" title="打开云端工作区" aria-label="打开云端工作区"><svg class="ico" aria-hidden="true"><use href="/icons.svg#tool"/></svg></a>
         <span class="ai-model-hint" id="aiModelQuotaText">可切换不同服务商</span>
         <button type="button" class="ai-model-quota-btn" id="aiModelQuotaBtn">查看各模型额度</button>
@@ -1539,6 +1537,7 @@
       const modelQuotaBtn = document.getElementById('aiModelQuotaBtn');
       const modelQuotaList = document.getElementById('aiModelQuotaList');
       let selectedModelId = '';
+      let ownKeys = [];
       let modelQuotas = [];
 
       let cfg = {
@@ -1594,6 +1593,10 @@
 
       function modelLabel(modelId) {
         if (!modelId) return '';
+        if (String(modelId).startsWith('own:')) {
+          const key = ownKeys.find(function (k) { return 'own:' + k.id === modelId; });
+          return key ? (key.label || key.model) : '自定义 Key';
+        }
         const found = (cfg.models || []).find(m => m.id === modelId);
         return found ? found.label : modelId;
       }
@@ -1617,6 +1620,10 @@
       }
 
       function updateCurrentModelQuota() {
+        if (String(selectedModelId || '').startsWith('own:')) {
+          if (modelQuotaText) modelQuotaText.textContent = '自定义 Key · 使用自己的额度';
+          return;
+        }
         const q = modelQuotaFor(selectedModelId);
         if (modelQuotaText) {
           modelQuotaText.textContent = q
@@ -1662,18 +1669,39 @@
           option.disabled = m.available === false || (q && !q.unlimited && q.remaining <= 0);
           modelSelect.appendChild(option);
         });
+        if (ownKeys.length) {
+          const group = document.createElement('optgroup');
+          group.label = '──────── 自定义 Key（使用自己的额度） ────────';
+          ownKeys.forEach(function (key) {
+            const option = document.createElement('option');
+            option.value = 'own:' + key.id;
+            option.textContent = String(key.label || key.model) + ' · 自定义 Key · 每日限额';
+            group.appendChild(option);
+          });
+          modelSelect.appendChild(group);
+        } else {
+          const group = document.createElement('optgroup');
+          group.label = '──────── 自定义 Key ────────';
+          const option = document.createElement('option');
+          option.disabled = true;
+          option.textContent = '未添加自定义 Key（去创作中心添加）';
+          group.appendChild(option);
+          modelSelect.appendChild(group);
+        }
         const selectable = models.filter(function (m) {
           const q = modelQuotaFor(m.id);
           return m.available !== false && (!q || q.unlimited || q.remaining > 0);
         });
+        const customSelected = String(previous || '').startsWith('own:') && ownKeys.some(function (k) { return 'own:' + k.id === previous; });
         let saved = '';
         try { saved = localStorage.getItem('greenbox_ai_model') || ''; } catch (e) {}
-        const savedOk = selectable.some(m => m.id === saved) ? saved : '';
+        const savedCustom = String(saved).startsWith('own:') && ownKeys.some(function (k) { return 'own:' + k.id === saved; });
+        const savedOk = selectable.some(m => m.id === saved) ? saved : (savedCustom ? saved : '');
         const defaultOk = selectable.some(m => m.id === defaultModel) ? defaultModel : '';
         const previousOk = available.some(m => m.id === previous) ? previous : '';
-        selectedModelId = previousOk || savedOk || defaultOk || (selectable[0] && selectable[0].id) || (available[0] && available[0].id) || '';
+        selectedModelId = customSelected ? previous : (savedCustom ? saved : (previousOk || savedOk || defaultOk || (selectable[0] && selectable[0].id) || (available[0] && available[0].id) || ''));
         if (selectedModelId) modelSelect.value = selectedModelId;
-        modelSelect.disabled = !available.length;
+        modelSelect.disabled = !available.length && !ownKeys.length;
         updateCurrentModelQuota();
         renderModelQuotaPanel();
       }
@@ -2138,14 +2166,15 @@
             content: m.content,
           }));
 
+          const ownSelected = String(selectedModelId || '').startsWith('own:');
           const chatPayload = {
             messages: messagesForApi,
             sessionId: currentSessionId,
             deepThink: deepThinkEnabled,
             browserInfo: collectBrowserInfo(),
-            model: selectedModelId || undefined,
-            useOwnKey: !!document.getElementById('aiUseOwnKey').checked,
-            keyId: (document.getElementById('aiOwnKeySelect') || {}).value || undefined,
+            model: ownSelected ? undefined : (selectedModelId || undefined),
+            useOwnKey: ownSelected,
+            keyId: ownSelected ? selectedModelId.slice(4) : undefined,
             workspaceTools: !!document.getElementById('aiUseWorkspace').checked,
           };
           const res = await fetch('/api/chat/stream', {
@@ -2555,14 +2584,8 @@
             const r = await fetch('/api/create/key', { headers: { Authorization: 'Bearer ' + tk } });
             if (!r.ok) return;
             const d = await r.json();
-            const keys = Array.isArray(d.keys) ? d.keys : [];
-            const sel = document.getElementById('aiOwnKeySelect');
-            const cb = document.getElementById('aiUseOwnKey');
-            if (!sel || !cb) return;
-            sel.innerHTML = keys.map(function (k) { return '<option value="' + k.id + '">' + String(k.label || k.model).replace(/[<>&]/g, '') + '</option>'; }).join('');
-            cb.disabled = !keys.length;
-            cb.title = keys.length ? '使用创作中心保存的自定义 Key' : '先到创作中心添加自定义 Key';
-            cb.addEventListener('change', function () { sel.style.display = cb.checked ? 'inline-block' : 'none'; });
+            ownKeys = Array.isArray(d.keys) ? d.keys : [];
+            populateModels(cfg.models || [], cfg.model || selectedModelId, modelQuotas);
           } catch (e) {}
         })();
         renderQuickPhrases();
