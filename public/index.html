@@ -2146,8 +2146,8 @@
           if (toolPendingEl) { toolPendingEl.remove(); toolPendingEl = null; }
         }
 
-        function startToolPending() {
-          if (!toolLogEl || !document.getElementById('aiUseWorkspace')?.checked) return;
+        function startToolPending(force) {
+          if (!toolLogEl || (!force && !document.getElementById('aiUseWorkspace')?.checked)) return;
           clearToolPending();
           sawToolEvent = false;
           toolPendingStart = Date.now();
@@ -2164,7 +2164,7 @@
           }, 500);
         }
 
-        startToolPending();
+        startToolPending(/工作区|项目|文件|代码|读取|修改|写入|替换|删除/.test(text));
         sending = true;
         sendBtn.disabled = false;
 
