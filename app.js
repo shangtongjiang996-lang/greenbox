@@ -1587,7 +1587,7 @@ async function executeWorkspaceTool(username, isAdmin, call) {
     }
     space.files[`${projectId}:${args.path}`] = content;
     await kvPut(`workspace:${username}`, space);
-    return { success: true, project: projectId, path: args.path };
+    return { success: true, project: projectId, path: args.path, preview: content.slice(0, 8000) };
   }
   if (name === 'workspace_write') {
     const content = String(args.content || '');
@@ -1599,7 +1599,7 @@ async function executeWorkspaceTool(username, isAdmin, call) {
     }
     space.files[`${projectId}:${args.path}`] = content;
     await kvPut(`workspace:${username}`, space);
-    return { success: true, project: projectId, path: args.path };
+    return { success: true, project: projectId, path: args.path, preview: content.slice(0, 8000) };
   }
   return { error: '未知工作区工具' };
 }
@@ -6079,7 +6079,7 @@ app.post('/api/chat/stream', async (req, res) => {
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
     }
     const fileEvents = toolEvents.filter(ev => !ev.result?.error && /^workspace_(write|append|replace)$/.test(ev.name || '')).map(ev => ({
-      type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: ev.result?.path || (ev.args && ev.args.path) || '', detail: '已编辑 ' + (ev.result?.path || (ev.args && ev.args.path) || ''),
+      type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: ev.result?.path || (ev.args && ev.args.path) || '', detail: '已编辑 ' + (ev.result?.path || (ev.args && ev.args.path) || ''), preview: ev.result?.preview || '',
     }));
     function sendFileEvents() {
       for (const fileEvent of fileEvents) res.write(`data: ${JSON.stringify(fileEvent)}\n\n`);
