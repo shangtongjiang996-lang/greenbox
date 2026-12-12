@@ -474,6 +474,10 @@
 
     .ai-msg-row { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
     .ai-tool-log { display: flex; flex-direction: column; gap: 4px; margin: 0 0 7px; }
+    .ai-tool-pending { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ai-muted); background: var(--ai-bg-soft); border: 1px dashed var(--ai-border); border-radius: 7px; padding: 6px 8px; }
+    .ai-tool-elapsed { margin-left: auto; color: var(--ai-muted); font-variant-numeric: tabular-nums; }
+    .ai-tool-spinner { width: 11px; height: 11px; border: 2px solid var(--ai-border); border-top-color: var(--ai-primary); border-radius: 50%; animation: aiToolSpin .7s linear infinite; flex-shrink: 0; }
+    @keyframes aiToolSpin { to { transform: rotate(360deg); } }
     .ai-tool-log.has-tools::before { content: '工具调用'; font-size: 10px; font-weight: 800; color: var(--ai-muted); letter-spacing: .04em; }
     .ai-tool-event { font-size: 11px; line-height: 1.5; color: var(--ai-muted); background: var(--ai-bg-soft); border: 1px solid var(--ai-border); border-radius: 7px; padding: 5px 8px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
     .ai-tool-name { color: var(--ai-primary); font-weight: 800; font-family: ui-monospace, monospace; }
@@ -2132,7 +2136,35 @@
         const thoughtContentEl = row.querySelector('.ai-thought-content');
         const toolLogEl = row.querySelector('.ai-tool-log');
         const contentEl = row.querySelector('.msg-content');
+        let toolPendingEl = null;
+        let toolPendingTimer = null;
+        let toolPendingStart = 0;
+        let sawToolEvent = false;
 
+        function clearToolPending() {
+          if (toolPendingTimer) { clearInterval(toolPendingTimer); toolPendingTimer = null; }
+          if (toolPendingEl) { toolPendingEl.remove(); toolPendingEl = null; }
+        }
+
+        function startToolPending() {
+          if (!toolLogEl || !document.getElementById('aiUseWorkspace')?.checked) return;
+          clearToolPending();
+          sawToolEvent = false;
+          toolPendingStart = Date.now();
+          toolPendingEl = document.createElement('div');
+          toolPendingEl.className = 'ai-tool-pending';
+          toolPendingEl.innerHTML = '<span class="ai-tool-spinner"></span><span>正在分析并调用工作区工具…</span><span class="ai-tool-elapsed">0s</span>';
+          toolLogEl.classList.add('has-tools');
+          toolLogEl.appendChild(toolPendingEl);
+          toolPendingTimer = setInterval(function () {
+            if (!toolPendingEl) return;
+            const sec = Math.floor((Date.now() - toolPendingStart) / 1000);
+            const el = toolPendingEl.querySelector('.ai-tool-elapsed');
+            if (el) el.textContent = sec + 's';
+          }, 500);
+        }
+
+        startToolPending();
         sending = true;
         sendBtn.disabled = false;
 
@@ -2257,6 +2289,8 @@
               }
 
               if (json.type === 'tool') {
+                sawToolEvent = true;
+                clearToolPending();
                 if (toolLogEl) {
                   toolLogEl.classList.add('has-tools');
                   const args = json.args && Object.keys(json.args).length ? JSON.stringify(json.args).slice(0, 180) : '';
@@ -2306,6 +2340,8 @@
               }
 
               if (json.done) {
+                sawToolEvent = true;
+                clearToolPending();
                 fullText = json.reply || fullText;
                 if (json.unlimited) {
                   isUnlimited = true;
@@ -2375,6 +2411,7 @@
             contentEl.innerHTML = `<span style="color:#ef4444;">网络错误：${escapeHtml(err.message)}</span>`;
           }
         } finally {
+          clearToolPending();
           clearPreviewTimer();
           setSendMode(false);
           streamAbort = null;
