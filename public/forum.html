@@ -1942,15 +1942,46 @@
         const videoFile = document.getElementById('newPostVideoFile').files[0];
         if (videoFile) {
           if (videoFile.size > 512 * 1024 * 1024) throw new Error('视频不能超过 512MB');
-          const uploadFd = new FormData();
-          uploadFd.append('video', videoFile);
-          uploadFd.append('title', title);
-          uploadFd.append('category', (document.getElementById('newPostSyncCategory') || {}).value || 'movie');
-          uploadFd.append('storageId', (document.getElementById('newPostSyncStorage') || {}).value || 'default');
-          const uploadRes = await fetch('/api/forum/video', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: uploadFd });
-          const uploadData = await uploadRes.json();
-          if (!uploadRes.ok) throw new Error(uploadData.error || '视频上传失败');
-          uploadedVideoResourceId = uploadData.resourceId;
+          const storageId = (document.getElementById('newPostSyncStorage') || {}).value || 'default';
+          const category = (document.getElementById('newPostSyncCategory') || {}).value || 'movie';
+          let directOk = false;
+          try {
+            const presignRes = await fetch('/api/resource/upload-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ filename: videoFile.name || 'video.mp4', contentType: videoFile.type || 'video/mp4', fileSize: videoFile.size, storageId })
+            });
+            const presign = await presignRes.json();
+            if (!presignRes.ok) throw new Error(presign.error || '获取直传地址失败');
+            const putRes = await fetch(presign.uploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': videoFile.type || 'video/mp4' },
+              body: videoFile
+            });
+            if (!putRes.ok) throw new Error('视频直传失败');
+            const confirmRes = await fetch('/api/resource/confirm', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ objectKey: presign.objectKey, fileSize: videoFile.size, title, category, storageId })
+            });
+            const confirm = await confirmRes.json();
+            if (!confirmRes.ok) throw new Error(confirm.error || '保存视频资源失败');
+            uploadedVideoResourceId = confirm.resourceId;
+            directOk = true;
+          } catch (directError) {
+            if (videoFile.size > 90 * 1024 * 1024) throw directError;
+            const uploadFd = new FormData();
+            uploadFd.append('video', videoFile);
+            uploadFd.append('title', title);
+            uploadFd.append('category', category);
+            uploadFd.append('storageId', storageId);
+            const uploadRes = await fetch('/api/forum/video', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: uploadFd });
+            const uploadData = await uploadRes.json();
+            if (!uploadRes.ok) throw new Error(uploadData.error || '视频上传失败');
+            uploadedVideoResourceId = uploadData.resourceId;
+            directOk = true;
+          }
+          if (!directOk) throw new Error('视频上传失败');
         }
         const fd = new FormData();
         fd.append('title', title);
