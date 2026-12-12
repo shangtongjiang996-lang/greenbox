@@ -474,6 +474,11 @@
 
     .ai-msg-row { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
     .ai-tool-log { display: flex; flex-direction: column; gap: 4px; margin: 0 0 7px; }
+    .ai-file-log { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+    .ai-file-event { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11px; color: var(--ai-text); background: rgba(34,197,94,.08); border: 1px solid rgba(34,197,94,.3); border-radius: 8px; padding: 7px 9px; }
+    .ai-file-event b { color: var(--ai-primary); font-family: ui-monospace, monospace; }
+    .ai-file-event .ai-file-mark { color: #16a34a; font-weight: 800; }
+    .ai-file-event a { margin-left: auto; color: var(--ai-primary); font-size: 10px; text-decoration: none; }
     .ai-tool-pending { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ai-muted); background: var(--ai-bg-soft); border: 1px dashed var(--ai-border); border-radius: 7px; padding: 6px 8px; }
     .ai-tool-elapsed { margin-left: auto; color: var(--ai-muted); font-variant-numeric: tabular-nums; }
     .ai-tool-spinner { width: 11px; height: 11px; border: 2px solid var(--ai-border); border-top-color: var(--ai-primary); border-radius: 50%; animation: aiToolSpin .7s linear infinite; flex-shrink: 0; }
@@ -2127,6 +2132,7 @@
             </details>
             <div class="ai-tool-log"></div>
             <div class="msg-content"><div class="ai-typing"><span></span><span></span><span></span></div></div>
+            <div class="ai-file-log"></div>
           </div></div>
         `;
         msgsEl.appendChild(row);
@@ -2135,6 +2141,7 @@
         const thoughtDetails = row.querySelector('.ai-thought');
         const thoughtContentEl = row.querySelector('.ai-thought-content');
         const toolLogEl = row.querySelector('.ai-tool-log');
+        const fileLogEl = row.querySelector('.ai-file-log');
         const contentEl = row.querySelector('.msg-content');
         let toolPendingEl = null;
         let toolPendingTimer = null;
@@ -2300,6 +2307,19 @@
                     '<span class="ai-tool-detail">' + escapeHtml(json.detail || '') + '</span>' +
                     (args ? '<code>' + escapeHtml(args) + '</code>' : '');
                   toolLogEl.appendChild(item);
+                  scrollIfSticky();
+                }
+                continue;
+              }
+
+              if (json.type === 'file') {
+                if (fileLogEl) {
+                  const item = document.createElement('div');
+                  item.className = 'ai-file-event';
+                  const path = json.path || '';
+                  item.innerHTML = '<span class="ai-file-mark">已编辑</span><b>' + escapeHtml(path) + '</b>' +
+                    '<a href="/workspace.html" target="_blank" rel="noopener">打开工作区</a>';
+                  fileLogEl.appendChild(item);
                   scrollIfSticky();
                 }
                 continue;

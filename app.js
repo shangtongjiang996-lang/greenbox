@@ -1623,25 +1623,17 @@ async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg
           events.push({ name: (call.function && call.function.name) || 'workspace', args: (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })(), result });
           nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
         }
-        let text = '';
-        try {
-          const finalMessages = nextMessages.concat([{ role: 'system', content: '工作区工具已经执行完毕。请基于真实工具结果，用自然语言继续回答用户，像正常的 AI 助手一样解释结果、给出下一步或直接完成请求；不要只说“工具执行完成”，不要再输出工具调用 XML。' }]);
-          const final = await fetchChatProvider(candidate, finalMessages, cfg, 4000, { stream: false });
-          if (final.response.ok) {
-            const finalJson = await final.response.json();
-            text = String((finalJson.choices && finalJson.choices[0] && finalJson.choices[0].message && finalJson.choices[0].message.content) || (finalJson.choices && finalJson.choices[0] && finalJson.choices[0].text) || finalJson.content || '').trim();
-            if (/<workspace_/i.test(text)) text = '';
-          }
-        } catch (e) {}
-        if (!text) {
-          text = '工作区工具已执行完成。\n';
-          for (const event of events) {
-            const r = event.result || {};
-            if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
-            else if (typeof r.content === 'string') text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
-            else if (Array.isArray(r.projects)) text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
-            else text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
-          }
+        const final = await fetchChatProvider(candidate, nextMessages.concat([{ role: 'system', content: '工作区工具已经执行完毕。请基于真实工具结果，用自然语言继续回答用户，像正常的 AI 助手一样解释结果、给出下一步或直接完成请求；不要只说“工具执行完成”，不要再输出工具调用 XML。' }]), cfg, 4000, { stream: true });
+        if (final.response.ok) {
+          return { response: final.response, candidate, messages: nextMessages, events };
+        }
+        let text = '工作区工具已执行完成。\n';
+        for (const event of events) {
+          const r = event.result || {};
+          if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
+          else if (typeof r.content === 'string') text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
+          else if (Array.isArray(r.projects)) text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
+          else text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
         }
         return { directText: text, candidate, messages: nextMessages, events };
       }
@@ -1695,27 +1687,20 @@ async function tryWorkspaceXmlLoop(username, isAdmin, candidates, messages, cfg)
         { role: 'user', content: 'GreenBox 工作区工具真实执行结果如下，请基于结果继续回答，不要再声称没有权限：\n' + JSON.stringify(results).slice(0, 8000) },
         { role: 'system', content: '工具已经执行完毕。请用自然语言继续回答用户，解释真实结果或完成下一步，不要只输出工具名列表，不要再输出 XML。' }
       ]);
-      let text = '';
-      try {
-        const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: false });
-        if (final.response.ok) {
-          const finalJson = await final.response.json();
-          text = String((finalJson.choices && finalJson.choices[0] && finalJson.choices[0].message && finalJson.choices[0].message.content) || (finalJson.choices && finalJson.choices[0] && finalJson.choices[0].text) || finalJson.content || '').trim();
-          if (/<workspace_/i.test(text)) text = '';
-        }
-      } catch (e) {}
-      if (!text) {
-        text = '工作区工具已执行完成。\n';
-        for (const event of events) {
-          const r = event.result || {};
-          if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
-          else if (typeof r.content === 'string') {
-            text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
-          } else if (Array.isArray(r.projects)) {
-            text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
-          } else {
-            text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
-          }
+      const final = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: true });
+      if (final.response.ok) {
+        return { response: final.response, candidate, messages: nextMessages, events };
+      }
+      let text = '工作区工具已执行完成。\n';
+      for (const event of events) {
+        const r = event.result || {};
+        if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
+        else if (typeof r.content === 'string') {
+          text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
+        } else if (Array.isArray(r.projects)) {
+          text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
+        } else {
+          text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
         }
       }
       return { directText: text, candidate, messages: nextMessages, events };
@@ -6027,6 +6012,7 @@ app.post('/api/chat/stream', async (req, res) => {
       let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, workspaceCandidates, messages, cfg);
       if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, workspaceCandidates, messages, cfg);
       if (toolLoop) {
+        providerRes = toolLoop.response || null;
         usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
         messages = toolLoop.messages;
         toolEvents = toolLoop.events || [];
@@ -6073,6 +6059,10 @@ app.post('/api/chat/stream', async (req, res) => {
       const result = ev.result || {};
       const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
+      if (!result.error && /^workspace_(write|append|replace)$/.test(ev.name || '')) {
+        const editedPath = result.path || (ev.args && ev.args.path) || '';
+        res.write(`data: ${JSON.stringify({ type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: editedPath, detail: '已编辑 ' + editedPath })}\n\n`);
+      }
     }
     if (directToolText) {
       res.write(`data: ${JSON.stringify({ content: directToolText })}\n\n`);
@@ -6128,6 +6118,19 @@ app.post('/api/chat/stream', async (req, res) => {
       } catch (streamErr) {
         console.error('Stream error:', streamErr);
       }
+    }
+
+    if (!fullResponse && toolEvents.length) {
+      let fallback = '工作区工具已执行完成。\n';
+      for (const ev of toolEvents) {
+        const r = ev.result || {};
+        if (r.error) fallback += '\n' + ev.name + ' 失败：' + r.error;
+        else if (typeof r.content === 'string') fallback += '\n\n' + ev.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
+        else if (Array.isArray(r.projects)) fallback += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
+        else fallback += '\n' + ev.name + '：完成' + (r.path ? ' ' + r.path : '');
+      }
+      fullResponse = fallback;
+      res.write(`data: ${JSON.stringify({ content: fallback })}\n\n`);
     }
 
     let newUsed = 0;
