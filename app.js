@@ -1604,42 +1604,60 @@ async function executeWorkspaceTool(username, isAdmin, call) {
   return { error: '未知工作区工具' };
 }
 
+function parseTextWorkspaceAction(content) {
+  const text = String(content || '');
+  const match = text.match(/(workspace_(?:list|read|write|append|replace|delete))[\s\S]*?(\{[\s\S]*\})/);
+  if (!match) return null;
+  try { return { name: match[1], args: JSON.parse(match[2]) }; } catch (e) { return null; }
+}
+
 async function tryWorkspaceToolLoop(username, isAdmin, candidates, messages, cfg) {
   const lastUser = messages.slice().reverse().find(m => m.role === 'user');
-  const wantsTool = /工作区|项目|文件|代码|读取|修改|写入|替换|删除/.test(String(lastUser && lastUser.content || ''));
+  const wantsTool = /工作区|项目|文件|代码|读取|修改|写入|替换|删除/.test(String((lastUser && lastUser.content) || ''));
   if (!wantsTool) return null;
   for (const candidate of candidates) {
     try {
-      const attempt = await fetchChatProvider(candidate, messages, cfg, 2000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: 'required' });
-      if (!attempt.response.ok) continue;
-      const json = await attempt.response.json();
-      const toolCalls = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.tool_calls;
-      if (Array.isArray(toolCalls) && toolCalls.length) {
-        const nextMessages = messages.slice();
-        nextMessages.push({ role: 'assistant', content: json.choices[0].message.content || '', tool_calls: toolCalls });
-        const events = [];
-        for (const call of toolCalls.slice(0, 3)) {
+      const nextMessages = messages.slice();
+      const events = [];
+      for (let round = 0; round < 3; round += 1) {
+        const attempt = await fetchChatProvider(candidate, nextMessages, cfg, 4000, { stream: false, tools: WORKSPACE_TOOL_DEFS, toolChoice: 'auto' });
+        if (!attempt.response.ok) break;
+        const json = await attempt.response.json();
+        const msg = (json.choices && json.choices[0] && json.choices[0].message) || {};
+        const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+        if (toolCalls.length) {
+          nextMessages.push({ role: 'assistant', content: msg.content || '', tool_calls: toolCalls });
+          for (const call of toolCalls.slice(0, 3)) {
+            const args = (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })();
+            const result = await executeWorkspaceTool(username, isAdmin, call);
+            events.push({ name: (call.function && call.function.name) || 'workspace', args, result });
+            nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
+          }
+          continue;
+        }
+        const content = String(msg.content || '').trim();
+        const textAction = parseTextWorkspaceAction(content);
+        if (textAction) {
+          const call = { function: { name: textAction.name, arguments: JSON.stringify(textAction.args) } };
           const result = await executeWorkspaceTool(username, isAdmin, call);
-          events.push({ name: (call.function && call.function.name) || 'workspace', args: (() => { try { return JSON.parse((call.function && call.function.arguments) || '{}'); } catch (e) { return {}; } })(), result });
-          nextMessages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 4000) });
+          events.push({ name: textAction.name, args: textAction.args, result });
+          nextMessages.push({ role: 'assistant', content: content.slice(0, 2000) });
+          nextMessages.push({ role: 'user', content: 'GreenBox 工具真实执行结果：' + JSON.stringify(result).slice(0, 4000) + '\n请基于真实结果继续回答，不要输出 JSON 工具调用。' });
+          continue;
         }
-        const final = await fetchChatProvider(candidate, nextMessages.concat([{ role: 'system', content: '工作区工具已经执行完毕。请基于真实工具结果，用自然语言继续回答用户，像正常的 AI 助手一样解释结果、给出下一步或直接完成请求；不要只说“工具执行完成”，不要再输出工具调用 XML。' }]), cfg, 4000, { stream: true });
-        if (final.response.ok) {
-          return { response: final.response, candidate, messages: nextMessages, events };
-        }
-        let text = '工作区工具已执行完成。\n';
-        for (const event of events) {
-          const r = event.result || {};
-          if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
-          else if (typeof r.content === 'string') text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
-          else if (Array.isArray(r.projects)) text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
-          else text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
-        }
-        return { directText: text, candidate, messages: nextMessages, events };
+        if (content) return { directText: content, candidate, messages: nextMessages, events };
+        break;
       }
-    } catch (e) {
-      // 不支持原生工具调用时走文本 XML 兼容通道
-    }
+      let text = '工作区工具已执行完成。\n';
+      for (const event of events) {
+        const r = event.result || {};
+        if (r.error) text += '\n' + event.name + ' 失败：' + r.error;
+        else if (typeof r.content === 'string') text += '\n\n' + event.name + '：\n```\n' + r.content.slice(0, 6000) + '\n```';
+        else if (Array.isArray(r.projects)) text += '\n\n项目：' + r.projects.map(p => p.name + ' (' + p.id + ')').join('、') + '\n文件：' + (r.files || []).join('、');
+        else text += '\n' + event.name + '：完成' + (r.path ? ' ' + r.path : '');
+      }
+      return { directText: text, candidate, messages: nextMessages, events };
+    } catch (e) {}
   }
   return null;
 }
