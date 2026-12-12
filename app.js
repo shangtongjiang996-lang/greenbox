@@ -6077,13 +6077,20 @@ app.post('/api/chat/stream', async (req, res) => {
       const result = ev.result || {};
       const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
-      if (!result.error && /^workspace_(write|append|replace)$/.test(ev.name || '')) {
-        const editedPath = result.path || (ev.args && ev.args.path) || '';
-        res.write(`data: ${JSON.stringify({ type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: editedPath, detail: '已编辑 ' + editedPath })}\n\n`);
-      }
+    }
+    const fileEvents = toolEvents.filter(ev => !ev.result?.error && /^workspace_(write|append|replace)$/.test(ev.name || '')).map(ev => ({
+      type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: ev.result?.path || (ev.args && ev.args.path) || '', detail: '已编辑 ' + (ev.result?.path || (ev.args && ev.args.path) || ''),
+    }));
+    function sendFileEvents() {
+      for (const fileEvent of fileEvents) res.write(`data: ${JSON.stringify(fileEvent)}\n\n`);
     }
     if (directToolText) {
-      res.write(`data: ${JSON.stringify({ content: directToolText })}\n\n`);
+      const chunks = directToolText.match(/[\s\S]{1,80}/g) || [directToolText];
+      for (const chunk of chunks) {
+        res.write(`data: ${JSON.stringify({ content: chunk })}\n\n`);
+        await new Promise(resolve => setTimeout(resolve, 12));
+      }
+      sendFileEvents();
       res.write(`data: ${JSON.stringify({ done: true, reply: directToolText, used: used, limit: limit, remaining: isAdmin ? null : Math.max(0, limit - used - 1), unlimited: isAdmin, model: usedModel.id })}\n\n`);
       return res.end();
     }
@@ -6209,6 +6216,7 @@ app.post('/api/chat/stream', async (req, res) => {
 
     const finalModelLimit = usedModel ? Number((cfg.modelLimits && cfg.modelLimits[usedModel.id]) || 0) : 0;
     const finalModelUsed = usedModel && !isAdmin ? await getModelUsage(username, usedModel.id) : 0;
+    sendFileEvents();
     res.write(`data: ${JSON.stringify({
       done: true,
       reply: fullResponse,
