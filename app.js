@@ -4311,6 +4311,25 @@ function chatFallbackModels(primary) {
 }
 async function fetchChatProvider(spec, messages, cfg, maxTokens, options) {
   options = options || {};
+  if (spec.provider === 'custom') {
+    if (!spec.baseUrl || !spec.key) throw new Error('自定义 Key 配置不完整');
+    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + spec.key };
+    const body = {
+      model: spec.model,
+      messages,
+      temperature: typeof cfg.temperature === 'number' ? cfg.temperature : 0.7,
+      stream: options.stream !== false,
+    };
+    if (maxTokens && maxTokens > 0) body.max_tokens = maxTokens;
+    if (Array.isArray(options.tools) && options.tools.length) {
+      body.tools = options.tools;
+      body.tool_choice = options.toolChoice || 'auto';
+    }
+    const response = await fetch(String(spec.baseUrl).replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    });
+    return { response, provider: { name: 'custom', url: spec.baseUrl } };
+  }
   const provider = AI_PROVIDERS[spec.provider];
   if (!provider) throw new Error('未知 AI 服务商');
   const key = provider.keyEnv ? String(process.env[provider.keyEnv] || '').trim() : '';
@@ -5996,9 +6015,17 @@ app.post('/api/chat/stream', async (req, res) => {
     let lastProviderError = '';
     let toolEvents = [];
     let directToolText = '';
-    if (wantsWorkspace && !body.useOwnKey) {
-      let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, modelCandidates, messages, cfg);
-      if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, modelCandidates, messages, cfg);
+    let ownKeyCandidate = null;
+    if (body.useOwnKey) {
+      const own = await getCreateOwnKey(username, body.keyId);
+      if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key，请先到创作中心添加' });
+      await consumeCreateKeyQuota(username, own, isAdmin);
+      ownKeyCandidate = { id: 'own', label: own.model, provider: 'custom', model: own.model, baseUrl: own.baseUrl, key: own.key };
+    }
+    const workspaceCandidates = ownKeyCandidate ? [ownKeyCandidate] : modelCandidates;
+    if (wantsWorkspace) {
+      let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, workspaceCandidates, messages, cfg);
+      if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, workspaceCandidates, messages, cfg);
       if (toolLoop) {
         usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
         messages = toolLoop.messages;
@@ -6006,21 +6033,14 @@ app.post('/api/chat/stream', async (req, res) => {
         directToolText = toolLoop.directText || '';
       }
     }
-    if (body.useOwnKey) {
-      const own = await getCreateOwnKey(username, body.keyId);
-      if (!own) return res.status(400).json({ error: '还没有保存自己的 API Key，请先到创作中心添加' });
-      await consumeCreateKeyQuota(username, own, isAdmin);
-      const upstream = await fetch(own.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + own.key },
-        body: JSON.stringify({ model: own.model, messages, temperature: 0.7, max_tokens: 4000, stream: true }),
-      });
-      if (!upstream.ok) {
-        const errText = await upstream.text().catch(() => '');
-        return res.status(502).json({ error: `自定义 Key 请求失败（HTTP ${upstream.status}）${errText ? '：' + errText.replace(/[<>]/g, '').slice(0, 160) : ''}` });
+    if (body.useOwnKey && !providerRes && !directToolText) {
+      const attempt = await fetchChatProvider(ownKeyCandidate, messages, cfg, 4000, { stream: true });
+      if (!attempt.response.ok) {
+        const errText = await attempt.response.text().catch(() => '');
+        return res.status(502).json({ error: `自定义 Key 请求失败（HTTP ${attempt.response.status}）${errText ? '：' + errText.replace(/[<>]/g, '').slice(0, 160) : ''}` });
       }
-      providerRes = upstream;
-      usedModel = { id: 'own', label: own.model, provider: 'custom', model: own.model };
+      providerRes = attempt.response;
+      usedModel = ownKeyCandidate;
     }
     for (const candidate of (providerRes ? [] : modelCandidates)) {
       try {
