@@ -124,7 +124,6 @@ function createAgent(deps) {
       if (!args.libraryId && ctx.libraryId) args.libraryId = ctx.libraryId;
       const result = await deps.createTool(ctx, args);
       if (result && !result.error) {
-        ctx.send({ type: 'file', action: 'created', project: result.libraryId || '', path: result.title || '新作品', itemId: result.itemId || '', detail: '已生成 ' + (result.title || '新作品'), preview: result.preview || String(args.html || '').slice(0, 8000) });
       }
       return result;
     }
@@ -418,6 +417,9 @@ function createAgent(deps) {
             if (call.function.name !== 'agent_plan') performed = true;
             events.push({ name: call.function.name, args, result });
             opts.send({ type: 'tool', id: call.id, name: call.function.name, args: brief, detail, ok: !result.error });
+            if (call.function.name === 'create_tool' && !result.error) {
+              opts.send({ type: 'file', action: 'created', project: result.libraryId || '', path: result.title || '新作品', itemId: result.itemId || '', detail: '已生成 ' + (result.title || '新作品'), preview: result.preview || '' });
+            }
             // 工作区写入只保留工具调用记录，避免每一步都生成重复的“已编辑”卡片；
             // create_tool 会单独发送一次“已生成”作品卡片。
             const forModel = Object.assign({}, result);
