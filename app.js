@@ -5075,9 +5075,24 @@ async function getCreateLibrary(username, id) {
 async function createToolFromAgent(username, args) {
   args = args && typeof args === 'object' ? args : {};
   const title = String(args.title || '').replace(/[<>]/g, '').trim().slice(0, 80);
-  const html = String(args.html || '');
+  let html = String(args.html || '');
   const kind = args.kind === 'game' ? 'game' : 'tool';
   const description = String(args.description || '').replace(/[<>]/g, '').trim().slice(0, 200);
+  const generationPrompt = String(args.prompt || args.description || '').trim().slice(0, 4000);
+  if (generationPrompt && (!html.trim() || html.length < 500)) {
+    try {
+      const config = await getCreateConfig();
+      const spec = AI_MODELS.find(m => m.id === 'glm-4-flash' && modelAvailable(m)) || AI_MODELS.find(modelAvailable);
+      if (spec) {
+        const options = { kind, save: true, touch: true, fullscreen: true, language: 'zh', device: 'auto', orientation: 'auto', theme: 'auto', sound: false, offline: true };
+        const maxTokens = Math.max(8000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
+        const raw = await callSiteCreateModel(spec, createMessages(config, options, generationPrompt), maxTokens);
+        html = parseModelOutput(raw);
+      }
+    } catch (e) {
+      console.error('agent tool generation error:', e.message);
+    }
+  }
   if (!title) return { error: '作品标题不能为空' };
   if (!html.trim()) return { error: 'HTML 内容为空' };
   if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { error: 'HTML 不能超过 2MB' };
@@ -5108,7 +5123,7 @@ async function createToolFromAgent(username, args) {
   await kvPut(`create_library_items:${library.id}`, [item, ...items].slice(0, 100));
   await mutateCreateLibrary(library, { updatedAt: Date.now() });
   await saveCreateSession(username, { html, title, kind, options: item.options, prompt: 'AI Agent 生成', model: 'agent' });
-  return { ok: true, itemId: id, libraryId: library.id, title, kind, url: '/create.html' };
+  return { ok: true, itemId: id, libraryId: library.id, title, kind, url: '/create.html', preview: html.slice(0, 8000) };
 }
 
 function genCreateLibraryId() {

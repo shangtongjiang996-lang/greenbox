@@ -35,7 +35,7 @@ const TOOL_DEFS = [
   { type: 'function', function: { name: 'workspace_move', description: '移动或重命名文件。', parameters: { type: 'object', properties: { project: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, overwrite: { type: 'boolean' } }, required: ['from', 'to'] } } },
   { type: 'function', function: { name: 'workspace_delete', description: '删除一个文件。仅在用户明确要求删除时使用。', parameters: { type: 'object', properties: { project: { type: 'string' }, path: { type: 'string' } }, required: ['path'] } } },
   { type: 'function', function: { name: 'workspace_create_project', description: '新建一个工作区项目，返回项目 ID。', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } },
-  { type: 'function', function: { name: 'create_tool', description: '把完整的单文件 HTML 保存为创作中心作品（小工具或小游戏）。用户要求生成、创建、制作工具/游戏时使用；保存后用户可在创作中心查看和发布。', parameters: { type: 'object', properties: { title: { type: 'string' }, html: { type: 'string', description: '完整 HTML 文件内容' }, description: { type: 'string' }, kind: { type: 'string', enum: ['tool', 'game'] }, libraryId: { type: 'string', description: '可选作品库 ID' } }, required: ['title', 'html'] } } },
+  { type: 'function', function: { name: 'create_tool', description: '把工具/游戏保存到创作中心。推荐只传 title、prompt、kind，由 GreenBox 服务端生成完整 HTML；也可以直接传完整 html。', parameters: { type: 'object', properties: { title: { type: 'string' }, prompt: { type: 'string', description: '作品需求描述，服务端会用它生成完整 HTML' }, html: { type: 'string', description: '可选：完整 HTML；不传则由 prompt 生成' }, description: { type: 'string' }, kind: { type: 'string', enum: ['tool', 'game'] }, libraryId: { type: 'string' } }, required: ['title'] } } },
 ];
 
 const AGENT_SYSTEM_PROMPT = [
@@ -49,7 +49,7 @@ const AGENT_SYSTEM_PROMPT = [
   '6. 不要把刚写入的完整代码再贴到回复里；最终用简短中文总结：改了哪些文件、做了什么、有什么需要用户注意或确认的地方。',
   '7. 删除、覆盖大量内容等破坏性操作，只在用户明确要求时执行。',
   '8. 工具调用之间可以用一句话说明你正在做什么，保持简洁。',
-  '9. 用户要求生成工具、小游戏或网页作品时，生成完整单文件 HTML，并调用 create_tool 保存到创作中心；需要保留源码时同时写入工作区。',
+  '9. 用户要求生成工具、小游戏或网页作品时，优先调用 create_tool，只传 title、prompt、kind，由服务端生成完整 HTML；不要自己输出大段 HTML 到工具参数里。需要保留源码时同时写入工作区。',
 ].join('\n');
 
 function briefArgs(args) {
@@ -124,7 +124,7 @@ function createAgent(deps) {
       if (!args.libraryId && ctx.libraryId) args.libraryId = ctx.libraryId;
       const result = await deps.createTool(ctx, args);
       if (result && !result.error) {
-        ctx.send({ type: 'file', action: 'created', project: result.libraryId || '', path: result.title || '新作品', itemId: result.itemId || '', detail: '已生成 ' + (result.title || '新作品'), preview: String(args.html || '').slice(0, 8000) });
+        ctx.send({ type: 'file', action: 'created', project: result.libraryId || '', path: result.title || '新作品', itemId: result.itemId || '', detail: '已生成 ' + (result.title || '新作品'), preview: result.preview || String(args.html || '').slice(0, 8000) });
       }
       return result;
     }
