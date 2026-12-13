@@ -210,7 +210,7 @@
       </div>
       <pre id="liveOutput" style="display:none;max-height:180px;overflow:auto;background:#0f172a;color:#d1fae5;border-radius:10px;padding:10px;font-size:11px;line-height:1.55;white-space:pre-wrap;word-break:break-word;margin:0 0 8px;"></pre>
       <div class="create-preview-empty" id="previewEmpty">生成后会在这里实时预览</div>
-      <iframe id="createFrame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" style="display:none;" title="作品预览"></iframe>
+      <iframe id="createFrame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allowfullscreen" allow="fullscreen" style="display:none;" title="作品预览"></iframe>
       <div class="create-toolbar">
         <button class="create-btn" id="openPreviewBtn" type="button" disabled>新窗口打开</button>
         <button class="create-btn" id="editHtmlBtn" type="button" disabled>手动修改</button>
@@ -342,6 +342,11 @@
       save: $('optSave').checked,
     };
   }
+  function previewHtmlWithStorage(html) {
+    const shim = '<script>(function(){var mem=Object.create(null);function make(){return {getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null;},setItem:function(k,v){mem[String(k)]=String(v);},removeItem:function(k){delete mem[String(k)];},clear:function(){mem=Object.create(null);},key:function(i){return Object.keys(mem)[i]||null;},get length(){return Object.keys(mem).length;}};}try{window.localStorage.setItem("__gb_probe","1");window.localStorage.removeItem("__gb_probe");}catch(e){try{Object.defineProperty(window,"localStorage",{configurable:true,value:make()});}catch(e2){try{window.localStorage=make();}catch(e3){}}}try{window.sessionStorage.setItem("__gb_probe","1");window.sessionStorage.removeItem("__gb_probe");}catch(e){try{Object.defineProperty(window,"sessionStorage",{configurable:true,value:make()});}catch(e2){try{window.sessionStorage=make();}catch(e3){}}}})();<\/script>';
+    if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, function (m) { return m + shim; });
+    return shim + html;
+  }
   function renderPreview(html) {
     currentHtml = html || '';
     const frame = $('createFrame');
@@ -355,7 +360,7 @@
     frame.style.display = 'block';
     $('previewEmpty').style.display = 'none';
     $('nameField').style.display = 'block';
-    frame.srcdoc = html;
+    frame.srcdoc = previewHtmlWithStorage(html);
     $('openPreviewBtn').disabled = false; $('editHtmlBtn').disabled = false; $('saveItemBtn').disabled = false; $('publishBtn').disabled = false; $('reworkBtn').disabled = false;
   }
   function showName(title) {

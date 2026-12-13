@@ -171,6 +171,7 @@
         <button class="ac-mini" id="acNewChat" type="button">新对话</button>
         <button class="ac-mini" id="acDownload" type="button">下载 HTML</button>
         <button class="ac-mini" id="acFullscreen" type="button">全屏预览</button>
+        <button class="ac-mini" id="acOpenWindow" type="button">新窗口</button>
         <span id="acModelHint" style="font-size:.68rem;color:var(--muted)">自动保存到创作中心</span>
       </div>
       <div class="ac-messages" id="acMessages"><div class="ac-empty">例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。</div></div>
@@ -291,10 +292,15 @@
     wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + label + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
     timeline.appendChild(wrap); scrollIfSticky();
   }
+  function previewHtmlWithStorage(html) {
+    const shim = '<script>(function(){var mem=Object.create(null);function make(){return {getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null;},setItem:function(k,v){mem[String(k)]=String(v);},removeItem:function(k){delete mem[String(k)];},clear:function(){mem=Object.create(null);},key:function(i){return Object.keys(mem)[i]||null;},get length(){return Object.keys(mem).length;}};}try{window.localStorage.setItem("__gb_probe","1");window.localStorage.removeItem("__gb_probe");}catch(e){try{Object.defineProperty(window,"localStorage",{configurable:true,value:make()});}catch(e2){try{window.localStorage=make();}catch(e3){}}}try{window.sessionStorage.setItem("__gb_probe","1");window.sessionStorage.removeItem("__gb_probe");}catch(e){try{Object.defineProperty(window,"sessionStorage",{configurable:true,value:make()});}catch(e2){try{window.sessionStorage=make();}catch(e3){}}}})();<\/script>';
+    if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, function (m) { return m + shim; });
+    return shim + html;
+  }
   function renderPreview(html) {
     state.currentHtml = html || '';
     if (!html) { $('acFrame').style.display = 'none'; $('acEmpty').style.display = 'flex'; $('acPreviewState').textContent = '等待作品'; return; }
-    $('acEmpty').style.display = 'none'; $('acFrame').style.display = 'block'; $('acFrame').srcdoc = html; $('acPreviewState').textContent = '已更新';
+    $('acEmpty').style.display = 'none'; $('acFrame').style.display = 'block'; $('acFrame').srcdoc = previewHtmlWithStorage(html); $('acPreviewState').textContent = '已更新';
   }
   async function loadItem(id) {
     try {
@@ -599,6 +605,13 @@
   });
   $('acFullscreen').addEventListener('click', function () {
     const frame = $('acFrame'); if (frame && frame.requestFullscreen) frame.requestFullscreen().catch(() => {});
+  });
+  $('acOpenWindow').addEventListener('click', function () {
+    if (!state.currentHtml) return;
+    const blob = new Blob([state.currentHtml], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   });
 
   (async function init() {
