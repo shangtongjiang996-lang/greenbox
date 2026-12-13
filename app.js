@@ -5091,10 +5091,14 @@ async function createToolFromAgent(username, args, ctx) {
         try { raw = await callOpenAICompatible(candidate.baseUrl, candidate.key, candidate.model, messages, 16000); } catch (e) { console.error('agent custom generation error:', e.message); }
       }
       const preferred = candidate && AI_MODELS.find(m => m.id === candidate.id && modelAvailable(m));
-      const fallbackSpecs = AI_MODELS.filter(m => m.id !== (preferred && preferred.id) && modelAvailable(m)).slice(0, 4);
+      const qualityOrder = ['groq-gpt-oss-120b', 'gemini-3.6-flash', 'openrouter-nemotron-3-ultra-free', 'glm-4.7-flash', 'glm-4-plus', 'glm-4-air', 'glm-4-flash'];
+      const fallbackSpecs = AI_MODELS
+        .filter(m => m.id !== (preferred && preferred.id) && modelAvailable(m))
+        .sort((a, b) => qualityOrder.indexOf(a.id) - qualityOrder.indexOf(b.id))
+        .slice(0, 5);
       const specs = preferred ? [preferred, ...fallbackSpecs] : fallbackSpecs;
       for (const spec of specs) {
-        if (raw && String(raw).trim().length > 500) break;
+        if (raw && String(raw).trim().length > 1500) break;
         try {
           const maxTokens = Math.max(12000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
           const text = await callSiteCreateModel(spec, messages, maxTokens);
