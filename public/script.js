@@ -726,6 +726,7 @@ const THEME_ICON = {
 
   function setupEmailPrompt() {
     if (!getToken()) return;
+    if (/^\/(agent-create|create)\.html$/i.test(location.pathname)) return;
     if (/\/profile\.html$/i.test(location.pathname)) return;
     if (window.__gbEmailPromptStarted) return;
     window.__gbEmailPromptStarted = true;
