@@ -5088,13 +5088,18 @@ async function createToolFromAgent(username, args, ctx) {
       const messages = createMessages(config, options, generationPrompt);
       let raw = '';
       if (candidate && candidate.provider === 'custom' && candidate.baseUrl && candidate.key) {
-        raw = await callOpenAICompatible(candidate.baseUrl, candidate.key, candidate.model, messages, 16000);
-      } else {
-        const preferred = candidate && AI_MODELS.find(m => m.id === candidate.id && modelAvailable(m));
-        const spec = preferred || AI_MODELS.find(m => m.id === 'glm-4-flash' && modelAvailable(m)) || AI_MODELS.find(modelAvailable);
-        if (!spec) throw new Error('没有可用模型');
-        const maxTokens = Math.max(12000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
-        raw = await callSiteCreateModel(spec, messages, maxTokens);
+        try { raw = await callOpenAICompatible(candidate.baseUrl, candidate.key, candidate.model, messages, 16000); } catch (e) { console.error('agent custom generation error:', e.message); }
+      }
+      const preferred = candidate && AI_MODELS.find(m => m.id === candidate.id && modelAvailable(m));
+      const fallbackSpecs = AI_MODELS.filter(m => m.id !== (preferred && preferred.id) && modelAvailable(m)).slice(0, 4);
+      const specs = preferred ? [preferred, ...fallbackSpecs] : fallbackSpecs;
+      for (const spec of specs) {
+        if (raw && String(raw).trim().length > 500) break;
+        try {
+          const maxTokens = Math.max(12000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
+          const text = await callSiteCreateModel(spec, messages, maxTokens);
+          if (text && String(text).trim().length > 500) { raw = text; break; }
+        } catch (e) { console.error('agent tool generation model error:', spec.id, e.message); }
       }
       html = parseModelOutput(raw);
     } catch (e) {
