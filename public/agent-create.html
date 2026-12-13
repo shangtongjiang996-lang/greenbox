@@ -33,7 +33,9 @@
   .ac-session-item .del{border:0;background:transparent;color:var(--muted);cursor:pointer;padding:2px;font-size:12px;opacity:0}
   .ac-session-item:hover .del{opacity:1}
   .ac-session-empty{color:var(--muted);font-size:.72rem;padding:8px 4px;line-height:1.6}
-  .ac-sidebar-toggle{display:none}
+  .ac-more{display:none}
+  .ac-secondary{display:flex;gap:7px;flex-wrap:wrap}
+  .ac-preview-back{display:none}
   .ac-card{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);min-width:0}
   .ac-chat{display:flex;flex-direction:column;overflow:hidden;position:relative}
   .ac-scroll-bottom{position:absolute;right:14px;bottom:118px;z-index:3;width:30px;height:30px;border-radius:50%;border:1px solid var(--border);background:var(--card-bg);color:var(--text);box-shadow:0 5px 16px rgba(15,23,42,.18);cursor:pointer;display:none;align-items:center;justify-content:center;font-size:16px}
@@ -86,9 +88,10 @@
     .ac-head{align-items:flex-start;margin-bottom:8px}
     .ac-head h1{font-size:1.2rem}
     .ac-head p{font-size:.75rem;line-height:1.55;margin-top:2px}
+    .ac-head p{display:none}
     .ac-head-actions{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;width:100%;padding-bottom:2px;scrollbar-width:none}
     .ac-head-actions::-webkit-scrollbar{display:none}
-    .ac-head-actions .ac-btn{min-height:36px;font-size:.72rem;padding:6px 10px;flex:0 0 auto}
+    .ac-head-actions .ac-btn{min-height:34px;font-size:.72rem;padding:6px 9px;flex:0 0 auto}
     .ac-head-actions .ac-sidebar-toggle{display:inline-flex}
     .ac-layout{display:block;min-height:0}
     .ac-sidebar{display:none}
@@ -98,16 +101,21 @@
     .ac-mobile-tabs{display:flex;gap:6px;margin:0 0 8px;background:var(--bg-alt);border:1px solid var(--border);border-radius:10px;padding:4px}
     .ac-mobile-tabs button{flex:1;border:0;background:transparent;color:var(--muted);border-radius:7px;padding:8px;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer}
     .ac-mobile-tabs button.active{background:var(--card-bg);color:var(--primary-dark);box-shadow:0 1px 4px rgba(15,23,42,.1)}
-    .ac-chat{height:calc(100dvh - 245px);min-height:430px;border-radius:13px}
-    .ac-preview{display:none;height:calc(100dvh - 245px);min-height:430px;border-radius:13px}
+    .ac-chat{height:calc(100dvh - 190px);min-height:430px;border-radius:13px}
+    .ac-preview{display:none;height:calc(100dvh - 190px);min-height:430px;border-radius:13px}
     .ac-layout.show-preview .ac-chat{display:none}
-    .ac-layout.show-preview .ac-preview{display:flex}
+    .ac-layout.show-preview .ac-preview{display:flex;position:fixed;inset:0;z-index:170;width:100%;height:100dvh;min-height:0;border-radius:0;padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));background:var(--bg)}
+    .ac-preview-back{display:inline-flex;margin-right:auto}
     .ac-bar{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 9px}
     .ac-bar .ac-badge{grid-column:1/-1}
     .ac-bar #acModel{grid-column:1/-1;max-width:none;width:100%;height:36px}
     .ac-bar .ac-lib-select{max-width:none;width:100%;height:36px;grid-column:1/-1}
-    .ac-bar .ac-mini{min-height:36px;font-size:.7rem}
+    .ac-bar .ac-mini{min-height:34px;font-size:.7rem}
     .ac-bar #acModelHint{display:none}
+    .ac-more{display:inline-flex;grid-column:1/-1;justify-content:center}
+    .ac-secondary{display:none;grid-column:1/-1;grid-template-columns:1fr 1fr;gap:6px;width:100%}
+    .ac-secondary.show{display:grid}
+    .ac-secondary .ac-mini{min-height:38px;width:100%}
     .ac-messages{padding:9px;max-height:none;min-height:0}
     .ac-input-wrap{padding:8px 9px calc(8px + env(safe-area-inset-bottom));gap:6px}
     .ac-input-wrap textarea{font-size:16px;min-height:44px;max-height:130px;padding:9px 10px;border-radius:11px}
@@ -168,11 +176,14 @@
         <span class="ac-badge">Agent 模式已开启</span>
         <select id="acModel" aria-label="选择模型"></select>
         <select id="acLibrary" class="ac-lib-select" aria-label="保存到作品库"><option value="">选择作品库</option></select>
-        <button class="ac-mini" id="acNewLib" type="button">新建库</button>
-        <button class="ac-mini" id="acNewChat" type="button">新对话</button>
-        <button class="ac-mini" id="acDownload" type="button">下载 HTML</button>
-        <button class="ac-mini" id="acFullscreen" type="button">全屏预览</button>
-        <button class="ac-mini" id="acOpenWindow" type="button">新窗口</button>
+        <button class="ac-mini ac-more" id="acMore" type="button">更多</button>
+        <div class="ac-secondary" id="acSecondary">
+          <button class="ac-mini" id="acNewLib" type="button">新建库</button>
+          <button class="ac-mini" id="acNewChat" type="button">新对话</button>
+          <button class="ac-mini" id="acDownload" type="button">下载 HTML</button>
+          <button class="ac-mini" id="acFullscreen" type="button">全屏预览</button>
+          <button class="ac-mini" id="acOpenWindow" type="button">新窗口</button>
+        </div>
         <span id="acModelHint" style="font-size:.68rem;color:var(--muted)">自动保存到创作中心</span>
       </div>
       <div class="ac-messages" id="acMessages"><div class="ac-empty">例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。</div></div>
@@ -184,7 +195,7 @@
       </div>
     </section>
     <section class="ac-card ac-preview">
-      <div class="ac-preview-top"><h2>实时预览</h2><span class="ac-badge" id="acPreviewState">等待作品</span></div>
+      <div class="ac-preview-top"><button class="ac-mini ac-preview-back" id="acPreviewBack" type="button">返回对话</button><h2>实时预览</h2><span class="ac-badge" id="acPreviewState">等待作品</span></div>
       <div class="ac-preview-empty" id="acEmpty">Agent 生成后会在这里显示预览</div>
       <iframe id="acFrame" class="ac-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allowfullscreen" allow="fullscreen" style="display:none;" title="Agent 作品预览"></iframe>
       <div class="ac-preview-note">作品会保存到创作中心的“AI 工作区”作品库。你可以回到普通创作中心继续保存或发布。</div>
@@ -587,6 +598,11 @@
     $('acSidebarBackdrop').classList.toggle('show', open);
   });
   $('acSidebarBackdrop').addEventListener('click', closeSidebar);
+  $('acMore').addEventListener('click', function () { $('acSecondary').classList.toggle('show'); });
+  $('acPreviewBack').addEventListener('click', function () {
+    document.querySelector('.ac-layout').classList.remove('show-preview');
+    document.querySelectorAll('[data-ac-tab]').forEach(b => b.classList.toggle('active', b.dataset.acTab === 'chat'));
+  });
   document.querySelectorAll('[data-ac-tab]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       const preview = btn.dataset.acTab === 'preview';
