@@ -1220,6 +1220,7 @@ const THEME_ICON = {
     + '<a class="gb-sidebar-link" data-tour-step="1" href="/notifications.html">' + icon('bell') + '<span>通知中心</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="2" href="/feedback.html">' + icon('chat') + '<span>意见反馈</span></a>'
     + '<a class="gb-sidebar-link" data-tour-step="3" href="/create.html">' + icon('edit') + '<span>AI 创作平台</span><small>NEW</small></a>'
+    + '<a class="gb-sidebar-link" href="/agent-create.html">' + icon('spark') + '<span>Agent 创作中心</span><small>NEW</small></a>'
     + '</nav>'
     + '<div class="gb-sidebar-foot">GreenBox 快捷入口<br>按 Esc 或点击空白处关闭</div>';
 

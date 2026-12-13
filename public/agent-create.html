@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent 创作中心 - GreenBox</title>
+<meta name="description" content="用 Agent 聊天的方式生成、修改和保存 GreenBox 小工具与小游戏。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#22c55e">
+<script>(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();</script>
+<style>
+  .ac-wrap{max-width:1320px;margin:1.4rem auto 3rem;padding:0 1rem}
+  .ac-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:.8rem}
+  .ac-head h1{font-size:1.45rem;margin:0}.ac-head p{margin:.3rem 0 0;color:var(--muted);font-size:.82rem}
+  .ac-head-actions{display:flex;gap:7px;flex-wrap:wrap}
+  .ac-btn{border:1px solid var(--border);background:var(--card-bg);color:var(--text);border-radius:9px;padding:7px 11px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+  .ac-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  .ac-btn:disabled{opacity:.5;cursor:not-allowed}
+  .ac-layout{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:12px;min-height:600px}
+  .ac-card{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);min-width:0}
+  .ac-chat{display:flex;flex-direction:column;overflow:hidden}
+  .ac-bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px 11px;border-bottom:1px solid var(--border);background:var(--bg-alt)}
+  .ac-bar select{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);font:inherit;font-size:.74rem;padding:5px 7px;min-width:0;max-width:230px}
+  .ac-badge{font-size:.68rem;color:var(--primary-dark);background:var(--primary-light);border-radius:99px;padding:3px 8px;font-weight:800}
+  .ac-messages{flex:1;min-height:380px;max-height:62vh;overflow:auto;padding:12px}
+  .ac-empty{color:var(--muted);font-size:.82rem;line-height:1.7;padding:18px 8px;text-align:center}
+  .ac-msg{display:flex;gap:8px;margin-bottom:12px;align-items:flex-start}
+  .ac-msg.user{flex-direction:row-reverse}
+  .ac-avatar{width:26px;height:26px;border-radius:50%;background:var(--primary);color:#fff;font-size:.64rem;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .ac-msg.user .ac-avatar{background:#3b82f6}
+  .ac-body{max-width:calc(100% - 36px);min-width:0}
+  .ac-bubble{background:var(--bg-alt);border:1px solid var(--border);border-radius:12px;padding:9px 11px;font-size:.82rem;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+  .ac-msg.user .ac-bubble{background:var(--primary);border-color:var(--primary);color:#fff}
+  .ac-tools{display:flex;flex-direction:column;gap:4px;margin-bottom:7px}
+  .ac-tools-title{font-size:.62rem;font-weight:800;color:var(--muted);letter-spacing:.04em}
+  .ac-tool{display:flex;gap:7px;align-items:baseline;flex-wrap:wrap;border:1px solid var(--border);border-radius:7px;padding:5px 7px;background:var(--bg-alt);font-size:.68rem;color:var(--muted)}
+  .ac-tool b{font-family:ui-monospace,monospace;color:var(--primary-dark)}
+  .ac-tool.running{border-color:var(--primary)}.ac-tool.running span{color:var(--primary)}
+  .ac-tool.failed{border-color:#fecaca}.ac-tool.failed span{color:#dc2626}
+  .ac-todo{border:1px solid var(--border);border-radius:8px;padding:6px 8px;margin-bottom:6px;background:var(--bg-alt)}
+  .ac-todo-item{font-size:.7rem;color:var(--text);padding-left:13px;position:relative;line-height:1.6}
+  .ac-todo-item::before{content:'';position:absolute;left:0;top:6px;width:7px;height:7px;border:2px solid var(--muted);border-radius:50%;box-sizing:border-box}
+  .ac-todo-item.in_progress::before{border-color:var(--primary)}.ac-todo-item.done{color:var(--muted);text-decoration:line-through}.ac-todo-item.done::before{background:#16a34a;border-color:#16a34a}
+  .ac-file{border:1px solid rgba(34,197,94,.35);background:rgba(34,197,94,.08);border-radius:8px;padding:7px 9px;margin-top:7px;font-size:.72rem}
+  .ac-file summary{cursor:pointer;display:flex;gap:7px;align-items:center;flex-wrap:wrap}.ac-file b{color:var(--primary-dark);font-family:ui-monospace,monospace}
+  .ac-file a{margin-left:auto;color:var(--primary-dark);font-size:.68rem;text-decoration:none}
+  .ac-file pre{max-height:220px;overflow:auto;margin:7px 0 0;padding:7px;background:var(--card-bg);border-radius:6px;font:11px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+  .ac-input-wrap{padding:10px 11px;border-top:1px solid var(--border);display:flex;gap:7px;align-items:flex-end;background:var(--card-bg)}
+  .ac-input-wrap textarea{flex:1;min-height:42px;max-height:160px;resize:vertical;border:1px solid var(--border);border-radius:9px;padding:8px 9px;background:var(--bg);color:var(--text);font:inherit;font-size:.8rem;line-height:1.55}
+  .ac-send{width:36px;height:36px;border-radius:50%;border:0;background:var(--primary);color:#fff;cursor:pointer;font-size:16px;flex-shrink:0}
+  .ac-send:disabled{opacity:.5;cursor:not-allowed}
+  .ac-status{font-size:.7rem;color:var(--muted);padding:5px 11px;min-height:20px}
+  .ac-preview{display:flex;flex-direction:column;padding:10px;overflow:hidden}
+  .ac-preview-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .ac-preview-top h2{font-size:.88rem;margin:0}
+  .ac-frame{width:100%;flex:1;min-height:430px;border:1px solid var(--border);border-radius:10px;background:#fff}
+  .ac-preview-empty{display:flex;align-items:center;justify-content:center;flex:1;min-height:430px;border:1px dashed var(--border);border-radius:10px;color:var(--muted);font-size:.8rem;text-align:center;padding:1rem}
+  .ac-preview-note{font-size:.7rem;color:var(--muted);line-height:1.6;margin-top:7px}
+  @media(max-width:900px){.ac-layout{grid-template-columns:1fr}.ac-messages{max-height:50vh}.ac-frame,.ac-preview-empty{min-height:300px}.ac-body{max-width:calc(100% - 36px)}}
+</style>
+</head>
+<body>
+<nav class="navbar"><div class="container"><a href="index.html" class="logo">GreenBox</a><ul class="nav-links"><li><a href="index.html">首页</a></li><li><a href="tools.html">工具</a></li><li><a href="create.html">创作中心</a></li><li><a href="agent-create.html" class="active">Agent 创作中心</a></li><li><a href="forum.html">论坛</a></li><li id="profile-nav"><a href="/profile.html">个人中心</a></li></ul><div class="navbar-right"><button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button></div></div></nav>
+<main class="ac-wrap">
+  <div class="ac-head">
+    <div><h1>Agent 创作中心</h1><p>直接告诉 Agent 要做什么，它会实时修改、保存作品并更新右侧预览。</p></div>
+    <div class="ac-head-actions">
+      <a class="ac-btn" href="/create.html">普通创作中心</a>
+      <a class="ac-btn" href="/workspace.html" target="_blank" rel="noopener">云端工作区</a>
+      <a class="ac-btn" href="/create.html" id="openCenter">打开作品库</a>
+    </div>
+  </div>
+  <div class="ac-layout">
+    <section class="ac-card ac-chat">
+      <div class="ac-bar">
+        <span class="ac-badge">Agent 模式已开启</span>
+        <select id="acModel" aria-label="选择模型"></select>
+        <span id="acModelHint" style="font-size:.68rem;color:var(--muted)">自动保存到创作中心</span>
+      </div>
+      <div class="ac-messages" id="acMessages"><div class="ac-empty">例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。</div></div>
+      <div class="ac-status" id="acStatus"></div>
+      <div class="ac-input-wrap">
+        <textarea id="acInput" placeholder="描述要生成或修改的作品… (Enter 发送 / Shift+Enter 换行)"></textarea>
+        <button class="ac-send" id="acSend" type="button" aria-label="发送">↑</button>
+      </div>
+    </section>
+    <section class="ac-card ac-preview">
+      <div class="ac-preview-top"><h2>实时预览</h2><span class="ac-badge" id="acPreviewState">等待作品</span></div>
+      <div class="ac-preview-empty" id="acEmpty">Agent 生成后会在这里显示预览</div>
+      <iframe id="acFrame" class="ac-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" style="display:none;" title="Agent 作品预览"></iframe>
+      <div class="ac-preview-note">作品会保存到创作中心的“AI 工作区”作品库。你可以回到普通创作中心继续保存或发布。</div>
+    </section>
+  </div>
+</main>
+<script src="/script.js"></script>
+<script src="/dialog.js"></script>
+<script>
+(function () {
+  'use strict';
+  const token = localStorage.getItem('greenbox_token');
+  if (!token) { location.href = '/login.html?redirect=/agent-create.html'; return; }
+  const $ = id => document.getElementById(id);
+  const state = { messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [] };
+  const messagesEl = $('acMessages');
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  async function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {}, { Authorization: 'Bearer ' + token });
+    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
+    const r = await fetch(path, opts);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || '请求失败');
+    return d;
+  }
+  function addMessage(role, text) {
+    const row = document.createElement('div'); row.className = 'ac-msg ' + role;
+    row.innerHTML = '<div class="ac-avatar">' + (role === 'user' ? '我' : 'AI') + '</div><div class="ac-body"><div class="ac-bubble">' + esc(text) + '</div><div class="ac-tools"></div></div>';
+    messagesEl.appendChild(row); messagesEl.scrollTop = messagesEl.scrollHeight;
+    return row.querySelector('.ac-bubble');
+  }
+  function toolRow(body, id, name, detail, status) {
+    let log = body.querySelector('.ac-tools');
+    if (!log) { log = document.createElement('div'); log.className = 'ac-tools'; body.appendChild(log); }
+    let row = id ? log.querySelector('[data-tool="' + id + '"]') : null;
+    if (!row) { row = document.createElement('div'); row.className = 'ac-tool'; row.dataset.tool = id || ''; log.appendChild(row); }
+    row.className = 'ac-tool ' + (status === 'running' ? 'running' : (status === 'failed' ? 'failed' : ''));
+    row.innerHTML = '<b>' + esc(name || 'tool') + '</b><span>' + esc(detail || (status === 'running' ? '执行中…' : '完成')) + '</span>';
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+  function todoRows(body, todos) {
+    let box = body.querySelector('.ac-todo');
+    if (!box) { box = document.createElement('div'); box.className = 'ac-todo'; body.insertBefore(box, body.querySelector('.ac-bubble')); }
+    box.innerHTML = (todos || []).map(t => '<div class="ac-todo-item ' + esc(t.status || 'pending') + '">' + esc(t.text || '') + '</div>').join('');
+  }
+  function fileCard(body, data) {
+    const wrap = document.createElement('details'); wrap.className = 'ac-file';
+    wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + (data.action === 'created' ? '已生成' : '已编辑') + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
+    body.appendChild(wrap); messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+  function renderPreview(html) {
+    state.currentHtml = html || '';
+    if (!html) { $('acFrame').style.display = 'none'; $('acEmpty').style.display = 'flex'; $('acPreviewState').textContent = '等待作品'; return; }
+    $('acEmpty').style.display = 'none'; $('acFrame').style.display = 'block'; $('acFrame').srcdoc = html; $('acPreviewState').textContent = '已更新';
+  }
+  async function loadItem(id) {
+    try {
+      const d = await api('/api/create/items/' + encodeURIComponent(id));
+      if (d && d.item) { state.currentItemId = d.item.id; renderPreview(d.item.html || ''); }
+    } catch (e) {}
+  }
+  async function loadSession() {
+    try { const d = await api('/api/create/session'); if (d && d.html) renderPreview(d.html); } catch (e) {}
+  }
+  async function loadModels() {
+    try {
+      const r = await fetch('/api/chat/config'); if (!r.ok) return;
+      const d = await r.json(); const models = Array.isArray(d.models) ? d.models : [];
+      const sel = $('acModel');
+      sel.innerHTML = models.filter(m => m.available !== false).map(m => '<option value="' + esc(m.id) + '"' + (m.id === d.model ? ' selected' : '') + '>' + esc(m.label || m.id) + '</option>').join('');
+      state.model = sel.value || '';
+      try { const keys = await api('/api/create/key'); state.ownKeys = keys.keys || []; if (state.ownKeys.length) { const g = document.createElement('optgroup'); g.label = '自定义 Key'; state.ownKeys.forEach(k => { const o = document.createElement('option'); o.value = 'own:' + k.id; o.textContent = (k.label || k.model) + ' · 自定义 Key'; g.appendChild(o); }); sel.appendChild(g); } } catch (e) {}
+    } catch (e) {}
+  }
+  async function send() {
+    if (state.busy) return;
+    const text = $('acInput').value.trim(); if (!text) return;
+    $('acInput').value = ''; state.busy = true; $('acSend').disabled = true;
+    $('acStatus').textContent = 'Agent 正在处理…';
+    addMessage('user', text);
+    state.messages.push({ role: 'user', content: text });
+    const aiBubble = addMessage('assistant', '');
+    aiBubble.innerHTML = '<span style="color:var(--muted)">正在分析并调用工具…</span>';
+    let full = '';
+    try {
+      const selected = $('acModel').value || state.model;
+      const own = selected.startsWith('own:');
+      const system = '你是 GreenBox Agent 创作中心。用户要求生成或修改小工具/小游戏时，直接生成完整单文件 HTML 并调用 create_tool 保存到创作中心；需要源码时同时写入工作区。修改现有作品时保留仍然可用的部分，不要只给建议。\n\n当前作品 HTML：\n' + (state.currentHtml ? state.currentHtml.slice(0, 60000) : '（暂无作品，请根据用户需求生成）');
+      const res = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ model: own ? undefined : selected, useOwnKey: own, keyId: own ? selected.slice(4) : undefined, workspaceTools: true, messages: [{ role: 'system', content: system }, ...state.messages.slice(-16)] })
+      });
+      if (!res.ok) { let d = null; try { d = await res.json(); } catch (e) {} throw new Error((d && d.error) || 'Agent 请求失败'); }
+      const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read(); if (done) break;
+        buffer += decoder.decode(value, { stream: true }); const parts = buffer.split('\n\n'); buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
+          let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+          if (data.type === 'tool_start' || data.type === 'tool') { toolRow(aiBubble.parentElement, data.id, data.name, data.type === 'tool_start' ? '执行中…' : data.detail, data.type === 'tool_start' ? 'running' : (data.ok === false ? 'failed' : 'done')); continue; }
+          if (data.type === 'todo') { todoRows(aiBubble.parentElement, data.todos); continue; }
+          if (data.type === 'file') { fileCard(aiBubble.parentElement, data); if (data.itemId) loadItem(data.itemId); continue; }
+          if (data.content) { full += data.content; aiBubble.textContent = full; messagesEl.scrollTop = messagesEl.scrollHeight; }
+          if (data.type === 'error') throw new Error(data.error || 'Agent 请求失败');
+        }
+      }
+      if (!full) aiBubble.textContent = 'Agent 已完成修改。';
+      state.messages.push({ role: 'assistant', content: full || '已完成修改。' });
+      $('acStatus').textContent = '本轮已完成，可以继续要求修改。';
+    } catch (e) {
+      aiBubble.textContent = '执行失败：' + e.message; $('acStatus').textContent = e.message;
+    } finally { state.busy = false; $('acSend').disabled = false; }
+  }
+  $('acSend').addEventListener('click', send);
+  $('acInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  $('acModel').addEventListener('change', () => { state.model = $('acModel').value; });
+  loadSession(); loadModels();
+})();
+</script>
+</body>
+</html>
