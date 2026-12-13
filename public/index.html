@@ -491,6 +491,17 @@
     .ai-tool-name { color: var(--ai-primary); font-weight: 800; font-family: ui-monospace, monospace; }
     .ai-tool-detail { color: var(--ai-text); }
     .ai-tool-event code { display: block; width: 100%; color: var(--ai-muted); background: transparent; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ai-tool-event.running { border-color: var(--ai-primary); }
+    .ai-tool-event.running .ai-tool-detail { animation: aiToolPulse 1.1s ease-in-out infinite; }
+    .ai-tool-event.failed { border-color: rgba(239,68,68,.5); }
+    .ai-tool-event.failed .ai-tool-detail { color: #ef4444; }
+    @keyframes aiToolPulse { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+    .ai-todo { display: flex; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.5; color: var(--ai-text); background: var(--ai-bg-soft); border: 1px solid var(--ai-border); border-radius: 8px; padding: 7px 9px; margin-bottom: 2px; }
+    .ai-todo-item { display: flex; align-items: baseline; gap: 7px; }
+    .ai-todo-mark { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ai-muted); box-sizing: border-box; }
+    .ai-todo-item.in_progress .ai-todo-mark { border-color: var(--ai-primary); background: radial-gradient(circle, var(--ai-primary) 40%, transparent 45%); }
+    .ai-todo-item.done { color: var(--ai-muted); text-decoration: line-through; }
+    .ai-todo-item.done .ai-todo-mark { border-color: #16a34a; background: #16a34a; }
     .ai-msg-row.user { flex-direction: row-reverse; }
 
     .ai-avatar {
@@ -1171,7 +1182,7 @@
       <div class="ai-model-bar">
         <span class="ai-model-label">模型</span>
         <select id="aiModelSelect" class="ai-model-select" aria-label="选择 AI 模型" title="选择 AI 模型"></select>
-        <label class="ai-toggle"><input type="checkbox" id="aiUseWorkspace"> 工作区</label>
+        <label class="ai-toggle" title="开启后 AI 会直接读写云端工作区，自动规划并连续执行多步任务"><input type="checkbox" id="aiUseWorkspace"> Agent 模式</label>
         <a href="/workspace.html" target="_blank" rel="noopener" class="ai-workspace-open" title="打开云端工作区" aria-label="打开云端工作区"><svg class="ico" aria-hidden="true"><use href="/icons.svg#tool"/></svg></a>
         <span class="ai-model-hint" id="aiModelQuotaText">可切换不同服务商</span>
         <button type="button" class="ai-model-quota-btn" id="aiModelQuotaBtn">查看各模型额度</button>
@@ -2298,18 +2309,41 @@
                 continue;
               }
 
-              if (json.type === 'tool') {
+              if (json.type === 'tool_start' || json.type === 'tool') {
                 sawToolEvent = true;
                 clearToolPending();
                 if (toolLogEl) {
                   toolLogEl.classList.add('has-tools');
+                  const toolKey = json.id ? String(json.id) : '';
+                  let item = toolKey ? Array.from(toolLogEl.children).find(function (el) { return el.getAttribute('data-tool-id') === toolKey; }) : null;
+                  if (!item) {
+                    item = document.createElement('div');
+                    if (toolKey) item.setAttribute('data-tool-id', toolKey);
+                    toolLogEl.appendChild(item);
+                  }
+                  const running = json.type === 'tool_start';
+                  item.className = 'ai-tool-event' + (running ? ' running' : '') + (!running && json.ok === false ? ' failed' : '');
                   const args = json.args && Object.keys(json.args).length ? JSON.stringify(json.args).slice(0, 180) : '';
-                  const item = document.createElement('div');
-                  item.className = 'ai-tool-event';
                   item.innerHTML = '<span class="ai-tool-name">' + escapeHtml(json.name || 'tool') + '</span>' +
-                    '<span class="ai-tool-detail">' + escapeHtml(json.detail || '') + '</span>' +
+                    '<span class="ai-tool-detail">' + escapeHtml(running ? '执行中…' : (json.detail || '')) + '</span>' +
                     (args ? '<code>' + escapeHtml(args) + '</code>' : '');
-                  toolLogEl.appendChild(item);
+                  scrollIfSticky();
+                }
+                continue;
+              }
+
+              if (json.type === 'todo') {
+                if (toolLogEl) {
+                  toolLogEl.classList.add('has-tools');
+                  let box = toolLogEl.querySelector('.ai-todo');
+                  if (!box) {
+                    box = document.createElement('div');
+                    box.className = 'ai-todo';
+                    toolLogEl.insertBefore(box, toolLogEl.firstChild);
+                  }
+                  box.innerHTML = (json.todos || []).map(function (t) {
+                    return '<div class="ai-todo-item ' + escapeHtml(t.status || 'pending') + '"><span class="ai-todo-mark"></span>' + escapeHtml(t.text || '') + '</div>';
+                  }).join('');
                   scrollIfSticky();
                 }
                 continue;

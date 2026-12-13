@@ -59,6 +59,13 @@ async function kvIncr(key, ttlSeconds) {
   return val;
 }
 
+// 按指定数量原子累加（用于 token 额度计量）
+async function kvIncrBy(key, amount, ttlSeconds) {
+  const val = await client.incrby(key, Math.max(0, Math.floor(amount) || 0));
+  if (ttlSeconds) await client.expire(key, ttlSeconds);
+  return val;
+}
+
 // 基于 Redis 的短锁，保护“读-改-写”不被并发覆盖
 async function kvWithLock(key, fn, options = {}) {
   const ttl = options.ttlMs || 5000;
@@ -119,6 +126,7 @@ module.exports = {
   kvScan,
   kvList,
   kvIncr,
+  kvIncrBy,
   kvWithLock,
   kvUpdate,
   kvAppend,

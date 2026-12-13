@@ -9,11 +9,12 @@ const multer = require('multer');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const {
-  kvGet, kvGetRaw, kvPut, kvPutRaw, kvDelete, kvScan, kvList, kvIncr,
+  kvGet, kvGetRaw, kvPut, kvPutRaw, kvDelete, kvScan, kvList, kvIncr, kvIncrBy,
   kvWithLock, kvUpdate, kvAppend
 } = require('./redis');
 const { getModerationState, checkModeration, applyModeration, revokeModeration } = require('./moderation');
 const { writeAudit } = require('./audit');
+const { createAgent } = require('./agent');
 const { appBaseUrl, layout: emailLayout, sendEmail, isEmailConfigured } = require('./email');
 
 // ===== 社交模块 =====
@@ -1583,7 +1584,7 @@ async function executeWorkspaceTool(username, isAdmin, call) {
     if (!isAdmin) {
       const usage = await workspaceUsage(username);
       if (usage.used + 400 > usage.limit) return { error: '5 小时工作区 token 额度已用完' };
-      await kvIncr(`workspace_usage:${username}:${usage.bucket}`, 400);
+      await kvIncrBy(`workspace_usage:${username}:${usage.bucket}`, 400, Math.ceil(WORKSPACE_WINDOW_MS / 1000) + 3600);
     }
     space.files[`${projectId}:${args.path}`] = content;
     await kvPut(`workspace:${username}`, space);
@@ -1595,7 +1596,7 @@ async function executeWorkspaceTool(username, isAdmin, call) {
     if (!isAdmin) {
       const usage = await workspaceUsage(username);
       if (usage.used + 400 > usage.limit) return { error: '5 小时工作区 token 额度已用完' };
-      await kvIncr(`workspace_usage:${username}:${usage.bucket}`, 400);
+      await kvIncrBy(`workspace_usage:${username}:${usage.bucket}`, 400, Math.ceil(WORKSPACE_WINDOW_MS / 1000) + 3600);
     }
     space.files[`${projectId}:${args.path}`] = content;
     await kvPut(`workspace:${username}`, space);
@@ -1603,6 +1604,18 @@ async function executeWorkspaceTool(username, isAdmin, call) {
   }
   return { error: '未知工作区工具' };
 }
+
+const agentLoop = createAgent({
+  getWorkspace,
+  saveWorkspace: (username, space) => kvPut(`workspace:${username}`, space),
+  workspaceUsage,
+  chargeWorkspace: (username, bucket, cost) => kvIncrBy(`workspace_usage:${username}:${bucket}`, cost, Math.ceil(WORKSPACE_WINDOW_MS / 1000) + 3600),
+  withLock: (username, fn) => kvWithLock(`workspace:${username}`, fn, { ttlMs: 15000 }),
+  fetchChatProvider,
+  getModelOutputLimit,
+  fileLimit: WORKSPACE_FILE_LIMIT,
+  filesLimit: WORKSPACE_FILES_LIMIT,
+});
 
 function parseTextWorkspaceAction(content) {
   const text = String(content || '');
@@ -1747,7 +1760,7 @@ app.post('/api/workspace/tool', async (req, res) => {  const session = await get
   if (!isAdmin) {
     const usage = await workspaceUsage(session.username);
     if (usage.used + tokens > usage.limit) return res.status(429).json({ error: '5 小时工作区 token 额度已用完', usage });
-    if (tokens > 0) await kvIncr(`workspace_usage:${session.username}:${usage.bucket}`, Math.ceil(WORKSPACE_WINDOW_MS / 1000));
+    if (tokens > 0) await kvIncrBy(`workspace_usage:${session.username}:${usage.bucket}`, tokens, Math.ceil(WORKSPACE_WINDOW_MS / 1000) + 3600);
   }
   space.files[`${project}:${path}`] = content;
   await kvPut(`workspace:${session.username}`, space);
@@ -5953,7 +5966,7 @@ app.post('/api/chat/stream', async (req, res) => {
 
     messages = messages.slice(-20).map(m => ({
       role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
-      content: String(m.content || '').slice(0, 4000),
+      content: String(m.content || '').slice(0, 12000),
     })).filter(m => m.content);
 
     if (messages.length === 0) return res.status(400).json({ error: '消息内容为空' });
@@ -5993,6 +6006,8 @@ app.post('/api/chat/stream', async (req, res) => {
       const space = await getWorkspace(username);
       const projectText = space.projects.length ? space.projects.map(p => p.name + ' (' + p.id + ')').join('、') : '暂无项目';
       sysPrompt += `\n\n你拥有 GreenBox 云端工作区的访问权限，这不是用户电脑本地文件。当前用户项目：${projectText}。`;
+      const wsKeys = Object.keys(space.files);
+      if (wsKeys.length) sysPrompt += '\n当前工作区文件（项目ID:路径 (字符数)）：\n' + wsKeys.slice(0, 80).map(k => k + ' (' + String(space.files[k]).length + ')').join('\n');
       sysPrompt += '\n当用户提到工作区、项目文件、代码文件、读取或修改文件时，必须调用 workspace_list / workspace_read / workspace_write / workspace_append / workspace_replace / workspace_delete 工具完成操作，不要声称“没有权限读取工作区”。';
     }
 
@@ -6026,9 +6041,34 @@ app.post('/api/chat/stream', async (req, res) => {
       ownKeyCandidate = { id: 'own', label: own.model, provider: 'custom', model: own.model, baseUrl: own.baseUrl, key: own.key };
     }
     const workspaceCandidates = ownKeyCandidate ? [ownKeyCandidate] : modelCandidates;
+    let sseStarted = false;
+    let clientGone = false;
+    res.on('close', () => { clientGone = true; });
+    const startSse = candidate => {
+      if (sseStarted) return;
+      sseStarted = true;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      res.write(`data: ${JSON.stringify({ model: candidate.id, modelLabel: candidate.label })}\n\n`);
+    };
+    let agentRun = null;
     if (wantsWorkspace) {
-      let toolLoop = await tryWorkspaceToolLoop(username, isAdmin, workspaceCandidates, messages, cfg);
-      if (!toolLoop) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, workspaceCandidates, messages, cfg);
+      // 优先走真正的 agent 循环（流式、多轮、实时工具事件）；模型不支持工具调用时回退到 XML 协议
+      agentRun = await agentLoop.run({
+        username, isAdmin, candidates: workspaceCandidates, messages, cfg,
+        send: obj => { if (!clientGone) res.write(`data: ${JSON.stringify(obj)}\n\n`); },
+        begin: startSse,
+        isAborted: () => clientGone,
+      });
+      if (agentRun.ok) {
+        usedModel = { id: agentRun.candidate.id, label: agentRun.candidate.label, provider: agentRun.candidate.provider, model: agentRun.candidate.model };
+        toolEvents = agentRun.events || [];
+      }
+      let toolLoop = null;
+      if (!agentRun.ok) toolLoop = await tryWorkspaceXmlLoop(username, isAdmin, workspaceCandidates, messages, cfg);
       if (toolLoop) {
         providerRes = toolLoop.response || null;
         usedModel = { id: toolLoop.candidate.id, label: toolLoop.candidate.label, provider: toolLoop.candidate.provider, model: toolLoop.candidate.model };
@@ -6037,7 +6077,8 @@ app.post('/api/chat/stream', async (req, res) => {
         directToolText = toolLoop.directText || '';
       }
     }
-    if (body.useOwnKey && !providerRes && !directToolText) {
+    const agentDone = !!(agentRun && agentRun.ok);
+    if (body.useOwnKey && !providerRes && !directToolText && !agentDone) {
       const attempt = await fetchChatProvider(ownKeyCandidate, messages, cfg, 4000, { stream: true });
       if (!attempt.response.ok) {
         const errText = await attempt.response.text().catch(() => '');
@@ -6046,7 +6087,7 @@ app.post('/api/chat/stream', async (req, res) => {
       providerRes = attempt.response;
       usedModel = ownKeyCandidate;
     }
-    for (const candidate of (providerRes ? [] : modelCandidates)) {
+    for (const candidate of ((providerRes || agentDone) ? [] : modelCandidates)) {
       try {
         const attempt = await fetchChatProvider(candidate, messages, cfg, getModelOutputLimit(cfg, candidate.id, isAdmin));
         if (attempt.response.ok) {
@@ -6062,23 +6103,18 @@ app.post('/api/chat/stream', async (req, res) => {
         console.error('AI provider fetch error:', candidate.provider, candidate.model, e.message);
       }
     }
-    if ((!providerRes && !directToolText) || !usedModel) {
+    if ((!providerRes && !directToolText && !agentDone) || !usedModel) {
       const prefix = explicitModel ? `模型“${primaryModel.label}”请求失败` : 'AI 服务暂时不可用';
       return res.status(503).json({ error: prefix + (lastProviderError ? '：' + lastProviderError : '，请稍后再试') });
     }
 
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    if (typeof res.flushHeaders === 'function') res.flushHeaders();
-    res.write(`data: ${JSON.stringify({ model: usedModel.id, modelLabel: usedModel.label })}\n\n`);
-    for (const ev of toolEvents) {
+    startSse(usedModel);
+    for (const ev of (agentDone ? [] : toolEvents)) {
       const result = ev.result || {};
       const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
     }
-    const fileEvents = toolEvents.filter(ev => !ev.result?.error && /^workspace_(write|append|replace)$/.test(ev.name || '')).map(ev => ({
+    const fileEvents = (agentDone ? [] : toolEvents).filter(ev => !ev.result?.error && /^workspace_(write|append|replace)$/.test(ev.name || '')).map(ev => ({
       type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: ev.result?.path || (ev.args && ev.args.path) || '', detail: '已编辑 ' + (ev.result?.path || (ev.args && ev.args.path) || ''), preview: ev.result?.preview || '',
     }));
     function sendFileEvents() {
@@ -6095,10 +6131,12 @@ app.post('/api/chat/stream', async (req, res) => {
       return res.end();
     }
 
-    let fullResponse = '';
+    let fullResponse = agentDone ? agentRun.text : '';
     let buffer = '';
 
-    if (!(providerRes.headers.get('content-type') || '').includes('text/event-stream')) {
+    if (agentDone) {
+      // 内容已由 agent 循环实时流式发送
+    } else if (!(providerRes.headers.get('content-type') || '').includes('text/event-stream')) {
       try {
         const text = await providerRes.text();
         const json = JSON.parse(text);
