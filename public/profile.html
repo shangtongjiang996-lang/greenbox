@@ -692,7 +692,7 @@
         box.innerHTML = libs.map(lib => '<div style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:8px;">'
           + '<div style="display:flex;align-items:center;gap:6px;"><strong>' + profileEscape(lib.name) + '</strong><span style="font-size:11px;color:#16a34a;">公开</span></div>'
           + (lib.description ? '<div style="font-size:12px;color:var(--muted);margin-top:2px;">' + profileEscape(lib.description) + '</div>' : '')
-          + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' + (lib.items || []).map(item => '<a href="/creation.html?id=' + encodeURIComponent(item.id) + '" style="font-size:12px;color:var(--primary-dark);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:2px 7px;">' + profileEscape(item.title) + '</a>').join('') + '</div>'
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' + (lib.items || []).map(item => '<a href="/create.html?id=' + encodeURIComponent(item.id) + '" style="font-size:12px;color:var(--primary-dark);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:2px 7px;">' + profileEscape(item.title) + '</a>').join('') + '</div>'
           + '</div>').join('');
       } catch (e) { section.style.display = 'none'; }
     }

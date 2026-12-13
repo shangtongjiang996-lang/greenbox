@@ -234,7 +234,9 @@ function createAgent(deps) {
     let replaced;
     if (name === 'workspace_write') {
       content = String(args.content == null ? '' : args.content);
+      if (!content.trim()) return { error: '写入内容为空。请生成完整文件内容后再调用 workspace_write，或分多次 workspace_append。' };
     } else if (name === 'workspace_append') {
+      if (!String(args.content == null ? '' : args.content).trim()) return { error: '追加内容为空' };
       content = (exists ? String(space.files[key]) : '') + String(args.content == null ? '' : args.content);
     } else if (name === 'workspace_replace' || name === 'workspace_edit') {
       if (!exists) return { error: '文件不存在：' + path };
@@ -357,10 +359,32 @@ function createAgent(deps) {
       try {
         for (let round = 0; round < maxRounds; round += 1) {
           if (opts.isAborted()) break;
+          ctx.narrated = false;
           const r = await streamRound(candidate, msgs, opts.cfg, ctx, true);
           if (r.error) { lastError = r.error; if (!started) break; throw new Error(r.error); }
           started = true;
           if (r.text) allText += (allText ? '\n\n' : '') + r.text;
+          if (r.calls.length && !r.text && !ctx.narrated) {
+            const firstTool = r.calls[0] && r.calls[0].function && r.calls[0].function.name;
+            const lines = {
+              workspace_list: '我先看一下工作区的结构。',
+              workspace_read: '我先读取相关文件，确认当前内容。',
+              workspace_search: '我先搜索相关工作区内容。',
+              workspace_write: '我现在开始写入文件。',
+              workspace_edit: '我现在修改文件中的对应内容。',
+              workspace_append: '我现在把内容追加到文件。',
+              workspace_replace: '我现在替换文件中的内容。',
+              workspace_move: '我先调整文件位置。',
+              workspace_delete: '我现在删除指定文件。',
+              workspace_create_project: '我先创建新的工作区项目。',
+              create_tool: '我现在生成并保存这个工具。',
+              agent_plan: '我先整理一下执行计划。',
+            };
+            const line = lines[firstTool] || '我先执行下一步操作。';
+            ctx.send({ content: line + '\n\n' });
+            allText += (allText ? '\n\n' : '') + line;
+            ctx.narrated = true;
+          }
           if (!r.calls.length) { finished = true; break; }
           ctx.needSep = true;
           const calls = r.calls.map(c => ({ id: c.id || ('call_' + crypto.randomBytes(4).toString('hex')), type: 'function', function: { name: c.function.name, arguments: c.function.arguments || '{}' } }));

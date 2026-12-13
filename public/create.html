@@ -621,6 +621,19 @@
 
   async function loadSession() {
     try {
+      const requestedId = new URLSearchParams(location.search).get('id');
+      if (requestedId) {
+        const itemData = await api('/api/create/items/' + encodeURIComponent(requestedId));
+        if (itemData && itemData.item) {
+          currentItemId = itemData.item.id;
+          currentHtml = itemData.item.html || '';
+          renderPreview(currentHtml);
+          showName(itemData.item.title || '未命名作品');
+          $('reworkBtn').disabled = false;
+          $('saveStatus').textContent = '已打开作品：' + (itemData.item.title || '未命名作品');
+          return;
+        }
+      }
       const data = await api('/api/create/session');
       if (!data || !data.html) return;
       renderPreview(data.html);
