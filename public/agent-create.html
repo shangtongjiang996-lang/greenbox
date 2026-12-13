@@ -88,7 +88,8 @@
   .ac-preview-note{font-size:.7rem;color:var(--muted);line-height:1.6;margin-top:7px}
   @media(max-width:1000px){
     html,body{height:100%;overflow:hidden}
-    .ac-wrap{position:fixed;inset:64px 0 0;width:auto;height:auto;margin:0;padding:0 10px;display:flex;flex-direction:column;overflow:hidden}
+    .navbar{display:none!important}
+    .ac-wrap{position:fixed;inset:0;width:auto;height:auto;margin:0;padding:calc(8px + env(safe-area-inset-top)) 10px 0;display:flex;flex-direction:column;overflow:hidden}
     .ac-head{align-items:flex-start;margin-bottom:6px;flex:none}
     .ac-head h1{font-size:1.15rem}
     .ac-head p{display:none}
