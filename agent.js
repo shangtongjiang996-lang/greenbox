@@ -357,6 +357,9 @@ function createAgent(deps) {
       let allText = '';
       let started = false;
       let finished = false;
+      let performed = false;
+      let nudged = false;
+      const lastUserText = String((opts.messages || []).slice().reverse().find(m => m && m.role === 'user')?.content || '');
       try {
         for (let round = 0; round < maxRounds; round += 1) {
           if (opts.isAborted()) break;
@@ -386,7 +389,15 @@ function createAgent(deps) {
             allText += (allText ? '\n\n' : '') + line;
             ctx.narrated = true;
           }
-          if (!r.calls.length) { finished = true; break; }
+          if (!r.calls.length) {
+            if (!performed && !nudged && /生成|创建|制作|工具|游戏|番茄|页面|小游戏/.test(lastUserText)) {
+              nudged = true;
+              msgs.push({ role: 'user', content: '不要只回复计划。请现在立即开始执行：直接调用工作区或 create_tool 工具生成并保存作品，不要等待用户确认。' });
+              continue;
+            }
+            finished = true;
+            break;
+          }
           ctx.needSep = true;
           const calls = r.calls.map(c => ({ id: c.id || ('call_' + crypto.randomBytes(4).toString('hex')), type: 'function', function: { name: c.function.name, arguments: c.function.arguments || '{}' } }));
           msgs.push({ role: 'assistant', content: r.text || '', tool_calls: calls });
@@ -404,6 +415,7 @@ function createAgent(deps) {
               try { result = deps.withLock ? await deps.withLock(ctx.username, () => execTool(ctx, call.function.name, args)) : await execTool(ctx, call.function.name, args); } catch (e) { result = { error: '工具执行异常：' + (e.message || e) }; }
             }
             const detail = describe(call.function.name, args, result);
+            if (call.function.name !== 'agent_plan') performed = true;
             events.push({ name: call.function.name, args, result });
             opts.send({ type: 'tool', id: call.id, name: call.function.name, args: brief, detail, ok: !result.error });
             if (!result.error && /^workspace_(write|append|replace|edit)$/.test(call.function.name)) {
@@ -412,6 +424,11 @@ function createAgent(deps) {
             const forModel = Object.assign({}, result);
             delete forModel.preview;
             msgs.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(forModel).slice(0, MAX_TOOL_MESSAGE_CHARS) });
+          }
+          if (r.calls.every(c => (c.function && c.function.name) === 'agent_plan') && !nudged) {
+            nudged = true;
+            msgs.push({ role: 'user', content: '计划已记录。请现在立即执行第一步，不要只回复计划：调用工作区或 create_tool 工具生成作品并保存。' });
+            continue;
           }
         }
         if (!finished && started && !opts.isAborted()) {
