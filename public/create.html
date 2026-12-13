@@ -348,6 +348,14 @@
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, function (m) { return m + shim; });
     return shim + html;
   }
+  function previewProblem(html) {
+    const text = String(html || '');
+    if (!text.trim()) return '';
+    if (/(?:\/\*\s*\.\.\.\s*truncated|<!--\s*.*truncated|truncated for brevity|TODO:|PLACEHOLDER)/i.test(text)) return '作品 HTML 在生成时被截断，无法完整运行，请重新生成。';
+    if (/<html[\s>]/i.test(text) && !/<\/html>/i.test(text)) return '作品 HTML 不完整，请重新生成。';
+    if (/<canvas/i.test(text) && /THREE\./.test(text) && !/THREE\s*=/.test(text)) return '作品引用了未加载的 three.js，请让 AI 使用原生 Canvas/WebGL 重新生成。';
+    return '';
+  }
   function renderPreview(html) {
     currentHtml = html || '';
     const frame = $('createFrame');
@@ -361,6 +369,14 @@
     frame.style.display = 'block';
     $('previewEmpty').style.display = 'none';
     $('nameField').style.display = 'block';
+    const problem = previewProblem(html);
+    if (problem) {
+      frame.style.display = 'none';
+      $('previewEmpty').style.display = 'flex';
+      $('previewEmpty').textContent = problem;
+      $('openPreviewBtn').disabled = true; $('editHtmlBtn').disabled = true; $('saveItemBtn').disabled = true; $('publishBtn').disabled = true; $('reworkBtn').disabled = false;
+      return;
+    }
     frame.srcdoc = previewHtmlWithStorage(html);
     $('openPreviewBtn').disabled = false; $('editHtmlBtn').disabled = false; $('saveItemBtn').disabled = false; $('publishBtn').disabled = false; $('reworkBtn').disabled = false;
   }

@@ -85,7 +85,7 @@
   .ac-preview-note{font-size:.7rem;color:var(--muted);line-height:1.6;margin-top:7px}
   @media(max-width:1000px){
     html,body{height:100%;overflow:hidden}
-    .ac-wrap{height:calc(100dvh - 60px);margin:0 auto;padding:0 10px;display:flex;flex-direction:column;overflow:hidden}
+    .ac-wrap{position:fixed;inset:64px 0 0;width:auto;height:auto;margin:0;padding:0 10px;display:flex;flex-direction:column;overflow:hidden}
     .ac-head{align-items:flex-start;margin-bottom:6px;flex:none}
     .ac-head h1{font-size:1.15rem}
     .ac-head p{display:none}
@@ -93,7 +93,7 @@
     .ac-head-actions::-webkit-scrollbar{display:none}
     .ac-head-actions .ac-btn{min-height:32px;font-size:.7rem;padding:5px 8px;flex:0 0 auto}
     .ac-head-actions .ac-sidebar-toggle{display:inline-flex}
-    .ac-layout{display:block;flex:1;min-height:0;overflow:hidden}
+    .ac-layout{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
     .ac-sidebar{display:none}
     .ac-sidebar.show{display:flex;position:fixed;z-index:190;left:0;top:0;bottom:0;width:min(280px,82vw);height:auto;min-height:0;border-radius:0 16px 16px 0;box-shadow:0 20px 60px rgba(0,0,0,.3);padding:calc(14px + env(safe-area-inset-top)) 12px 14px}
     .ac-sidebar-backdrop.show{display:block;position:fixed;inset:0;z-index:185;background:rgba(15,23,42,.5)}
@@ -101,7 +101,7 @@
     .ac-mobile-tabs{display:flex;gap:6px;margin:0 0 6px;background:var(--bg-alt);border:1px solid var(--border);border-radius:10px;padding:3px;flex:none}
     .ac-mobile-tabs button{flex:1;border:0;background:transparent;color:var(--muted);border-radius:7px;padding:7px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer}
     .ac-mobile-tabs button.active{background:var(--card-bg);color:var(--primary-dark);box-shadow:0 1px 4px rgba(15,23,42,.1)}
-    .ac-chat{height:100%;min-height:0;border-radius:13px}
+    .ac-chat{flex:1;height:auto;min-height:0;border-radius:13px;overflow:hidden}
     .ac-preview{display:none;height:100%;min-height:0;border-radius:13px}
     .ac-layout.show-preview .ac-chat{display:none}
     .ac-layout.show-preview .ac-preview{display:flex;position:fixed;inset:0;z-index:170;width:100%;height:100dvh;min-height:0;border-radius:0;padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));background:var(--bg)}
@@ -310,9 +310,21 @@
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, function (m) { return m + shim; });
     return shim + html;
   }
+  function previewProblem(html) {
+    const text = String(html || '');
+    if (!text.trim()) return '';
+    if (/(?:\/\*\s*\.\.\.\s*truncated|<!--\s*.*truncated|truncated for brevity|TODO:|PLACEHOLDER)/i.test(text)) return '作品 HTML 在生成时被截断，无法完整运行。请让 Agent 重新生成。';
+    if (/<html[\s>]/i.test(text) && !/<\/html>/i.test(text)) return '作品 HTML 不完整，缺少结束标签。请让 Agent 重新生成。';
+    if (/<canvas/i.test(text) && /THREE\./.test(text) && !/THREE\s*=/.test(text)) return '作品引用了未加载的 three.js。请让 Agent 使用原生 Canvas/WebGL 重新生成。';
+    return '';
+  }
   function renderPreview(html) {
     state.currentHtml = html || '';
     if (!html) { $('acFrame').style.display = 'none'; $('acEmpty').style.display = 'flex'; $('acPreviewState').textContent = '等待作品'; return; }
+    const problem = previewProblem(html);
+    if (problem) {
+      $('acFrame').style.display = 'none'; $('acEmpty').style.display = 'flex'; $('acEmpty').textContent = problem; $('acPreviewState').textContent = '内容不完整'; return;
+    }
     $('acEmpty').style.display = 'none'; $('acFrame').style.display = 'block'; $('acFrame').srcdoc = previewHtmlWithStorage(html); $('acPreviewState').textContent = '已更新';
   }
   async function loadItem(id) {
