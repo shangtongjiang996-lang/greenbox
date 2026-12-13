@@ -348,7 +348,7 @@ function createAgent(deps) {
     const maxRounds = opts.isAdmin ? 16 : 10;
     let lastError = '';
     for (const candidate of opts.candidates) {
-      const ctx = { username: opts.username, isAdmin: opts.isAdmin, libraryId: opts.libraryId || '', send: opts.send, begin: opts.begin, hasText: false, needSep: false };
+      const ctx = { username: opts.username, isAdmin: opts.isAdmin, libraryId: opts.libraryId || '', candidate, modelId: candidate.id, send: opts.send, begin: opts.begin, hasText: false, needSep: false };
       const msgs = opts.messages.slice();
       const hasSystem = msgs[0] && msgs[0].role === 'system';
       if (hasSystem) msgs[0] = { role: 'system', content: msgs[0].content + '\n\n' + AGENT_SYSTEM_PROMPT };

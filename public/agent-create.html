@@ -18,7 +18,18 @@
   .ac-btn{border:1px solid var(--border);background:var(--card-bg);color:var(--text);border-radius:9px;padding:7px 11px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
   .ac-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
   .ac-btn:disabled{opacity:.5;cursor:not-allowed}
-  .ac-layout{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:12px;min-height:600px}
+  .ac-layout{display:grid;grid-template-columns:210px minmax(0,1.02fr) minmax(0,.98fr);gap:12px;min-height:600px}
+  .ac-sidebar{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);padding:10px;display:flex;flex-direction:column;min-width:0}
+  .ac-side-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px 8px;border-bottom:1px solid var(--border);margin-bottom:8px;font-size:.82rem;font-weight:800}
+  .ac-sessions{display:flex;flex-direction:column;gap:4px;overflow:auto;min-height:0}
+  .ac-session-item{display:flex;align-items:center;gap:5px;border:1px solid transparent;border-radius:8px;padding:7px 7px;cursor:pointer;font-size:.72rem;color:var(--text);background:transparent;text-align:left;width:100%}
+  .ac-session-item:hover{background:var(--bg-alt)}
+  .ac-session-item.active{background:var(--primary-light);border-color:var(--primary);color:var(--primary-dark);font-weight:700}
+  .ac-session-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ac-session-item .del{border:0;background:transparent;color:var(--muted);cursor:pointer;padding:2px;font-size:12px;opacity:0}
+  .ac-session-item:hover .del{opacity:1}
+  .ac-session-empty{color:var(--muted);font-size:.72rem;padding:8px 4px;line-height:1.6}
+  .ac-sidebar-toggle{display:none}
   .ac-card{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);min-width:0}
   .ac-chat{display:flex;flex-direction:column;overflow:hidden;position:relative}
   .ac-scroll-bottom{position:absolute;right:14px;bottom:118px;z-index:3;width:30px;height:30px;border-radius:50%;border:1px solid var(--border);background:var(--card-bg);color:var(--text);box-shadow:0 5px 16px rgba(15,23,42,.18);cursor:pointer;display:none;align-items:center;justify-content:center;font-size:16px}
@@ -66,7 +77,7 @@
   .ac-frame{width:100%;flex:1;min-height:430px;border:1px solid var(--border);border-radius:10px;background:#fff}
   .ac-preview-empty{display:flex;align-items:center;justify-content:center;flex:1;min-height:430px;border:1px dashed var(--border);border-radius:10px;color:var(--muted);font-size:.8rem;text-align:center;padding:1rem}
   .ac-preview-note{font-size:.7rem;color:var(--muted);line-height:1.6;margin-top:7px}
-  @media(max-width:900px){.ac-layout{grid-template-columns:1fr}.ac-messages{max-height:50vh}.ac-frame,.ac-preview-empty{min-height:300px}.ac-body{max-width:calc(100% - 36px)}}
+  @media(max-width:1000px){.ac-layout{grid-template-columns:minmax(0,1fr)}.ac-sidebar{display:none}.ac-sidebar.show{display:flex;position:fixed;z-index:180;left:12px;top:90px;bottom:16px;width:min(240px,80vw);box-shadow:0 20px 50px rgba(0,0,0,.24)}.ac-sidebar-toggle{display:inline-flex}.ac-messages{max-height:50vh}.ac-frame,.ac-preview-empty{min-height:300px}.ac-body{max-width:calc(100% - 36px)}}
 
   .ac-lib-select{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);font:inherit;font-size:.72rem;padding:5px 7px;max-width:150px}
   .ac-mini{border:1px solid var(--border);background:var(--card-bg);color:var(--muted);border-radius:7px;padding:5px 7px;font:inherit;font-size:.68rem;font-weight:700;cursor:pointer}
@@ -86,12 +97,17 @@
   <div class="ac-head">
     <div><h1>Agent 创作中心</h1><p>直接告诉 Agent 要做什么，它会实时修改、保存作品并更新右侧预览。</p></div>
     <div class="ac-head-actions">
+      <button class="ac-btn ac-sidebar-toggle" id="acSidebarToggle" type="button">对话</button>
       <a class="ac-btn" href="/create.html">普通创作中心</a>
       <a class="ac-btn" href="/workspace.html" target="_blank" rel="noopener">云端工作区</a>
       <a class="ac-btn" href="/create.html" id="openCenter">打开作品库</a>
     </div>
   </div>
   <div class="ac-layout">
+    <aside class="ac-sidebar" id="acSidebar">
+      <div class="ac-side-head"><span>对话</span><button class="ac-mini" id="acSidebarNew" type="button">+ 新对话</button></div>
+      <div class="ac-sessions" id="acSessions"><div class="ac-session-empty">加载中…</div></div>
+    </aside>
     <section class="ac-card ac-chat">
       <div class="ac-bar">
         <span class="ac-badge">Agent 模式已开启</span>
@@ -143,7 +159,7 @@
   const state = {
     messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [],
     stick: true, abort: null, libraryId: '', libraries: [], pendingText: '', skipLibraryPrompt: false,
-    persistTimer: null,
+    persistTimer: null, sessionId: '', sessions: [],
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -277,21 +293,58 @@
     } catch (e) {}
   }
 
+  function renderSessions() {
+    const box = $('acSessions'); if (!box) return;
+    if (!state.sessions.length) { box.innerHTML = '<div class="ac-session-empty">还没有对话，点击上方新对话。</div>'; return; }
+    box.innerHTML = state.sessions.map(item => '<button class="ac-session-item ' + (item.id === state.sessionId ? 'active' : '') + '" type="button" data-session="' + esc(item.id) + '"><span>' + esc(item.title || '新对话') + '</span><span class="del" data-del-session="' + esc(item.id) + '" title="删除">×</span></button>').join('');
+    box.querySelectorAll('[data-session]').forEach(btn => {
+      btn.addEventListener('click', function (e) {
+        if (e.target.closest('[data-del-session]')) return;
+        openSession(btn.dataset.session);
+      });
+    });
+    box.querySelectorAll('[data-del-session]').forEach(btn => {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        deleteSession(btn.dataset.delSession);
+      });
+    });
+  }
   async function saveAgentSession() {
+    if (!state.sessionId) return;
     try {
-      await api('/api/create/agent-session', { method: 'PUT', body: {
-        messages: state.messages.slice(-30), html: state.currentHtml, itemId: state.currentItemId, libraryId: state.libraryId, model: state.model, title: '',
+      const d = await api('/api/create/agent-sessions/' + encodeURIComponent(state.sessionId), { method: 'PUT', body: {
+        messages: state.messages.slice(-30), html: state.currentHtml, itemId: state.currentItemId, libraryId: state.libraryId, model: state.model,
       } });
+      if (d && d.session) {
+        const idx = state.sessions.findIndex(x => x.id === d.session.id);
+        const meta = { id: d.session.id, title: d.session.title || '新对话', updatedAt: d.session.updatedAt };
+        if (idx >= 0) state.sessions[idx] = meta; else state.sessions.unshift(meta);
+        renderSessions();
+      }
     } catch (e) {}
   }
   function schedulePersist() {
     if (state.persistTimer) clearTimeout(state.persistTimer);
     state.persistTimer = setTimeout(() => { state.persistTimer = null; saveAgentSession(); }, 400);
   }
-  async function loadAgentSession() {
+  async function createSession() {
     try {
-      const d = await api('/api/create/agent-session');
-      if (!d) return false;
+      await saveAgentSession();
+      const d = await api('/api/create/agent-sessions', { method: 'POST', body: { title: '新对话' } });
+      state.sessionId = d.session.id;
+      state.sessions.unshift(d.session);
+      state.messages = []; state.currentHtml = ''; state.currentItemId = null; state.pendingText = '';
+      renderHistory(); renderPreview(''); renderSessions();
+      $('acStatus').textContent = '新对话已开始。';
+    } catch (e) { $('acStatus').textContent = e.message; }
+  }
+  async function openSession(id) {
+    if (!id || id === state.sessionId) return;
+    try {
+      if (state.sessionId) await saveAgentSession();
+      const d = await api('/api/create/agent-sessions/' + encodeURIComponent(id));
+      state.sessionId = id;
       state.messages = Array.isArray(d.messages) ? d.messages : [];
       state.currentHtml = d.html || '';
       state.currentItemId = d.itemId || null;
@@ -299,11 +352,31 @@
       state.model = d.model || state.model;
       syncLibrary();
       if (state.model) { try { $('acModel').value = state.model; } catch (e) {} }
-      if (state.currentHtml) renderPreview(state.currentHtml);
       renderHistory();
-      if (state.messages.length) $('acStatus').textContent = '已恢复上次对话，可以继续修改。';
-      return true;
-    } catch (e) { return false; }
+      if (state.currentHtml) renderPreview(state.currentHtml); else renderPreview('');
+      $('acStatus').textContent = state.messages.length ? '已切换对话，可以继续修改。' : '新对话。';
+      renderSessions();
+    } catch (e) { $('acStatus').textContent = e.message; }
+  }
+  async function deleteSession(id) {
+    if (typeof gbConfirm === 'function' && !(await gbConfirm('删除这个对话？', { title: '删除对话', danger: true, okText: '删除' }))) return;
+    try {
+      await api('/api/create/agent-sessions/' + encodeURIComponent(id), { method: 'DELETE' });
+      state.sessions = state.sessions.filter(x => x.id !== id);
+      if (state.sessionId === id) {
+        state.sessionId = '';
+        if (state.sessions.length) await openSession(state.sessions[0].id); else await createSession();
+      } else renderSessions();
+    } catch (e) { $('acStatus').textContent = e.message; }
+  }
+  async function loadSessions() {
+    try {
+      const d = await api('/api/create/agent-sessions');
+      state.sessions = Array.isArray(d.sessions) ? d.sessions : [];
+      if (!state.sessions.length) { await createSession(); return; }
+      await openSession(state.sessions[0].id);
+      renderSessions();
+    } catch (e) { $('acStatus').textContent = e.message; }
   }
   async function loadSession() {
     try {
@@ -439,13 +512,9 @@
       if (typeof gbAlert === 'function') gbAlert('作品库已创建');
     } catch (e) { if (typeof gbAlert === 'function') gbAlert('创建失败：' + e.message); }
   });
-  $('acNewChat').addEventListener('click', async function () {
-    if (typeof gbConfirm === 'function' && !(await gbConfirm('开始一个新对话？当前对话仍会保留在历史记录中。'))) return;
-    state.messages = []; state.currentHtml = ''; state.currentItemId = null; state.pendingText = '';
-    renderHistory(); renderPreview('');
-    try { await api('/api/create/agent-session', { method: 'DELETE' }); } catch (e) {}
-    $('acStatus').textContent = '新对话已开始。';
-  });
+  $('acNewChat').addEventListener('click', createSession);
+  $('acSidebarNew').addEventListener('click', createSession);
+  $('acSidebarToggle').addEventListener('click', function () { $('acSidebar').classList.toggle('show'); });
   $('acDownload').addEventListener('click', function () {
     if (!state.currentHtml) return;
     const blob = new Blob([state.currentHtml], { type: 'text/html' });
@@ -459,8 +528,7 @@
   (async function init() {
     await loadLibraries();
     await loadModels();
-    const restored = await loadAgentSession();
-    if (!restored) await loadSession();
+    await loadSessions();
   })();
 })();</script>
 </body>

@@ -1618,7 +1618,7 @@ const agentLoop = createAgent({
   getModelOutputLimit,
   fileLimit: WORKSPACE_FILE_LIMIT,
   filesLimit: WORKSPACE_FILES_LIMIT,
-  createTool: (ctx, args) => createToolFromAgent(ctx.username, args),
+  createTool: (ctx, args) => createToolFromAgent(ctx.username, args, ctx),
 });
 
 function parseTextWorkspaceAction(content) {
@@ -5072,23 +5072,31 @@ async function getCreateLibrary(username, id) {
   return list.find(x => x && x.id === id) || null;
 }
 
-async function createToolFromAgent(username, args) {
+async function createToolFromAgent(username, args, ctx) {
   args = args && typeof args === 'object' ? args : {};
   const title = String(args.title || '').replace(/[<>]/g, '').trim().slice(0, 80);
   let html = String(args.html || '');
   const kind = args.kind === 'game' ? 'game' : 'tool';
   const description = String(args.description || '').replace(/[<>]/g, '').trim().slice(0, 200);
-  const generationPrompt = String(args.prompt || args.description || '').trim().slice(0, 4000);
+  const userPrompt = String(args.prompt || args.description || '').trim().slice(0, 4000);
+  const generationPrompt = userPrompt ? (userPrompt + '\n\n这是最终交付，不是演示或骨架。必须输出完整可运行的单文件 HTML，所有按钮和交互都要真实工作，不能有 TODO、占位文本、未绑定事件或空函数；界面要完整美观，适配手机和桌面。') : '';
   if (generationPrompt && (!html.trim() || html.length < 500)) {
+    const candidate = ctx && ctx.candidate;
     try {
       const config = await getCreateConfig();
-      const spec = AI_MODELS.find(m => m.id === 'glm-4-flash' && modelAvailable(m)) || AI_MODELS.find(modelAvailable);
-      if (spec) {
-        const options = { kind, save: true, touch: true, fullscreen: true, language: 'zh', device: 'auto', orientation: 'auto', theme: 'auto', sound: false, offline: true };
-        const maxTokens = Math.max(8000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
-        const raw = await callSiteCreateModel(spec, createMessages(config, options, generationPrompt), maxTokens);
-        html = parseModelOutput(raw);
+      const options = { kind, save: true, touch: true, fullscreen: true, language: 'zh', device: 'auto', orientation: 'auto', theme: 'auto', sound: false, offline: true };
+      const messages = createMessages(config, options, generationPrompt);
+      let raw = '';
+      if (candidate && candidate.provider === 'custom' && candidate.baseUrl && candidate.key) {
+        raw = await callOpenAICompatible(candidate.baseUrl, candidate.key, candidate.model, messages, 16000);
+      } else {
+        const preferred = candidate && AI_MODELS.find(m => m.id === candidate.id && modelAvailable(m));
+        const spec = preferred || AI_MODELS.find(m => m.id === 'glm-4-flash' && modelAvailable(m)) || AI_MODELS.find(modelAvailable);
+        if (!spec) throw new Error('没有可用模型');
+        const maxTokens = Math.max(12000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
+        raw = await callSiteCreateModel(spec, messages, maxTokens);
       }
+      html = parseModelOutput(raw);
     } catch (e) {
       console.error('agent tool generation error:', e.message);
     }
@@ -5539,6 +5547,93 @@ app.delete('/api/create/agent-session', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   await kvDelete(`create_agent_session:${session.username}`);
+  res.json({ success: true });
+});
+
+function genAgentSessionId() {
+  return 'as_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+}
+
+async function getAgentSessionList(username) {
+  const list = await kvGet(`create_agent_sessions:${username}`);
+  return Array.isArray(list) ? list.filter(x => x && x.id).slice(0, 50) : [];
+}
+
+async function saveAgentSessionList(username, list) {
+  await kvPut(`create_agent_sessions:${username}`, list.slice(0, 50), { expirationTtl: 30 * 24 * 3600 });
+}
+
+app.get('/api/create/agent-sessions', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  let list = await getAgentSessionList(session.username);
+  if (!list.length) {
+    const legacy = await kvGet(`create_agent_session:${session.username}`);
+    if (legacy && (legacy.html || (Array.isArray(legacy.messages) && legacy.messages.length))) {
+      const id = genAgentSessionId();
+      const title = String((Array.isArray(legacy.messages) && legacy.messages.find(m => m.role === 'user')?.content) || legacy.title || 'AI 创作对话').slice(0, 40);
+      list = [{ id, title, updatedAt: legacy.updatedAt || Date.now() }];
+      await kvPut(`create_agent_session:${session.username}:${id}`, { ...legacy, id, title }, { expirationTtl: 30 * 24 * 3600 });
+      await saveAgentSessionList(session.username, list);
+    }
+  }
+  res.json({ sessions: list });
+});
+
+app.post('/api/create/agent-sessions', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await getAgentSessionList(session.username);
+  if (list.length >= 50) return res.status(400).json({ error: '最多保留 50 个对话' });
+  const id = genAgentSessionId();
+  const title = String((req.body && req.body.title) || '新对话').replace(/[<>]/g, '').trim().slice(0, 40) || '新对话';
+  const meta = { id, title, updatedAt: Date.now() };
+  await kvPut(`create_agent_session:${session.username}:${id}`, { messages: [], html: '', itemId: '', libraryId: '', model: '', title, updatedAt: Date.now() }, { expirationTtl: 30 * 24 * 3600 });
+  await saveAgentSessionList(session.username, [meta, ...list]);
+  res.json({ success: true, session: meta });
+});
+
+app.get('/api/create/agent-sessions/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (!/^as_[a-z0-9]+$/i.test(req.params.id)) return res.status(400).json({ error: '对话 ID 无效' });
+  const data = await kvGet(`create_agent_session:${session.username}:${req.params.id}`);
+  if (!data) return res.status(404).json({ error: '对话不存在' });
+  res.json(data);
+});
+
+app.put('/api/create/agent-sessions/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (!/^as_[a-z0-9]+$/i.test(req.params.id)) return res.status(400).json({ error: '对话 ID 无效' });
+  const body = req.body || {};
+  const messages = (Array.isArray(body.messages) ? body.messages : []).slice(-30).map(item => ({
+    role: item && item.role === 'user' ? 'user' : 'assistant',
+    content: String((item && item.content) || '').slice(0, 12000),
+  })).filter(item => item.content);
+  const firstUser = messages.find(m => m.role === 'user');
+  const title = String(body.title || (firstUser && firstUser.content) || '新对话').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) || '新对话';
+  const data = {
+    id: req.params.id, messages, html: typeof body.html === 'string' ? body.html.slice(0, 2 * 1024 * 1024) : '',
+    itemId: String(body.itemId || '').slice(0, 80), libraryId: String(body.libraryId || '').slice(0, 80),
+    model: String(body.model || '').slice(0, 120), title, updatedAt: Date.now(),
+  };
+  await kvPut(`create_agent_session:${session.username}:${req.params.id}`, data, { expirationTtl: 30 * 24 * 3600 });
+  const list = await getAgentSessionList(session.username);
+  const idx = list.findIndex(x => x.id === req.params.id);
+  const meta = { id: data.id, title: data.title, updatedAt: data.updatedAt };
+  if (idx >= 0) list[idx] = meta; else list.unshift(meta);
+  await saveAgentSessionList(session.username, list);
+  res.json({ success: true, session: data });
+});
+
+app.delete('/api/create/agent-sessions/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (!/^as_[a-z0-9]+$/i.test(req.params.id)) return res.status(400).json({ error: '对话 ID 无效' });
+  await kvDelete(`create_agent_session:${session.username}:${req.params.id}`);
+  const list = await getAgentSessionList(session.username);
+  await saveAgentSessionList(session.username, list.filter(x => x.id !== req.params.id));
   res.json({ success: true });
 });
 
