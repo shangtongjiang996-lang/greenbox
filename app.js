@@ -6136,7 +6136,9 @@ app.post('/api/chat/stream', async (req, res) => {
     const workspaceCandidates = ownKeyCandidate ? [ownKeyCandidate] : modelCandidates;
     let sseStarted = false;
     let clientGone = false;
-    res.on('close', () => { clientGone = true; });
+    let heartbeatTimer = null;
+    const stopHeartbeat = () => { if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; } };
+    res.on('close', () => { clientGone = true; stopHeartbeat(); });
     const startSse = candidate => {
       if (sseStarted) return;
       sseStarted = true;
@@ -6146,6 +6148,10 @@ app.post('/api/chat/stream', async (req, res) => {
       res.setHeader('X-Accel-Buffering', 'no');
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
       res.write(`data: ${JSON.stringify({ model: candidate.id, modelLabel: candidate.label })}\n\n`);
+      heartbeatTimer = setInterval(() => {
+        if (clientGone) { stopHeartbeat(); return; }
+        try { res.write(': keep-alive\n\n'); } catch (e) { stopHeartbeat(); }
+      }, 10000);
     };
     let agentRun = null;
     if (wantsWorkspace) {
@@ -6208,9 +6214,7 @@ app.post('/api/chat/stream', async (req, res) => {
       const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
     }
-    const fileEvents = (agentDone ? [] : toolEvents).filter(ev => !ev.result?.error && /^workspace_(write|append|replace)$/.test(ev.name || '')).map(ev => ({
-      type: 'file', action: 'edited', project: (ev.args && ev.args.project) || '', path: ev.result?.path || (ev.args && ev.args.path) || '', detail: '已编辑 ' + (ev.result?.path || (ev.args && ev.args.path) || ''), preview: ev.result?.preview || '',
-    }));
+    const fileEvents = [];
     function sendFileEvents() {
       for (const fileEvent of fileEvents) res.write(`data: ${JSON.stringify(fileEvent)}\n\n`);
     }

@@ -418,9 +418,8 @@ function createAgent(deps) {
             if (call.function.name !== 'agent_plan') performed = true;
             events.push({ name: call.function.name, args, result });
             opts.send({ type: 'tool', id: call.id, name: call.function.name, args: brief, detail, ok: !result.error });
-            if (!result.error && /^workspace_(write|append|replace|edit)$/.test(call.function.name)) {
-              opts.send({ type: 'file', action: 'edited', project: result.project || args.project || '', path: result.path || args.path || '', detail: '已编辑 ' + (result.path || args.path || ''), preview: result.preview || '' });
-            }
+            // 工作区写入只保留工具调用记录，避免每一步都生成重复的“已编辑”卡片；
+            // create_tool 会单独发送一次“已生成”作品卡片。
             const forModel = Object.assign({}, result);
             delete forModel.preview;
             msgs.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(forModel).slice(0, MAX_TOOL_MESSAGE_CHARS) });

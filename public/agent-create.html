@@ -33,6 +33,10 @@
   .ac-avatar{width:26px;height:26px;border-radius:50%;background:var(--primary);color:#fff;font-size:.64rem;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0}
   .ac-msg.user .ac-avatar{background:#3b82f6}
   .ac-body{max-width:calc(100% - 36px);min-width:0}
+  .ac-timeline{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .ac-text{background:var(--bg-alt);border:1px solid var(--border);border-radius:12px;padding:9px 11px;font-size:.82rem;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+  .ac-text.placeholder{color:var(--muted)}
+  .ac-timeline .ac-tool,.ac-timeline .ac-file,.ac-timeline .ac-todo{max-width:100%}
   .ac-bubble{background:var(--bg-alt);border:1px solid var(--border);border-radius:12px;padding:9px 11px;font-size:.82rem;line-height:1.65;white-space:pre-wrap;word-break:break-word}
   .ac-msg.user .ac-bubble{background:var(--primary);border-color:var(--primary);color:#fff}
   .ac-tools{display:flex;flex-direction:column;gap:4px;margin-bottom:7px}
@@ -170,9 +174,25 @@
 
   function addMessage(role, text) {
     const row = document.createElement('div'); row.className = 'ac-msg ' + role;
-    row.innerHTML = '<div class="ac-avatar">' + (role === 'user' ? '我' : 'AI') + '</div><div class="ac-body"><div class="ac-bubble">' + esc(text) + '</div><div class="ac-tools"></div></div>';
+    if (role === 'user') {
+      row.innerHTML = '<div class="ac-avatar">我</div><div class="ac-body"><div class="ac-bubble">' + esc(text) + '</div></div>';
+      messagesEl.appendChild(row); scrollIfSticky();
+      return row.querySelector('.ac-bubble');
+    }
+    row.innerHTML = '<div class="ac-avatar">AI</div><div class="ac-body"><div class="ac-timeline"></div></div>';
+    const timeline = row.querySelector('.ac-timeline');
+    if (text) appendTimelineText(timeline, text);
     messagesEl.appendChild(row); scrollIfSticky();
-    return row.querySelector('.ac-bubble');
+    return timeline;
+  }
+  function appendTimelineText(timeline, text) {
+    if (!text) return;
+    let block = timeline.lastElementChild;
+    if (!block || !block.classList.contains('ac-text') || block.classList.contains('placeholder')) {
+      block = document.createElement('div'); block.className = 'ac-text'; timeline.appendChild(block);
+    }
+    block.textContent += text;
+    scrollIfSticky();
   }
   function renderHistory() {
     messagesEl.innerHTML = '';
@@ -182,26 +202,24 @@
     }
     state.messages.forEach(m => addMessage(m.role, m.content));
   }
-  function toolRow(body, id, name, detail, status) {
-    let log = body.querySelector('.ac-tools');
-    if (!log) { log = document.createElement('div'); log.className = 'ac-tools'; body.appendChild(log); }
-    let row = id ? log.querySelector('[data-tool="' + id + '"]') : null;
-    if (!row) { row = document.createElement('div'); row.className = 'ac-tool'; row.dataset.tool = id || ''; log.appendChild(row); }
+  function toolRow(timeline, id, name, detail, status) {
+    let row = id ? timeline.querySelector('[data-tool="' + id + '"]') : null;
+    if (!row) { row = document.createElement('div'); row.className = 'ac-tool'; row.dataset.tool = id || ''; timeline.appendChild(row); }
     row.className = 'ac-tool ' + (status === 'running' ? 'running' : (status === 'failed' ? 'failed' : ''));
     row.innerHTML = '<b>' + esc(name || 'tool') + '</b><span>' + esc(detail || (status === 'running' ? '执行中…' : '完成')) + '</span>';
     scrollIfSticky();
   }
-  function todoRows(body, todos) {
-    let box = body.querySelector('.ac-todo');
-    if (!box) { box = document.createElement('div'); box.className = 'ac-todo'; body.insertBefore(box, body.querySelector('.ac-bubble')); }
+  function todoRows(timeline, todos) {
+    let box = timeline.querySelector('.ac-todo');
+    if (!box) { box = document.createElement('div'); box.className = 'ac-todo'; timeline.appendChild(box); }
     box.innerHTML = (todos || []).map(t => '<div class="ac-todo-item ' + esc(t.status || 'pending') + '">' + esc(t.text || '') + '</div>').join('');
     scrollIfSticky();
   }
-  function fileCard(body, data) {
+  function fileCard(timeline, data) {
     const wrap = document.createElement('details'); wrap.className = 'ac-file';
     const label = data.action === 'created' ? '已生成' : '已编辑';
     wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + label + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
-    body.appendChild(wrap); scrollIfSticky();
+    timeline.appendChild(wrap); scrollIfSticky();
   }
   function renderPreview(html) {
     state.currentHtml = html || '';
@@ -335,8 +353,8 @@
     addMessage('user', text);
     state.messages.push({ role: 'user', content: text });
     schedulePersist();
-    const aiBubble = addMessage('assistant', '');
-    aiBubble.innerHTML = '<span style="color:var(--muted)">正在分析并调用工具…</span>';
+    const timeline = addMessage('assistant', '');
+    timeline.innerHTML = '<div class="ac-text placeholder">正在分析并调用工具…</div>';
     let full = '';
     try {
       const selected = $('acModel').value || state.model;
@@ -360,31 +378,31 @@
         for (const part of parts) {
           const line = part.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
           let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
-          if (data.type === 'tool_start' || data.type === 'tool') { toolRow(aiBubble.parentElement, data.id, data.name, data.type === 'tool_start' ? '执行中…' : data.detail, data.type === 'tool_start' ? 'running' : (data.ok === false ? 'failed' : 'done')); continue; }
-          if (data.type === 'todo') { todoRows(aiBubble.parentElement, data.todos); continue; }
+          if (data.type === 'tool_start' || data.type === 'tool') { if (timeline.querySelector('.ac-text.placeholder')) timeline.querySelector('.ac-text.placeholder').remove(); toolRow(timeline, data.id, data.name, data.type === 'tool_start' ? '执行中…' : data.detail, data.type === 'tool_start' ? 'running' : (data.ok === false ? 'failed' : 'done')); continue; }
+          if (data.type === 'todo') { if (timeline.querySelector('.ac-text.placeholder')) timeline.querySelector('.ac-text.placeholder').remove(); todoRows(timeline, data.todos); continue; }
           if (data.type === 'file') {
-            fileCard(aiBubble.parentElement, data);
+            if (timeline.querySelector('.ac-text.placeholder')) timeline.querySelector('.ac-text.placeholder').remove(); fileCard(timeline, data);
             if (data.project) { state.libraryId = data.project; syncLibrary(); }
             if (data.itemId) loadItem(data.itemId);
             schedulePersist();
             continue;
           }
-          if (data.content) { full += data.content; aiBubble.textContent = full; scrollIfSticky(); }
+          if (data.content) { if (timeline.querySelector('.ac-text.placeholder')) timeline.querySelector('.ac-text.placeholder').remove(); full += data.content; appendTimelineText(timeline, data.content); }
           if (data.type === 'error') throw new Error(data.error || 'Agent 请求失败');
         }
       }
-      if (!full) aiBubble.textContent = 'Agent 已完成修改。';
+      if (!full) appendTimelineText(timeline, 'Agent 已完成修改。');
       state.messages.push({ role: 'assistant', content: full || '已完成修改。' });
       $('acStatus').textContent = '本轮已完成，可以继续要求修改。';
       schedulePersist();
     } catch (e) {
       if (e && e.name === 'AbortError') {
-        aiBubble.textContent = full || '已停止输出';
+        if (!full) appendTimelineText(timeline, '已停止输出');
         $('acStatus').textContent = '已停止输出';
         if (full) state.messages.push({ role: 'assistant', content: full });
         schedulePersist();
       } else {
-        aiBubble.textContent = '执行失败：' + e.message;
+        appendTimelineText(timeline, '执行失败：' + e.message);
         $('acStatus').textContent = e.message;
       }
     } finally {

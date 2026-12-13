@@ -60,7 +60,7 @@ test('多轮：流式 tool_call 分片拼接、写文件、再总结', async () 
   assert.equal(result.ok, true);
   assert.equal(store.files['wp_1:a.html'], '<h1>hi</h1>'); // 单项目时自动选择项目
   const types = sent.map(s => s.type || (s.content ? 'content' : 'x'));
-  assert.deepEqual(types.filter(t => t !== 'x'), ['content', 'tool_start', 'tool', 'file', 'content', 'content']); // 第二轮前有分隔符
+  assert.deepEqual(types.filter(t => t !== 'x'), ['content', 'tool_start', 'tool', 'content', 'content']); // 第二轮前有分隔符；工作区写入不再重复发文件卡片
   assert.match(result.text, /我来创建文件。[\s\S]*已完成。/);
   assert.equal(calls[1].msgs.at(-1).role, 'tool');
   assert.equal(calls.every(c => c.tools), true);
