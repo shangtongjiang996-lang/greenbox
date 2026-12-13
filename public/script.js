@@ -598,7 +598,14 @@ const THEME_ICON = {
           }
         }
         if (invite) showGomokuInvite(invite);
-        else if (major) showMajorNotice(major);
+        else if (major) {
+          if (/^\/(agent-create|create)\.html$/.test(location.pathname)) {
+            showSystemToast(major);
+            addId(sessionStorage, MAJOR_SHOWN, major.id);
+          } else {
+            showMajorNotice(major);
+          }
+        }
       })
       .catch(function () {});
   }
@@ -1302,8 +1309,9 @@ const THEME_ICON = {
   });
 
   var seen = false;
+  var skipCreatorTour = /^\/(agent-create|create)\.html$/.test(location.pathname);
   try { seen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
-  if (!seen) {
+  if (!seen && !skipCreatorTour) {
     setTimeout(function () {
       openSidebar();
       showGuide(0);
