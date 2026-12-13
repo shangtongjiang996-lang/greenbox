@@ -206,10 +206,17 @@ const CSP_POLICY = [
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  if (/^\/(?:tool|usertool)\/[a-zA-Z0-9_-]+/.test(req.path)) {
+    // 工具页设计为可嵌入 NB Lab / 其他站点；主站页面仍保持 SAMEORIGIN
+    res.removeHeader('X-Frame-Options');
+    res.setHeader('Content-Security-Policy', "frame-ancestors *");
+  } else {
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  }
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   res.setHeader(process.env.CSP_ENFORCE === '1' ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only', CSP_POLICY);
+  if (/^\/(?:tool|usertool)\/[a-zA-Z0-9_-]+/.test(req.path)) res.setHeader('Content-Security-Policy', "frame-ancestors *");
   next();
 });
 app.use(cors({
