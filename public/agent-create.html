@@ -20,7 +20,9 @@
   .ac-btn:disabled{opacity:.5;cursor:not-allowed}
   .ac-layout{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:12px;min-height:600px}
   .ac-card{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);min-width:0}
-  .ac-chat{display:flex;flex-direction:column;overflow:hidden}
+  .ac-chat{display:flex;flex-direction:column;overflow:hidden;position:relative}
+  .ac-scroll-bottom{position:absolute;right:14px;bottom:118px;z-index:3;width:30px;height:30px;border-radius:50%;border:1px solid var(--border);background:var(--card-bg);color:var(--text);box-shadow:0 5px 16px rgba(15,23,42,.18);cursor:pointer;display:none;align-items:center;justify-content:center;font-size:16px}
+  .ac-scroll-bottom.show{display:flex}
   .ac-bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px 11px;border-bottom:1px solid var(--border);background:var(--bg-alt)}
   .ac-bar select{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);font:inherit;font-size:.74rem;padding:5px 7px;min-width:0;max-width:230px}
   .ac-badge{font-size:.68rem;color:var(--primary-dark);background:var(--primary-light);border-radius:99px;padding:3px 8px;font-weight:800}
@@ -51,6 +53,8 @@
   .ac-input-wrap textarea{flex:1;min-height:42px;max-height:160px;resize:vertical;border:1px solid var(--border);border-radius:9px;padding:8px 9px;background:var(--bg);color:var(--text);font:inherit;font-size:.8rem;line-height:1.55}
   .ac-send{width:36px;height:36px;border-radius:50%;border:0;background:var(--primary);color:#fff;cursor:pointer;font-size:16px;flex-shrink:0}
   .ac-send:disabled{opacity:.5;cursor:not-allowed}
+  .ac-stop{border:1px solid var(--border);background:var(--card-bg);color:var(--muted);border-radius:8px;padding:8px 9px;font:inherit;font-size:.72rem;font-weight:700;cursor:pointer;flex-shrink:0}
+  .ac-stop:disabled{opacity:.4;cursor:not-allowed}
   .ac-status{font-size:.7rem;color:var(--muted);padding:5px 11px;min-height:20px}
   .ac-preview{display:flex;flex-direction:column;padding:10px;overflow:hidden}
   .ac-preview-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
@@ -80,9 +84,11 @@
         <span id="acModelHint" style="font-size:.68rem;color:var(--muted)">自动保存到创作中心</span>
       </div>
       <div class="ac-messages" id="acMessages"><div class="ac-empty">例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。</div></div>
+      <button class="ac-scroll-bottom" id="acScrollBottom" type="button" title="回到最新输出" aria-label="回到最新输出">↓</button>
       <div class="ac-status" id="acStatus"></div>
       <div class="ac-input-wrap">
         <textarea id="acInput" placeholder="描述要生成或修改的作品… (Enter 发送 / Shift+Enter 换行)"></textarea>
+        <button class="ac-stop" id="acStop" type="button" disabled>停止</button>
         <button class="ac-send" id="acSend" type="button" aria-label="发送">↑</button>
       </div>
     </section>
@@ -102,8 +108,26 @@
   const token = localStorage.getItem('greenbox_token');
   if (!token) { location.href = '/login.html?redirect=/agent-create.html'; return; }
   const $ = id => document.getElementById(id);
-  const state = { messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [] };
+  const state = { messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [], stick: true, abort: null };
   const messagesEl = $('acMessages');
+  function updateScrollArrow() {
+    const btn = $('acScrollBottom'); if (!btn) return;
+    const canScroll = messagesEl.scrollHeight > messagesEl.clientHeight + 20;
+    btn.classList.toggle('show', canScroll && !state.stick);
+  }
+  function scrollIfSticky() {
+    if (state.stick) messagesEl.scrollTop = messagesEl.scrollHeight;
+    updateScrollArrow();
+  }
+  messagesEl.addEventListener('scroll', function () {
+    state.stick = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 70;
+    updateScrollArrow();
+  }, { passive: true });
+  $('acScrollBottom').addEventListener('click', function () {
+    state.stick = true;
+    scrollIfSticky();
+    updateScrollArrow();
+  });
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   async function api(path, opts) {
@@ -118,7 +142,7 @@
   function addMessage(role, text) {
     const row = document.createElement('div'); row.className = 'ac-msg ' + role;
     row.innerHTML = '<div class="ac-avatar">' + (role === 'user' ? '我' : 'AI') + '</div><div class="ac-body"><div class="ac-bubble">' + esc(text) + '</div><div class="ac-tools"></div></div>';
-    messagesEl.appendChild(row); messagesEl.scrollTop = messagesEl.scrollHeight;
+    messagesEl.appendChild(row); scrollIfSticky();
     return row.querySelector('.ac-bubble');
   }
   function toolRow(body, id, name, detail, status) {
@@ -128,7 +152,7 @@
     if (!row) { row = document.createElement('div'); row.className = 'ac-tool'; row.dataset.tool = id || ''; log.appendChild(row); }
     row.className = 'ac-tool ' + (status === 'running' ? 'running' : (status === 'failed' ? 'failed' : ''));
     row.innerHTML = '<b>' + esc(name || 'tool') + '</b><span>' + esc(detail || (status === 'running' ? '执行中…' : '完成')) + '</span>';
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    scrollIfSticky();
   }
   function todoRows(body, todos) {
     let box = body.querySelector('.ac-todo');
@@ -138,7 +162,7 @@
   function fileCard(body, data) {
     const wrap = document.createElement('details'); wrap.className = 'ac-file';
     wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + (data.action === 'created' ? '已生成' : '已编辑') + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
-    body.appendChild(wrap); messagesEl.scrollTop = messagesEl.scrollHeight;
+    body.appendChild(wrap); scrollIfSticky();
   }
   function renderPreview(html) {
     state.currentHtml = html || '';
@@ -167,7 +191,7 @@
   async function send() {
     if (state.busy) return;
     const text = $('acInput').value.trim(); if (!text) return;
-    $('acInput').value = ''; state.busy = true; $('acSend').disabled = true;
+    $('acInput').value = ''; state.busy = true; state.stick = true; $('acSend').disabled = true; $('acStop').disabled = false; state.abort = new AbortController();
     $('acStatus').textContent = 'Agent 正在处理…';
     addMessage('user', text);
     state.messages.push({ role: 'user', content: text });
@@ -181,7 +205,8 @@
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ model: own ? undefined : selected, useOwnKey: own, keyId: own ? selected.slice(4) : undefined, workspaceTools: true, messages: [{ role: 'system', content: system }, ...state.messages.slice(-16)] })
+        body: JSON.stringify({ model: own ? undefined : selected, useOwnKey: own, keyId: own ? selected.slice(4) : undefined, workspaceTools: true, messages: [{ role: 'system', content: system }, ...state.messages.slice(-16)] }),
+        signal: state.abort.signal
       });
       if (!res.ok) { let d = null; try { d = await res.json(); } catch (e) {} throw new Error((d && d.error) || 'Agent 请求失败'); }
       const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
@@ -194,7 +219,7 @@
           if (data.type === 'tool_start' || data.type === 'tool') { toolRow(aiBubble.parentElement, data.id, data.name, data.type === 'tool_start' ? '执行中…' : data.detail, data.type === 'tool_start' ? 'running' : (data.ok === false ? 'failed' : 'done')); continue; }
           if (data.type === 'todo') { todoRows(aiBubble.parentElement, data.todos); continue; }
           if (data.type === 'file') { fileCard(aiBubble.parentElement, data); if (data.itemId) loadItem(data.itemId); continue; }
-          if (data.content) { full += data.content; aiBubble.textContent = full; messagesEl.scrollTop = messagesEl.scrollHeight; }
+          if (data.content) { full += data.content; aiBubble.textContent = full; scrollIfSticky(); }
           if (data.type === 'error') throw new Error(data.error || 'Agent 请求失败');
         }
       }
@@ -202,10 +227,16 @@
       state.messages.push({ role: 'assistant', content: full || '已完成修改。' });
       $('acStatus').textContent = '本轮已完成，可以继续要求修改。';
     } catch (e) {
-      aiBubble.textContent = '执行失败：' + e.message; $('acStatus').textContent = e.message;
-    } finally { state.busy = false; $('acSend').disabled = false; }
+      if (e && e.name === 'AbortError') {
+        aiBubble.textContent = full || '已停止输出';
+        $('acStatus').textContent = '已停止输出';
+      } else {
+        aiBubble.textContent = '执行失败：' + e.message; $('acStatus').textContent = e.message;
+      }
+    } finally { state.busy = false; $('acSend').disabled = false; $('acStop').disabled = true; state.abort = null; updateScrollArrow(); }
   }
   $('acSend').addEventListener('click', send);
+  $('acStop').addEventListener('click', function () { if (state.abort) state.abort.abort(); });
   $('acInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
   $('acModel').addEventListener('change', () => { state.model = $('acModel').value; });
   loadSession(); loadModels();

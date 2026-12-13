@@ -2446,8 +2446,9 @@
           });
 
           clearPreviewTimer();
-          row.remove();
-          appendMsgRow('assistant', finalAnswer, finalThought, currentMessages.length - 1);
+          // 保留流式消息和工具位置，不要整体替换
+          contentEl.innerHTML = renderMarkdown(finalAnswer);
+          attachCodeCopy(contentEl);
 
           await saveCurrentSession();
 
@@ -2456,18 +2457,18 @@
           const aborted = err && (err.name === 'AbortError' || (streamAbort && streamAbort.signal.aborted));
           if (aborted) {
             const partial = String(finalAnswer || fullText || '').trim();
-            row.remove();
             if (partial) {
+              contentEl.innerHTML = renderMarkdown(partial);
+              attachCodeCopy(contentEl);
               currentMessages.push({
                 role: 'assistant',
                 content: partial,
                 thought: finalThought || undefined,
                 time: Date.now(),
               });
-              appendMsgRow('assistant', partial, finalThought, currentMessages.length - 1);
               await saveCurrentSession();
             } else {
-              appendMsgRow('assistant', '已停止输出', null, -1);
+              contentEl.innerHTML = '<span style="color:var(--ai-muted);">已停止输出</span>';
             }
           } else {
             console.error('Send error:', err);
