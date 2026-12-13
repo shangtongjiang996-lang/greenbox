@@ -230,7 +230,7 @@
   const state = {
     messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [],
     stick: true, abort: null, libraryId: '', libraries: [], pendingText: '', skipLibraryPrompt: false,
-    persistTimer: null, sessionId: '', sessions: [],
+    persistTimer: null, sessionId: '', sessions: [], previewUrl: '',
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -324,12 +324,15 @@
   }
   function renderPreview(html) {
     state.currentHtml = html || '';
-    if (!html) { $('acFrame').style.display = 'none'; $('acEmpty').style.display = 'flex'; $('acPreviewState').textContent = '等待作品'; return; }
+    if (state.previewUrl) { try { URL.revokeObjectURL(state.previewUrl); } catch (e) {} state.previewUrl = ''; }
+    if (!html) { $('acFrame').style.display = 'none'; $('acFrame').removeAttribute('src'); $('acEmpty').style.display = 'flex'; $('acPreviewState').textContent = '等待作品'; return; }
     const problem = previewProblem(html);
     if (problem) {
-      $('acFrame').style.display = 'none'; $('acEmpty').style.display = 'flex'; $('acEmpty').textContent = problem; $('acPreviewState').textContent = '内容不完整'; return;
+      $('acFrame').style.display = 'none'; $('acFrame').removeAttribute('src'); $('acEmpty').style.display = 'flex'; $('acEmpty').textContent = problem; $('acPreviewState').textContent = '内容不完整'; return;
     }
-    $('acEmpty').style.display = 'none'; $('acFrame').style.display = 'block'; $('acFrame').srcdoc = previewHtmlWithStorage(html); $('acPreviewState').textContent = '已更新';
+    const blob = new Blob([previewHtmlWithStorage(html)], { type: 'text/html' });
+    state.previewUrl = URL.createObjectURL(blob);
+    $('acEmpty').style.display = 'none'; $('acFrame').style.display = 'block'; $('acFrame').removeAttribute('srcdoc'); $('acFrame').src = state.previewUrl; $('acPreviewState').textContent = '已更新';
   }
   async function loadItem(id) {
     try {

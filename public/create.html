@@ -301,6 +301,7 @@
   const token = localStorage.getItem('greenbox_token');
   const $ = (id) => document.getElementById(id);
   let currentHtml = '';
+  let currentPreviewUrl = '';
   let currentItemId = null;
   let currentLibraryId = null;
   let currentLibraries = [];
@@ -361,6 +362,8 @@
     const frame = $('createFrame');
     if (!html) {
       frame.style.display = 'none';
+      frame.removeAttribute('src');
+      if (currentPreviewUrl) { try { URL.revokeObjectURL(currentPreviewUrl); } catch (e) {} currentPreviewUrl = ''; }
       $('previewEmpty').style.display = 'flex';
       $('nameField').style.display = 'none';
       $('openPreviewBtn').disabled = true; $('editHtmlBtn').disabled = true; $('saveItemBtn').disabled = true; $('publishBtn').disabled = true; $('reworkBtn').disabled = true;
@@ -372,12 +375,17 @@
     const problem = previewProblem(html);
     if (problem) {
       frame.style.display = 'none';
+      frame.removeAttribute('src');
       $('previewEmpty').style.display = 'flex';
       $('previewEmpty').textContent = problem;
       $('openPreviewBtn').disabled = true; $('editHtmlBtn').disabled = true; $('saveItemBtn').disabled = true; $('publishBtn').disabled = true; $('reworkBtn').disabled = false;
       return;
     }
-    frame.srcdoc = previewHtmlWithStorage(html);
+    if (currentPreviewUrl) { try { URL.revokeObjectURL(currentPreviewUrl); } catch (e) {} }
+    const blob = new Blob([previewHtmlWithStorage(html)], { type: 'text/html' });
+    currentPreviewUrl = URL.createObjectURL(blob);
+    frame.removeAttribute('srcdoc');
+    frame.src = currentPreviewUrl;
     $('openPreviewBtn').disabled = false; $('editHtmlBtn').disabled = false; $('saveItemBtn').disabled = false; $('publishBtn').disabled = false; $('reworkBtn').disabled = false;
   }
   function showName(title) {
