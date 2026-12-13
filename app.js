@@ -6185,7 +6185,7 @@ app.post('/api/chat/stream', async (req, res) => {
       });
     }
     const modelCandidates = explicitModel
-      ? (modelAvailable(primaryModel) ? [primaryModel] : [])
+      ? (modelAvailable(primaryModel) ? [primaryModel, ...chatFallbackModels(primaryModel)] : chatFallbackModels(primaryModel))
       : chatFallbackModels(primaryModel);
     if (!modelCandidates.length) {
       return res.status(503).json({ error: 'AI 服务暂未配置，请联系管理员' });
