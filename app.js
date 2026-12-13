@@ -5072,6 +5072,15 @@ async function getCreateLibrary(username, id) {
   return list.find(x => x && x.id === id) || null;
 }
 
+function looksUsableToolHtml(html) {
+  const text = String(html || '');
+  if (!text.trim()) return false;
+  if (/(?:\/\*\s*\.\.\.\s*truncated|<!--\s*.*truncated|truncated for brevity|TODO:|PLACEHOLDER)/i.test(text)) return false;
+  if (/<html[\s>]/i.test(text) && !/<\/html>/i.test(text)) return false;
+  if (/<canvas/i.test(text) && /THREE\./.test(text) && !/THREE\s*=/.test(text)) return false;
+  return true;
+}
+
 async function createToolFromAgent(username, args, ctx) {
   args = args && typeof args === 'object' ? args : {};
   const title = String(args.title || '').replace(/[<>]/g, '').trim().slice(0, 80);
@@ -5079,7 +5088,7 @@ async function createToolFromAgent(username, args, ctx) {
   const kind = args.kind === 'game' ? 'game' : 'tool';
   const description = String(args.description || '').replace(/[<>]/g, '').trim().slice(0, 200);
   const userPrompt = String(args.prompt || args.description || '').trim().slice(0, 4000);
-  const generationPrompt = userPrompt ? (userPrompt + '\n\n这是最终交付，不是演示或骨架。必须输出完整可运行的单文件 HTML，所有按钮和交互都要真实工作，不能有 TODO、占位文本、未绑定事件或空函数；界面要完整美观，适配手机和桌面。') : '';
+  const generationPrompt = userPrompt ? (userPrompt + '\n\n这是最终交付，不是演示或骨架。必须输出完整可运行的单文件 HTML，所有按钮和交互都要真实工作，不能有 TODO、占位文本、未绑定事件或空函数；界面要完整美观，适配手机和桌面。不要内联 three.js 等大型第三方库，也不要输出 truncated/省略占位；需要 3D 或动画时优先用原生 Canvas/WebGL/CSS 实现。') : '';
   if (generationPrompt && (!html.trim() || html.length < 500)) {
     const candidate = ctx && ctx.candidate;
     try {
@@ -5102,7 +5111,7 @@ async function createToolFromAgent(username, args, ctx) {
         try {
           const maxTokens = Math.max(12000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
           const text = await callSiteCreateModel(spec, messages, maxTokens);
-          if (text && String(text).trim().length > 500) { raw = text; break; }
+          if (text && String(text).trim().length > 500 && looksUsableToolHtml(text)) { raw = text; break; }
         } catch (e) { console.error('agent tool generation model error:', spec.id, e.message); }
       }
       html = parseModelOutput(raw);
@@ -5112,6 +5121,7 @@ async function createToolFromAgent(username, args, ctx) {
   }
   if (!title) return { error: '作品标题不能为空' };
   if (!html.trim()) return { error: 'HTML 内容为空' };
+  if (generationPrompt && !looksUsableToolHtml(html)) return { error: '生成的作品内容不完整（检测到截断或占位内容），请重试' };
   if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { error: 'HTML 不能超过 2MB' };
   let library = null;
   if (args.libraryId) library = await getCreateLibrary(username, String(args.libraryId));
