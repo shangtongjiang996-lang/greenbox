@@ -1574,8 +1574,10 @@ async function executeWorkspaceTool(username, isAdmin, call) {
   if (name === 'workspace_append' || name === 'workspace_replace') {
     const old = space.files[`${projectId}:${args.path}`] || '';
     let content;
-    if (name === 'workspace_append') content = old + String(args.content || '');
-    else {
+    if (name === 'workspace_append') {
+      if (!String(args.content || '').trim()) return { error: '追加内容为空' };
+      content = old + String(args.content || '');
+    } else {
       const find = String(args.find || '');
       if (!find) return { error: '要替换的文本不能为空' };
       content = old.split(find).join(String(args.replace || ''));
@@ -1592,6 +1594,7 @@ async function executeWorkspaceTool(username, isAdmin, call) {
   }
   if (name === 'workspace_write') {
     const content = String(args.content || '');
+    if (!content.trim()) return { error: '写入内容为空，请生成完整内容后再保存' };
     if (content.length > WORKSPACE_FILE_LIMIT) return { error: '文件不能超过 200KB' };
     if (!isAdmin) {
       const usage = await workspaceUsage(username);
@@ -5489,6 +5492,41 @@ app.delete('/api/create/session', async (req, res) => {
   res.json({ success: true });
 });
 
+app.get('/api/create/agent-session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  res.json((await kvGet(`create_agent_session:${session.username}`)) || null);
+});
+
+app.put('/api/create/agent-session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const body = req.body || {};
+  const messages = (Array.isArray(body.messages) ? body.messages : []).slice(-30).map(item => ({
+    role: item && item.role === 'user' ? 'user' : 'assistant',
+    content: String((item && item.content) || '').slice(0, 12000),
+  })).filter(item => item.content);
+  const html = typeof body.html === 'string' ? body.html.slice(0, 2 * 1024 * 1024) : '';
+  const data = {
+    messages,
+    html,
+    itemId: String(body.itemId || '').slice(0, 80),
+    libraryId: String(body.libraryId || '').slice(0, 80),
+    model: String(body.model || '').slice(0, 120),
+    title: String(body.title || '').replace(/[<>]/g, '').trim().slice(0, 80),
+    updatedAt: Date.now(),
+  };
+  await kvPut(`create_agent_session:${session.username}`, data, { expirationTtl: 30 * 24 * 3600 });
+  res.json({ success: true, session: data });
+});
+
+app.delete('/api/create/agent-session', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  await kvDelete(`create_agent_session:${session.username}`);
+  res.json({ success: true });
+});
+
 app.post('/api/create/stream', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
@@ -6099,6 +6137,7 @@ app.post('/api/chat/stream', async (req, res) => {
       // 优先走真正的 agent 循环（流式、多轮、实时工具事件）；模型不支持工具调用时回退到 XML 协议
       agentRun = await agentLoop.run({
         username, isAdmin, candidates: workspaceCandidates, messages, cfg,
+        libraryId: String(body.libraryId || '').slice(0, 80),
         send: obj => { if (!clientGone) res.write(`data: ${JSON.stringify(obj)}\n\n`); },
         begin: startSse,
         isAborted: () => clientGone,

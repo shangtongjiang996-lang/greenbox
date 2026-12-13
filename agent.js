@@ -121,6 +121,7 @@ function createAgent(deps) {
 
     if (name === 'create_tool') {
       if (!deps.createTool) return { error: '当前环境未启用创作中心工具' };
+      if (!args.libraryId && ctx.libraryId) args.libraryId = ctx.libraryId;
       const result = await deps.createTool(ctx, args);
       if (result && !result.error) {
         ctx.send({ type: 'file', action: 'created', project: result.libraryId || '', path: result.title || '新作品', itemId: result.itemId || '', detail: '已生成 ' + (result.title || '新作品'), preview: String(args.html || '').slice(0, 8000) });
@@ -347,7 +348,7 @@ function createAgent(deps) {
     const maxRounds = opts.isAdmin ? 16 : 10;
     let lastError = '';
     for (const candidate of opts.candidates) {
-      const ctx = { username: opts.username, isAdmin: opts.isAdmin, send: opts.send, begin: opts.begin, hasText: false, needSep: false };
+      const ctx = { username: opts.username, isAdmin: opts.isAdmin, libraryId: opts.libraryId || '', send: opts.send, begin: opts.begin, hasText: false, needSep: false };
       const msgs = opts.messages.slice();
       const hasSystem = msgs[0] && msgs[0].role === 'system';
       if (hasSystem) msgs[0] = { role: 'system', content: msgs[0].content + '\n\n' + AGENT_SYSTEM_PROMPT };

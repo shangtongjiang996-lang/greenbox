@@ -63,6 +63,17 @@
   .ac-preview-empty{display:flex;align-items:center;justify-content:center;flex:1;min-height:430px;border:1px dashed var(--border);border-radius:10px;color:var(--muted);font-size:.8rem;text-align:center;padding:1rem}
   .ac-preview-note{font-size:.7rem;color:var(--muted);line-height:1.6;margin-top:7px}
   @media(max-width:900px){.ac-layout{grid-template-columns:1fr}.ac-messages{max-height:50vh}.ac-frame,.ac-preview-empty{min-height:300px}.ac-body{max-width:calc(100% - 36px)}}
+
+  .ac-lib-select{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);font:inherit;font-size:.72rem;padding:5px 7px;max-width:150px}
+  .ac-mini{border:1px solid var(--border);background:var(--card-bg);color:var(--muted);border-radius:7px;padding:5px 7px;font:inherit;font-size:.68rem;font-weight:700;cursor:pointer}
+  .ac-mini:hover{color:var(--text);border-color:var(--primary)}
+  .ac-send.stopping{background:#dc2626}
+  .ac-modal{position:fixed;inset:0;z-index:200;background:rgba(15,23,42,.5);display:none;align-items:center;justify-content:center;padding:16px}
+  .ac-modal.show{display:flex}
+  .ac-modal-card{width:min(430px,100%);background:var(--card-bg);border:1px solid var(--border);border-radius:15px;padding:18px;box-shadow:0 24px 70px rgba(0,0,0,.25)}
+  .ac-modal-card h3{margin:0 0 7px;font-size:1rem}.ac-modal-card p{margin:0 0 10px;color:var(--muted);font-size:.78rem;line-height:1.65}
+  .ac-modal-card select{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;font-size:.8rem}
+  .ac-modal-actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
 </style>
 </head>
 <body>
@@ -81,6 +92,11 @@
       <div class="ac-bar">
         <span class="ac-badge">Agent 模式已开启</span>
         <select id="acModel" aria-label="选择模型"></select>
+        <select id="acLibrary" class="ac-lib-select" aria-label="保存到作品库"><option value="">选择作品库</option></select>
+        <button class="ac-mini" id="acNewLib" type="button">新建库</button>
+        <button class="ac-mini" id="acNewChat" type="button">新对话</button>
+        <button class="ac-mini" id="acDownload" type="button">下载 HTML</button>
+        <button class="ac-mini" id="acFullscreen" type="button">全屏预览</button>
         <span id="acModelHint" style="font-size:.68rem;color:var(--muted)">自动保存到创作中心</span>
       </div>
       <div class="ac-messages" id="acMessages"><div class="ac-empty">例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。</div></div>
@@ -88,18 +104,29 @@
       <div class="ac-status" id="acStatus"></div>
       <div class="ac-input-wrap">
         <textarea id="acInput" placeholder="描述要生成或修改的作品… (Enter 发送 / Shift+Enter 换行)"></textarea>
-        <button class="ac-stop" id="acStop" type="button" disabled>停止</button>
         <button class="ac-send" id="acSend" type="button" aria-label="发送">↑</button>
       </div>
     </section>
     <section class="ac-card ac-preview">
       <div class="ac-preview-top"><h2>实时预览</h2><span class="ac-badge" id="acPreviewState">等待作品</span></div>
       <div class="ac-preview-empty" id="acEmpty">Agent 生成后会在这里显示预览</div>
-      <iframe id="acFrame" class="ac-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" style="display:none;" title="Agent 作品预览"></iframe>
+      <iframe id="acFrame" class="ac-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allowfullscreen" allow="fullscreen" style="display:none;" title="Agent 作品预览"></iframe>
       <div class="ac-preview-note">作品会保存到创作中心的“AI 工作区”作品库。你可以回到普通创作中心继续保存或发布。</div>
     </section>
   </div>
 </main>
+<div class="ac-modal" id="acLibModal" role="dialog" aria-modal="true" aria-label="选择作品库">
+  <div class="ac-modal-card">
+    <h3>保存到哪个作品库？</h3>
+    <p>Agent 生成的工具会保存到你选择的作品库，之后可以在创作中心继续编辑或发布。</p>
+    <select id="acLibPick"></select>
+    <div class="ac-modal-actions">
+      <button class="ac-mini" id="acLibCancel" type="button">取消</button>
+      <button class="ac-mini" id="acLibAuto" type="button">让 AI 自动选择</button>
+      <button class="ac-btn primary" id="acLibConfirm" type="button">继续生成</button>
+    </div>
+  </div>
+</div>
 <script src="/script.js"></script>
 <script src="/dialog.js"></script>
 <script>
@@ -108,12 +135,26 @@
   const token = localStorage.getItem('greenbox_token');
   if (!token) { location.href = '/login.html?redirect=/agent-create.html'; return; }
   const $ = id => document.getElementById(id);
-  const state = { messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [], stick: true, abort: null };
   const messagesEl = $('acMessages');
+  const state = {
+    messages: [], currentHtml: '', currentItemId: null, busy: false, model: '', ownKeys: [],
+    stick: true, abort: null, libraryId: '', libraries: [], pendingText: '', skipLibraryPrompt: false,
+    persistTimer: null,
+  };
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  async function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {}, { Authorization: 'Bearer ' + token });
+    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
+    const r = await fetch(path, opts);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || '请求失败');
+    return d;
+  }
   function updateScrollArrow() {
     const btn = $('acScrollBottom'); if (!btn) return;
-    const canScroll = messagesEl.scrollHeight > messagesEl.clientHeight + 20;
-    btn.classList.toggle('show', canScroll && !state.stick);
+    btn.classList.toggle('show', messagesEl.scrollHeight > messagesEl.clientHeight + 20 && !state.stick);
   }
   function scrollIfSticky() {
     if (state.stick) messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -124,26 +165,22 @@
     updateScrollArrow();
   }, { passive: true });
   $('acScrollBottom').addEventListener('click', function () {
-    state.stick = true;
-    scrollIfSticky();
-    updateScrollArrow();
+    state.stick = true; messagesEl.scrollTop = messagesEl.scrollHeight; updateScrollArrow();
   });
 
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-  async function api(path, opts) {
-    opts = opts || {};
-    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {}, { Authorization: 'Bearer ' + token });
-    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
-    const r = await fetch(path, opts);
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || '请求失败');
-    return d;
-  }
   function addMessage(role, text) {
     const row = document.createElement('div'); row.className = 'ac-msg ' + role;
     row.innerHTML = '<div class="ac-avatar">' + (role === 'user' ? '我' : 'AI') + '</div><div class="ac-body"><div class="ac-bubble">' + esc(text) + '</div><div class="ac-tools"></div></div>';
     messagesEl.appendChild(row); scrollIfSticky();
     return row.querySelector('.ac-bubble');
+  }
+  function renderHistory() {
+    messagesEl.innerHTML = '';
+    if (!state.messages.length) {
+      const empty = document.createElement('div'); empty.className = 'ac-empty'; empty.textContent = '例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。';
+      messagesEl.appendChild(empty); return;
+    }
+    state.messages.forEach(m => addMessage(m.role, m.content));
   }
   function toolRow(body, id, name, detail, status) {
     let log = body.querySelector('.ac-tools');
@@ -158,10 +195,12 @@
     let box = body.querySelector('.ac-todo');
     if (!box) { box = document.createElement('div'); box.className = 'ac-todo'; body.insertBefore(box, body.querySelector('.ac-bubble')); }
     box.innerHTML = (todos || []).map(t => '<div class="ac-todo-item ' + esc(t.status || 'pending') + '">' + esc(t.text || '') + '</div>').join('');
+    scrollIfSticky();
   }
   function fileCard(body, data) {
     const wrap = document.createElement('details'); wrap.className = 'ac-file';
-    wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + (data.action === 'created' ? '已生成' : '已编辑') + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
+    const label = data.action === 'created' ? '已生成' : '已编辑';
+    wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + label + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
     body.appendChild(wrap); scrollIfSticky();
   }
   function renderPreview(html) {
@@ -172,11 +211,35 @@
   async function loadItem(id) {
     try {
       const d = await api('/api/create/items/' + encodeURIComponent(id));
-      if (d && d.item) { state.currentItemId = d.item.id; renderPreview(d.item.html || ''); }
+      if (d && d.item) {
+        state.currentItemId = d.item.id;
+        state.currentHtml = d.item.html || '';
+        state.libraryId = d.item.libraryId || state.libraryId;
+        syncLibrary();
+        renderPreview(state.currentHtml);
+        $('acStatus').textContent = '已打开作品：' + (d.item.title || '未命名作品');
+        schedulePersist();
+      }
     } catch (e) {}
   }
-  async function loadSession() {
-    try { const d = await api('/api/create/session'); if (d && d.html) renderPreview(d.html); } catch (e) {}
+
+  function syncLibrary() {
+    const sel = $('acLibrary'); if (!sel) return;
+    sel.value = state.libraryId || '';
+  }
+  function fillLibraryOptions() {
+    const sel = $('acLibrary'); const pick = $('acLibPick');
+    const opts = state.libraries.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name || '未命名作品库') + '</option>').join('');
+    if (sel) sel.innerHTML = '<option value="">选择作品库</option>' + opts;
+    if (pick) pick.innerHTML = opts + '<option value="__auto__">AI 自动选择 / 新建 AI 工作区</option>';
+  }
+  async function loadLibraries() {
+    try {
+      const list = await api('/api/create/libraries');
+      state.libraries = Array.isArray(list) ? list : [];
+      fillLibraryOptions();
+      syncLibrary();
+    } catch (e) {}
   }
   async function loadModels() {
     try {
@@ -185,16 +248,93 @@
       const sel = $('acModel');
       sel.innerHTML = models.filter(m => m.available !== false).map(m => '<option value="' + esc(m.id) + '"' + (m.id === d.model ? ' selected' : '') + '>' + esc(m.label || m.id) + '</option>').join('');
       state.model = sel.value || '';
-      try { const keys = await api('/api/create/key'); state.ownKeys = keys.keys || []; if (state.ownKeys.length) { const g = document.createElement('optgroup'); g.label = '自定义 Key'; state.ownKeys.forEach(k => { const o = document.createElement('option'); o.value = 'own:' + k.id; o.textContent = (k.label || k.model) + ' · 自定义 Key'; g.appendChild(o); }); sel.appendChild(g); } } catch (e) {}
+      try {
+        const keys = await api('/api/create/key'); state.ownKeys = keys.keys || [];
+        if (state.ownKeys.length) {
+          const g = document.createElement('optgroup'); g.label = '自定义 Key';
+          state.ownKeys.forEach(k => { const o = document.createElement('option'); o.value = 'own:' + k.id; o.textContent = (k.label || k.model) + ' · 自定义 Key'; g.appendChild(o); });
+          sel.appendChild(g);
+        }
+      } catch (e) {}
     } catch (e) {}
   }
-  async function send() {
-    if (state.busy) return;
-    const text = $('acInput').value.trim(); if (!text) return;
-    $('acInput').value = ''; state.busy = true; state.stick = true; $('acSend').disabled = true; $('acStop').disabled = false; state.abort = new AbortController();
+
+  async function saveAgentSession() {
+    try {
+      await api('/api/create/agent-session', { method: 'PUT', body: {
+        messages: state.messages.slice(-30), html: state.currentHtml, itemId: state.currentItemId, libraryId: state.libraryId, model: state.model, title: '',
+      } });
+    } catch (e) {}
+  }
+  function schedulePersist() {
+    if (state.persistTimer) clearTimeout(state.persistTimer);
+    state.persistTimer = setTimeout(() => { state.persistTimer = null; saveAgentSession(); }, 400);
+  }
+  async function loadAgentSession() {
+    try {
+      const d = await api('/api/create/agent-session');
+      if (!d) return false;
+      state.messages = Array.isArray(d.messages) ? d.messages : [];
+      state.currentHtml = d.html || '';
+      state.currentItemId = d.itemId || null;
+      state.libraryId = d.libraryId || '';
+      state.model = d.model || state.model;
+      syncLibrary();
+      if (state.model) { try { $('acModel').value = state.model; } catch (e) {} }
+      if (state.currentHtml) renderPreview(state.currentHtml);
+      renderHistory();
+      if (state.messages.length) $('acStatus').textContent = '已恢复上次对话，可以继续修改。';
+      return true;
+    } catch (e) { return false; }
+  }
+  async function loadSession() {
+    try {
+      const d = await api('/api/create/session');
+      if (d && d.html) {
+        renderPreview(d.html);
+        $('acStatus').textContent = '已恢复上次作品预览。';
+      }
+    } catch (e) {}
+  }
+
+  function openLibraryModal() {
+    fillLibraryOptions();
+    const pick = $('acLibPick');
+    if (state.libraryId) pick.value = state.libraryId;
+    $('acLibModal').classList.add('show');
+  }
+  function closeLibraryModal() { $('acLibModal').classList.remove('show'); }
+  async function confirmLibrary() {
+    const v = $('acLibPick').value;
+    state.libraryId = v === '__auto__' ? '' : v;
+    state.skipLibraryPrompt = true;
+    syncLibrary();
+    closeLibraryModal();
+    schedulePersist();
+    const text = state.pendingText; state.pendingText = '';
+    if (text) doSend(text);
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    const btn = $('acSend');
+    btn.classList.toggle('stopping', busy);
+    btn.textContent = busy ? '■' : '↑';
+    btn.title = busy ? '停止输出' : '发送';
+    btn.setAttribute('aria-label', busy ? '停止输出' : '发送');
+    $('acStop')?.setAttribute('disabled', 'disabled');
+  }
+
+  async function doSend(text) {
+    text = String(text || '').trim(); if (!text || state.busy) return;
+    $('acInput').value = '';
+    state.stick = true;
+    state.abort = new AbortController();
+    setBusy(true);
     $('acStatus').textContent = 'Agent 正在处理…';
     addMessage('user', text);
     state.messages.push({ role: 'user', content: text });
+    schedulePersist();
     const aiBubble = addMessage('assistant', '');
     aiBubble.innerHTML = '<span style="color:var(--muted)">正在分析并调用工具…</span>';
     let full = '';
@@ -205,8 +345,12 @@
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ model: own ? undefined : selected, useOwnKey: own, keyId: own ? selected.slice(4) : undefined, workspaceTools: true, messages: [{ role: 'system', content: system }, ...state.messages.slice(-16)] }),
-        signal: state.abort.signal
+        body: JSON.stringify({
+          model: own ? undefined : selected, useOwnKey: own, keyId: own ? selected.slice(4) : undefined,
+          workspaceTools: true, libraryId: state.libraryId || undefined,
+          messages: [{ role: 'system', content: system }, ...state.messages.slice(-16)],
+        }),
+        signal: state.abort.signal,
       });
       if (!res.ok) { let d = null; try { d = await res.json(); } catch (e) {} throw new Error((d && d.error) || 'Agent 请求失败'); }
       const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
@@ -218,7 +362,13 @@
           let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
           if (data.type === 'tool_start' || data.type === 'tool') { toolRow(aiBubble.parentElement, data.id, data.name, data.type === 'tool_start' ? '执行中…' : data.detail, data.type === 'tool_start' ? 'running' : (data.ok === false ? 'failed' : 'done')); continue; }
           if (data.type === 'todo') { todoRows(aiBubble.parentElement, data.todos); continue; }
-          if (data.type === 'file') { fileCard(aiBubble.parentElement, data); if (data.itemId) loadItem(data.itemId); continue; }
+          if (data.type === 'file') {
+            fileCard(aiBubble.parentElement, data);
+            if (data.project) { state.libraryId = data.project; syncLibrary(); }
+            if (data.itemId) loadItem(data.itemId);
+            schedulePersist();
+            continue;
+          }
           if (data.content) { full += data.content; aiBubble.textContent = full; scrollIfSticky(); }
           if (data.type === 'error') throw new Error(data.error || 'Agent 请求失败');
         }
@@ -226,21 +376,74 @@
       if (!full) aiBubble.textContent = 'Agent 已完成修改。';
       state.messages.push({ role: 'assistant', content: full || '已完成修改。' });
       $('acStatus').textContent = '本轮已完成，可以继续要求修改。';
+      schedulePersist();
     } catch (e) {
       if (e && e.name === 'AbortError') {
         aiBubble.textContent = full || '已停止输出';
         $('acStatus').textContent = '已停止输出';
+        if (full) state.messages.push({ role: 'assistant', content: full });
+        schedulePersist();
       } else {
-        aiBubble.textContent = '执行失败：' + e.message; $('acStatus').textContent = e.message;
+        aiBubble.textContent = '执行失败：' + e.message;
+        $('acStatus').textContent = e.message;
       }
-    } finally { state.busy = false; $('acSend').disabled = false; $('acStop').disabled = true; state.abort = null; updateScrollArrow(); }
+    } finally {
+      setBusy(false); state.abort = null; updateScrollArrow();
+    }
   }
-  $('acSend').addEventListener('click', send);
-  $('acStop').addEventListener('click', function () { if (state.abort) state.abort.abort(); });
-  $('acInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-  $('acModel').addEventListener('change', () => { state.model = $('acModel').value; });
-  loadSession(); loadModels();
-})();
-</script>
+
+  function requestSend() {
+    if (state.busy) { if (state.abort) state.abort.abort(); return; }
+    const text = $('acInput').value.trim(); if (!text) return;
+    if (!state.libraryId && !state.skipLibraryPrompt) {
+      state.pendingText = text;
+      openLibraryModal();
+      return;
+    }
+    doSend(text);
+  }
+
+  $('acSend').addEventListener('click', requestSend);
+  $('acInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); requestSend(); } });
+  $('acModel').addEventListener('change', () => { state.model = $('acModel').value; schedulePersist(); });
+  $('acLibrary').addEventListener('change', () => { state.libraryId = $('acLibrary').value; state.skipLibraryPrompt = true; schedulePersist(); });
+  $('acLibConfirm').addEventListener('click', confirmLibrary);
+  $('acLibAuto').addEventListener('click', function () { $('acLibPick').value = '__auto__'; confirmLibrary(); });
+  $('acLibCancel').addEventListener('click', function () { closeLibraryModal(); state.pendingText = ''; });
+  $('acNewLib').addEventListener('click', async function () {
+    try {
+      if (typeof gbPrompt !== 'function') return;
+      const name = await gbPrompt('输入新作品库名称', '我的作品库');
+      if (!name || !name.trim()) return;
+      const d = await api('/api/create/libraries', { method: 'POST', body: { name: name.trim(), privacy: 'private' } });
+      await loadLibraries();
+      state.libraryId = d.library.id; state.skipLibraryPrompt = true; syncLibrary(); schedulePersist();
+      if (typeof gbAlert === 'function') gbAlert('作品库已创建');
+    } catch (e) { if (typeof gbAlert === 'function') gbAlert('创建失败：' + e.message); }
+  });
+  $('acNewChat').addEventListener('click', async function () {
+    if (typeof gbConfirm === 'function' && !(await gbConfirm('开始一个新对话？当前对话仍会保留在历史记录中。'))) return;
+    state.messages = []; state.currentHtml = ''; state.currentItemId = null; state.pendingText = '';
+    renderHistory(); renderPreview('');
+    try { await api('/api/create/agent-session', { method: 'DELETE' }); } catch (e) {}
+    $('acStatus').textContent = '新对话已开始。';
+  });
+  $('acDownload').addEventListener('click', function () {
+    if (!state.currentHtml) return;
+    const blob = new Blob([state.currentHtml], { type: 'text/html' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'greenbox-agent.html'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  });
+  $('acFullscreen').addEventListener('click', function () {
+    const frame = $('acFrame'); if (frame && frame.requestFullscreen) frame.requestFullscreen().catch(() => {});
+  });
+
+  (async function init() {
+    await loadLibraries();
+    await loadModels();
+    const restored = await loadAgentSession();
+    if (!restored) await loadSession();
+  })();
+})();</script>
 </body>
 </html>
