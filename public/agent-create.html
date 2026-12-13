@@ -22,7 +22,7 @@
   .ac-chat,.ac-preview{height:calc(100vh - 215px);min-height:540px}
   .ac-mobile-tabs{display:none}
   .ac-sidebar-backdrop{display:none}
-  .ac-sidebar{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);padding:10px;display:flex;flex-direction:column;min-width:0}
+  .ac-sidebar{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);padding:10px;display:flex;flex-direction:column;min-width:0;height:calc(100vh - 215px);min-height:540px}
   .ac-side-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px 8px;border-bottom:1px solid var(--border);margin-bottom:8px;font-size:.82rem;font-weight:800}
   .ac-sessions{display:flex;flex-direction:column;gap:4px;overflow:auto;min-height:0}
   .ac-session-item{padding:9px 8px;font-size:.75rem;min-height:38px}
@@ -86,12 +86,13 @@
     .ac-head{align-items:flex-start;margin-bottom:8px}
     .ac-head h1{font-size:1.2rem}
     .ac-head p{font-size:.75rem;line-height:1.55;margin-top:2px}
-    .ac-head-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%}
-    .ac-head-actions .ac-btn{min-height:38px;font-size:.74rem;padding:6px 8px}
+    .ac-head-actions{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;width:100%;padding-bottom:2px;scrollbar-width:none}
+    .ac-head-actions::-webkit-scrollbar{display:none}
+    .ac-head-actions .ac-btn{min-height:36px;font-size:.72rem;padding:6px 10px;flex:0 0 auto}
     .ac-head-actions .ac-sidebar-toggle{display:inline-flex}
     .ac-layout{display:block;min-height:0}
     .ac-sidebar{display:none}
-    .ac-sidebar.show{display:flex;position:fixed;z-index:190;left:0;top:0;bottom:0;width:min(280px,82vw);border-radius:0 16px 16px 0;box-shadow:0 20px 60px rgba(0,0,0,.3);padding:calc(14px + env(safe-area-inset-top)) 12px 14px}
+    .ac-sidebar.show{display:flex;position:fixed;z-index:190;left:0;top:0;bottom:0;width:min(280px,82vw);height:auto;min-height:0;border-radius:0 16px 16px 0;box-shadow:0 20px 60px rgba(0,0,0,.3);padding:calc(14px + env(safe-area-inset-top)) 12px 14px}
     .ac-sidebar-backdrop.show{display:block;position:fixed;inset:0;z-index:185;background:rgba(15,23,42,.5)}
     .ac-sidebar-toggle{display:inline-flex}
     .ac-mobile-tabs{display:flex;gap:6px;margin:0 0 8px;background:var(--bg-alt);border:1px solid var(--border);border-radius:10px;padding:4px}
@@ -293,7 +294,8 @@
     timeline.appendChild(wrap); scrollIfSticky();
   }
   function previewHtmlWithStorage(html) {
-    const shim = '<script>(function(){var mem=Object.create(null);function make(){return {getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null;},setItem:function(k,v){mem[String(k)]=String(v);},removeItem:function(k){delete mem[String(k)];},clear:function(){mem=Object.create(null);},key:function(i){return Object.keys(mem)[i]||null;},get length(){return Object.keys(mem).length;}};}try{window.localStorage.setItem("__gb_probe","1");window.localStorage.removeItem("__gb_probe");}catch(e){try{Object.defineProperty(window,"localStorage",{configurable:true,value:make()});}catch(e2){try{window.localStorage=make();}catch(e3){}}}try{window.sessionStorage.setItem("__gb_probe","1");window.sessionStorage.removeItem("__gb_probe");}catch(e){try{Object.defineProperty(window,"sessionStorage",{configurable:true,value:make()});}catch(e2){try{window.sessionStorage=make();}catch(e3){}}}})();<\/script>';
+    const shim = '<script>(function(){var mem=Object.create(null);function make(){return {getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null;},setItem:function(k,v){mem[String(k)]=String(v);},removeItem:function(k){delete mem[String(k)];},clear:function(){mem=Object.create(null);},key:function(i){return Object.keys(mem)[i]||null;},get length(){return Object.keys(mem).length;}};}var shared=make();window.__gbPreviewStorage=shared;try{Object.defineProperty(window,"localStorage",{configurable:true,value:shared});}catch(e){try{window.localStorage=shared;}catch(e2){}}try{Object.defineProperty(window,"sessionStorage",{configurable:true,value:shared});}catch(e){try{window.sessionStorage=shared;}catch(e2){}}})();<\/script><script>try{let localStorage=window.__gbPreviewStorage;let sessionStorage=window.__gbPreviewStorage;}catch(e){}<\/script>';
+    if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, function (m) { return m + shim; });
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, function (m) { return m + shim; });
     return shim + html;
   }
