@@ -1615,6 +1615,7 @@ const agentLoop = createAgent({
   getModelOutputLimit,
   fileLimit: WORKSPACE_FILE_LIMIT,
   filesLimit: WORKSPACE_FILES_LIMIT,
+  createTool: (ctx, args) => createToolFromAgent(ctx.username, args),
 });
 
 function parseTextWorkspaceAction(content) {
@@ -5068,6 +5069,45 @@ async function getCreateLibrary(username, id) {
   return list.find(x => x && x.id === id) || null;
 }
 
+async function createToolFromAgent(username, args) {
+  args = args && typeof args === 'object' ? args : {};
+  const title = String(args.title || '').replace(/[<>]/g, '').trim().slice(0, 80);
+  const html = String(args.html || '');
+  const kind = args.kind === 'game' ? 'game' : 'tool';
+  const description = String(args.description || '').replace(/[<>]/g, '').trim().slice(0, 200);
+  if (!title) return { error: '作品标题不能为空' };
+  if (!html.trim()) return { error: 'HTML 内容为空' };
+  if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { error: 'HTML 不能超过 2MB' };
+  let library = null;
+  if (args.libraryId) library = await getCreateLibrary(username, String(args.libraryId));
+  if (!library) {
+    const libraries = (await kvGet(`create_libraries:${username}`)) || [];
+    library = libraries.find(lib => lib.name === 'AI 工作区') || libraries[0] || null;
+  }
+  if (!library) {
+    library = {
+      id: genCreateLibraryId(), username, name: 'AI 工作区', privacy: 'private', description: '聊天助手自动生成的作品',
+      createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    const libraries = (await kvGet(`create_libraries:${username}`)) || [];
+    await kvPut(`create_libraries:${username}`, [library, ...libraries]);
+    await kvPut(`create_library_meta:${library.id}`, library);
+  }
+  const id = genCreateItemId();
+  const item = {
+    id, libraryId: library.id, username, title, description, kind,
+    options: { kind, source: 'agent' }, published: false, toolId: null,
+    createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  await kvPut(`create_item_content:${id}`, html);
+  await kvPut(`create_item_meta:${id}`, item);
+  const items = (await kvGet(`create_library_items:${library.id}`)) || [];
+  await kvPut(`create_library_items:${library.id}`, [item, ...items].slice(0, 100));
+  await mutateCreateLibrary(library, { updatedAt: Date.now() });
+  await saveCreateSession(username, { html, title, kind, options: item.options, prompt: 'AI Agent 生成', model: 'agent' });
+  return { ok: true, itemId: id, libraryId: library.id, title, kind, url: '/create.html' };
+}
+
 function genCreateLibraryId() {
   return 'lib_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
 }
@@ -5971,7 +6011,7 @@ app.post('/api/chat/stream', async (req, res) => {
 
     if (messages.length === 0) return res.status(400).json({ error: '消息内容为空' });
     const lastUserMessage = messages.slice().reverse().find(m => m.role === 'user');
-    const wantsWorkspace = !!body.workspaceTools || /工作区|项目|读取|修改|文件|代码/.test(String(lastUserMessage && lastUserMessage.content || ''));
+    const wantsWorkspace = !!body.workspaceTools || /工作区|项目|读取|修改|文件|代码|生成|创建|制作|工具|游戏/.test(String(lastUserMessage && lastUserMessage.content || ''));
 
     const requestedModelId = String((body && body.model) || '').trim();
     const explicitModel = !!requestedModelId;

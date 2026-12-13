@@ -69,6 +69,18 @@
   .discuss-msg.ai{color:var(--text)}
   .discuss-msg .who{display:block;font-size:.68rem;color:var(--muted);font-weight:700;margin-bottom:2px}
   .discuss-row{display:flex;gap:6px;align-items:flex-end}
+  .discuss-tools{display:flex;flex-direction:column;gap:4px;margin:8px 0;border-top:1px solid var(--border);padding-top:8px}
+  .discuss-tool{display:flex;gap:8px;align-items:baseline;font-size:.72rem;color:var(--muted);background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:5px 8px}
+  .discuss-tool b{color:var(--primary-dark);font-family:ui-monospace,monospace;font-size:.7rem;flex:none}
+  .discuss-tool.running{border-color:var(--primary)}
+  .discuss-tool.running span{color:var(--primary);animation:discussPulse 1s ease-in-out infinite}
+  .discuss-tool.failed{border-color:#fecaca}.discuss-tool.failed span{color:#dc2626}
+  @keyframes discussPulse{0%,100%{opacity:.45}50%{opacity:1}}
+  .discuss-todos{display:flex;flex-direction:column;gap:3px;margin:8px 0;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg)}
+  .discuss-todo{font-size:.74rem;color:var(--text);padding-left:14px;position:relative}
+  .discuss-todo::before{content:'';position:absolute;left:0;top:6px;width:7px;height:7px;border:2px solid var(--muted);border-radius:50%;box-sizing:border-box}
+  .discuss-todo.done{color:var(--muted);text-decoration:line-through}.discuss-todo.done::before{border-color:#16a34a;background:#16a34a}
+  .discuss-todo.in_progress::before{border-color:var(--primary)}
   .discuss-row textarea{flex:1;min-height:64px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--card-bg);color:var(--text);font:inherit;resize:vertical}
 </style>
 </head>
@@ -266,7 +278,7 @@
 
 <div class="create-modal" id="discussModal">
   <div class="create-modal-card" style="width:min(700px,96vw);">
-    <h2>先和 AI 讨论细节</h2>
+    <h2>Agent 实时修改</h2>
     <div class="create-note">先把玩法、界面和边界条件聊清楚，再让 AI 开始生成，能明显减少无效 token。</div>
     <div class="discuss-log" id="discussLog"></div>
     <div class="discuss-row">
@@ -468,13 +480,41 @@
 
   // 创作前与 AI 讨论，确认方案后再生成
   let discussHistory = [];
+  let discussEvents = [];
+  let discussTodos = [];
   let discussBusy = false;
+  function discussExtraHtml() {
+    var parts = [];
+    if (discussTodos.length) {
+      parts.push('<div class="discuss-todos">' + discussTodos.map(function (t) {
+        return '<div class="discuss-todo ' + esc(t.status || 'pending') + '">' + esc(t.text || '') + '</div>';
+      }).join('') + '</div>');
+    }
+    if (discussEvents.length) {
+      parts.push('<div class="discuss-tools">' + discussEvents.map(function (e) {
+        return '<div class="discuss-tool ' + (e.status === 'running' ? 'running' : (e.ok === false ? 'failed' : '')) + '">' +
+          '<b>' + esc(e.name || 'tool') + '</b><span>' + esc(e.detail || (e.status === 'running' ? '执行中…' : '完成')) + '</span></div>';
+      }).join('') + '</div>');
+    }
+    return parts.join('');
+  }
   function discussRender() {
     const log = $('discussLog');
     log.innerHTML = discussHistory.length ? discussHistory.map(function (m) {
       return '<div class="discuss-msg ' + (m.role === 'user' ? 'user' : 'ai') + '"><span class="who">' + (m.role === 'user' ? '你' : 'AI') + '</span>' + esc(m.content) + '</div>';
     }).join('') : '<div class="create-public">先描述你的想法，AI 会帮你把需求拆清楚。</div>';
+    log.insertAdjacentHTML('beforeend', discussExtraHtml());
     log.scrollTop = log.scrollHeight;
+  }
+  function upsertDiscussEvent(data) {
+    const id = data.id || (data.name + ':' + discussEvents.length);
+    let event = discussEvents.find(function (e) { return e.id === id; });
+    if (!event) { event = { id: id, name: data.name || 'tool', status: 'running' }; discussEvents.push(event); }
+    event.name = data.name || event.name;
+    event.status = data.type === 'tool_start' ? 'running' : 'done';
+    event.detail = data.detail || event.detail || '';
+    event.ok = data.ok;
+    discussRender();
   }
   async function discussSend() {
     if (discussBusy) return;
@@ -482,21 +522,31 @@
     if (!text) return;
     $('discussInput').value = '';
     discussHistory.push({ role: 'user', content: text });
+    discussEvents = [];
+    discussTodos = [];
     discussRender();
     discussBusy = true;
     $('discussSend').disabled = true;
-    $('discussStatus').textContent = 'AI 正在思考...';
+    $('discussStatus').textContent = 'Agent 正在分析并实时修改…';
     const aiMsg = { role: 'assistant', content: '' };
     discussHistory.push(aiMsg);
     discussRender();
     try {
+      const current = String(currentHtml || '').slice(0, 60000);
+      const system = '你是 GreenBox 创作中心 Agent，可以直接修改当前作品，而不是只给建议。' +
+        '如果用户要求修改、生成或继续完善工具/游戏，请生成完整单文件 HTML，并调用 create_tool 保存到创作中心；' +
+        '需要保留源码时可以同时用 workspace_write 写入工作区。修改已有作品时保留仍然可用的部分。' +
+        '不要声称没有权限，不要只输出讨论文字。\n\n当前作品 HTML：\n' + (current || '（暂无作品，请根据用户需求生成）');
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({
-          model: 'glm-4-flash',
+          model: $('createModel').value || undefined,
+          useOwnKey: !!($('useOwnKey') && $('useOwnKey').checked),
+          keyId: ($('ownKeySelect') && $('ownKeySelect').value) || null,
+          workspaceTools: true,
           messages: [
-            { role: 'system', content: '你是 GreenBox 的创作需求顾问。用户在描述想做的网页小工具或小游戏。你的任务是帮用户把需求拆清楚：目标、核心玩法/功能、界面、操作方式、数据保存、边界情况、验收标准。每轮只问最关键的 1 到 3 个问题，并给出建议方案。不要输出 HTML 代码，不要开始生成。' },
+            { role: 'system', content: system },
             ...discussHistory.slice(0, -1).map(function (m) { return { role: m.role, content: m.content }; })
           ]
         })
@@ -517,13 +567,29 @@
           const line = part.split('\n').find(function (l) { return l.startsWith('data:'); });
           if (!line) continue;
           let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+          if (data.type === 'tool_start' || data.type === 'tool') { upsertDiscussEvent(data); continue; }
+          if (data.type === 'todo') { discussTodos = data.todos || []; discussRender(); continue; }
+          if (data.type === 'file') {
+            if (data.itemId) {
+              try {
+                const itemData = await api('/api/create/items/' + encodeURIComponent(data.itemId));
+                currentHtml = itemData.item.html;
+                currentItemId = itemData.item.id;
+                renderPreview(itemData.item.html);
+                showName(itemData.item.title);
+                $('reworkBtn').disabled = false;
+                $('saveStatus').textContent = 'Agent 已生成并保存到创作中心：' + itemData.item.title;
+              } catch (e) {}
+            }
+            continue;
+          }
           if (data.content) { aiMsg.content += data.content; discussRender(); }
           if (data.type === 'error') throw new Error(data.error || 'AI 讨论失败');
         }
       }
-      if (!aiMsg.content) aiMsg.content = '我没有收到有效回复，请再发一次或直接开始生成。';
+      if (!aiMsg.content) aiMsg.content = 'Agent 已完成修改，请查看预览或继续提出要求。';
       discussRender();
-      $('discussStatus').textContent = '可以继续补充，确认方案后点“按讨论结果开始生成”。';
+      $('discussStatus').textContent = 'Agent 已完成本轮修改，可以继续要求调整，或直接保存/发布。';
     } catch (e) {
       aiMsg.content = aiMsg.content || ('讨论失败：' + e.message);
       discussRender();

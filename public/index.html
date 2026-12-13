@@ -2185,7 +2185,10 @@
           }, 500);
         }
 
-        startToolPending(/工作区|项目|文件|代码|读取|修改|写入|替换|删除/.test(text));
+        startToolPending(/工作区|项目|文件|代码|读取|修改|写入|替换|删除|生成|创建|制作|工具|游戏/.test(text));
+        const agentIntent = /工作区|项目|文件|代码|读取|修改|写入|替换|删除|生成|创建|制作|工具|游戏|agent/i.test(text);
+        const wsToggle = document.getElementById('aiUseWorkspace');
+        if (agentIntent && wsToggle && !wsToggle.checked) wsToggle.checked = true;
         sending = true;
         sendBtn.disabled = false;
 
@@ -2355,7 +2358,10 @@
                   item.className = 'ai-file-event';
                   const path = json.path || '';
                   const preview = json.preview ? '<pre class="ai-file-preview">' + escapeHtml(json.preview) + '</pre>' : '';
-                  item.innerHTML = '<summary><span class="ai-file-mark">已编辑</span><b>' + escapeHtml(path) + '</b><a href="/workspace.html" target="_blank" rel="noopener">打开工作区</a></summary>' + preview;
+                  const actionLabel = json.action === 'created' ? '已生成' : '已编辑';
+                  const target = json.itemId ? '/create.html' : '/workspace.html';
+                  const targetLabel = json.itemId ? '打开创作中心' : '打开工作区';
+                  item.innerHTML = '<summary><span class="ai-file-mark">' + actionLabel + '</span><b>' + escapeHtml(path) + '</b><a href="' + target + '" target="_blank" rel="noopener">' + targetLabel + '</a></summary>' + preview;
                   fileLogEl.appendChild(item);
                   scrollIfSticky();
                 }
