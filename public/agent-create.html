@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Agent 创作中心 - GreenBox</title>
 <meta name="description" content="用 Agent 聊天的方式生成、修改和保存 GreenBox 小工具与小游戏。">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='15' fill='%2316a34a'/%3E%3Ctext x='50' y='70' font-size='60' font-family='Arial' fill='white' text-anchor='middle' font-weight='bold'%3EG%3C/text%3E%3C/svg%3E">
@@ -18,11 +18,15 @@
   .ac-btn{border:1px solid var(--border);background:var(--card-bg);color:var(--text);border-radius:9px;padding:7px 11px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
   .ac-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
   .ac-btn:disabled{opacity:.5;cursor:not-allowed}
-  .ac-layout{display:grid;grid-template-columns:210px minmax(0,1.02fr) minmax(0,.98fr);gap:12px;min-height:600px}
+  .ac-layout{display:grid;grid-template-columns:220px minmax(0,1.02fr) minmax(0,.98fr);gap:12px;min-height:600px}
+  .ac-chat,.ac-preview{height:calc(100vh - 215px);min-height:540px}
+  .ac-mobile-tabs{display:none}
+  .ac-sidebar-backdrop{display:none}
   .ac-sidebar{background:var(--card-bg);border:1px solid var(--border);border-radius:15px;box-shadow:0 4px 16px rgba(15,23,42,.04);padding:10px;display:flex;flex-direction:column;min-width:0}
   .ac-side-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px 8px;border-bottom:1px solid var(--border);margin-bottom:8px;font-size:.82rem;font-weight:800}
   .ac-sessions{display:flex;flex-direction:column;gap:4px;overflow:auto;min-height:0}
-  .ac-session-item{display:flex;align-items:center;gap:5px;border:1px solid transparent;border-radius:8px;padding:7px 7px;cursor:pointer;font-size:.72rem;color:var(--text);background:transparent;text-align:left;width:100%}
+  .ac-session-item{padding:9px 8px;font-size:.75rem;min-height:38px}
+  .ac-session-item .del{min-width:28px;min-height:28px;font-size:15px}
   .ac-session-item:hover{background:var(--bg-alt)}
   .ac-session-item.active{background:var(--primary-light);border-color:var(--primary);color:var(--primary-dark);font-weight:700}
   .ac-session-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -77,7 +81,52 @@
   .ac-frame{width:100%;flex:1;min-height:430px;border:1px solid var(--border);border-radius:10px;background:#fff}
   .ac-preview-empty{display:flex;align-items:center;justify-content:center;flex:1;min-height:430px;border:1px dashed var(--border);border-radius:10px;color:var(--muted);font-size:.8rem;text-align:center;padding:1rem}
   .ac-preview-note{font-size:.7rem;color:var(--muted);line-height:1.6;margin-top:7px}
-  @media(max-width:1000px){.ac-layout{grid-template-columns:minmax(0,1fr)}.ac-sidebar{display:none}.ac-sidebar.show{display:flex;position:fixed;z-index:180;left:12px;top:90px;bottom:16px;width:min(240px,80vw);box-shadow:0 20px 50px rgba(0,0,0,.24)}.ac-sidebar-toggle{display:inline-flex}.ac-messages{max-height:50vh}.ac-frame,.ac-preview-empty{min-height:300px}.ac-body{max-width:calc(100% - 36px)}}
+  @media(max-width:1000px){
+    .ac-wrap{padding:0 10px 18px;margin:.7rem auto 1.5rem}
+    .ac-head{align-items:flex-start;margin-bottom:8px}
+    .ac-head h1{font-size:1.2rem}
+    .ac-head p{font-size:.75rem;line-height:1.55;margin-top:2px}
+    .ac-head-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%}
+    .ac-head-actions .ac-btn{min-height:38px;font-size:.74rem;padding:6px 8px}
+    .ac-head-actions .ac-sidebar-toggle{display:inline-flex}
+    .ac-layout{display:block;min-height:0}
+    .ac-sidebar{display:none}
+    .ac-sidebar.show{display:flex;position:fixed;z-index:190;left:0;top:0;bottom:0;width:min(280px,82vw);border-radius:0 16px 16px 0;box-shadow:0 20px 60px rgba(0,0,0,.3);padding:calc(14px + env(safe-area-inset-top)) 12px 14px}
+    .ac-sidebar-backdrop.show{display:block;position:fixed;inset:0;z-index:185;background:rgba(15,23,42,.5)}
+    .ac-sidebar-toggle{display:inline-flex}
+    .ac-mobile-tabs{display:flex;gap:6px;margin:0 0 8px;background:var(--bg-alt);border:1px solid var(--border);border-radius:10px;padding:4px}
+    .ac-mobile-tabs button{flex:1;border:0;background:transparent;color:var(--muted);border-radius:7px;padding:8px;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer}
+    .ac-mobile-tabs button.active{background:var(--card-bg);color:var(--primary-dark);box-shadow:0 1px 4px rgba(15,23,42,.1)}
+    .ac-chat{height:calc(100dvh - 245px);min-height:430px;border-radius:13px}
+    .ac-preview{display:none;height:calc(100dvh - 245px);min-height:430px;border-radius:13px}
+    .ac-layout.show-preview .ac-chat{display:none}
+    .ac-layout.show-preview .ac-preview{display:flex}
+    .ac-bar{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 9px}
+    .ac-bar .ac-badge{grid-column:1/-1}
+    .ac-bar #acModel{grid-column:1/-1;max-width:none;width:100%;height:36px}
+    .ac-bar .ac-lib-select{max-width:none;width:100%;height:36px;grid-column:1/-1}
+    .ac-bar .ac-mini{min-height:36px;font-size:.7rem}
+    .ac-bar #acModelHint{display:none}
+    .ac-messages{padding:9px;max-height:none;min-height:0}
+    .ac-input-wrap{padding:8px 9px calc(8px + env(safe-area-inset-bottom));gap:6px}
+    .ac-input-wrap textarea{font-size:16px;min-height:44px;max-height:130px;padding:9px 10px;border-radius:11px}
+    .ac-send{width:44px;height:44px;font-size:18px;box-shadow:0 3px 10px rgba(22,163,74,.24)}
+    .ac-scroll-bottom{bottom:126px;width:36px;height:36px}
+    .ac-msg{gap:6px;margin-bottom:10px}
+    .ac-avatar{width:24px;height:24px;font-size:.6rem}
+    .ac-body{max-width:calc(100% - 30px)}
+    .ac-text,.ac-bubble{font-size:.85rem;padding:9px 10px;line-height:1.7}
+    .ac-tool{font-size:.72rem;padding:6px 7px}
+    .ac-file{padding:8px}
+    .ac-file pre{max-height:180px;font-size:11px}
+    .ac-preview{padding:8px}
+    .ac-preview-top{margin-bottom:6px}
+    .ac-frame,.ac-preview-empty{min-height:320px}
+    .ac-preview-note{font-size:.68rem}
+    .ac-modal{padding:12px;align-items:flex-end}
+    .ac-modal-card{width:100%;max-height:80dvh;overflow:auto;border-radius:18px;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+    .ac-modal-actions button{flex:1;min-height:42px}
+  }
 
   .ac-lib-select{border:1px solid var(--border);border-radius:7px;background:var(--card-bg);color:var(--text);font:inherit;font-size:.72rem;padding:5px 7px;max-width:150px}
   .ac-mini{border:1px solid var(--border);background:var(--card-bg);color:var(--muted);border-radius:7px;padding:5px 7px;font:inherit;font-size:.68rem;font-weight:700;cursor:pointer}
@@ -97,13 +146,18 @@
   <div class="ac-head">
     <div><h1>Agent 创作中心</h1><p>直接告诉 Agent 要做什么，它会实时修改、保存作品并更新右侧预览。</p></div>
     <div class="ac-head-actions">
-      <button class="ac-btn ac-sidebar-toggle" id="acSidebarToggle" type="button">对话</button>
+      <button class="ac-btn ac-sidebar-toggle" id="acSidebarToggle" type="button">历史</button>
       <a class="ac-btn" href="/create.html">普通创作中心</a>
       <a class="ac-btn" href="/workspace.html" target="_blank" rel="noopener">云端工作区</a>
       <a class="ac-btn" href="/create.html" id="openCenter">打开作品库</a>
     </div>
   </div>
+  <div class="ac-mobile-tabs" role="tablist" aria-label="创作面板">
+    <button type="button" class="active" data-ac-tab="chat">对话</button>
+    <button type="button" data-ac-tab="preview">预览</button>
+  </div>
   <div class="ac-layout">
+    <div class="ac-sidebar-backdrop" id="acSidebarBackdrop"></div>
     <aside class="ac-sidebar" id="acSidebar">
       <div class="ac-side-head"><span>对话</span><button class="ac-mini" id="acSidebarNew" type="button">+ 新对话</button></div>
       <div class="ac-sessions" id="acSessions"><div class="ac-session-empty">加载中…</div></div>
@@ -123,7 +177,7 @@
       <button class="ac-scroll-bottom" id="acScrollBottom" type="button" title="回到最新输出" aria-label="回到最新输出">↓</button>
       <div class="ac-status" id="acStatus"></div>
       <div class="ac-input-wrap">
-        <textarea id="acInput" placeholder="描述要生成或修改的作品… (Enter 发送 / Shift+Enter 换行)"></textarea>
+        <textarea id="acInput" rows="1" enterkeyhint="send" placeholder="描述要生成或修改的作品… (Enter 发送 / Shift+Enter 换行)"></textarea>
         <button class="ac-send" id="acSend" type="button" aria-label="发送">↑</button>
       </div>
     </section>
@@ -329,6 +383,7 @@
     state.persistTimer = setTimeout(() => { state.persistTimer = null; saveAgentSession(); }, 400);
   }
   async function createSession() {
+    closeSidebar();
     try {
       await saveAgentSession();
       const d = await api('/api/create/agent-sessions', { method: 'POST', body: { title: '新对话' } });
@@ -341,6 +396,7 @@
   }
   async function openSession(id) {
     if (!id || id === state.sessionId) return;
+    closeSidebar();
     try {
       if (state.sessionId) await saveAgentSession();
       const d = await api('/api/create/agent-sessions/' + encodeURIComponent(id));
@@ -496,6 +552,10 @@
 
   $('acSend').addEventListener('click', requestSend);
   $('acInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); requestSend(); } });
+  $('acInput').addEventListener('input', function () {
+    this.style.height = 'auto';
+    this.style.height = Math.min(this.scrollHeight, 140) + 'px';
+  });
   $('acModel').addEventListener('change', () => { state.model = $('acModel').value; schedulePersist(); });
   $('acLibrary').addEventListener('change', () => { state.libraryId = $('acLibrary').value; state.skipLibraryPrompt = true; schedulePersist(); });
   $('acLibConfirm').addEventListener('click', confirmLibrary);
@@ -513,8 +573,24 @@
     } catch (e) { if (typeof gbAlert === 'function') gbAlert('创建失败：' + e.message); }
   });
   $('acNewChat').addEventListener('click', createSession);
-  $('acSidebarNew').addEventListener('click', createSession);
-  $('acSidebarToggle').addEventListener('click', function () { $('acSidebar').classList.toggle('show'); });
+  $('acSidebarNew').addEventListener('click', function () { closeSidebar(); createSession(); });
+  $('acSidebarToggle').addEventListener('click', function () {
+    const open = $('acSidebar').classList.toggle('show');
+    $('acSidebarBackdrop').classList.toggle('show', open);
+  });
+  $('acSidebarBackdrop').addEventListener('click', closeSidebar);
+  document.querySelectorAll('[data-ac-tab]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      const preview = btn.dataset.acTab === 'preview';
+      document.querySelector('.ac-layout').classList.toggle('show-preview', preview);
+      document.querySelectorAll('[data-ac-tab]').forEach(b => b.classList.toggle('active', b === btn));
+      if (preview) renderPreview(state.currentHtml);
+    });
+  });
+  function closeSidebar() {
+    $('acSidebar').classList.remove('show');
+    $('acSidebarBackdrop').classList.remove('show');
+  }
   $('acDownload').addEventListener('click', function () {
     if (!state.currentHtml) return;
     const blob = new Blob([state.currentHtml], { type: 'text/html' });
