@@ -75,6 +75,19 @@ async function verifyToken(token, secret) {
   return diff === 0 ? parsed : null;
 }
 
+function cookieValue(request, name) {
+  if (!request) return '';
+  const raw = request.headers.get('cookie') || '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try { return decodeURIComponent(part.slice(idx + 1).trim()); } catch (e) { return part.slice(idx + 1).trim(); }
+    }
+  }
+  return '';
+}
+
 function parseRequest(url, request) {
   // Backward compatibility with the earlier /t/<token>/<target> URLs.
   if (url.pathname.startsWith('/t/')) {
@@ -108,6 +121,12 @@ function parseRequest(url, request) {
         }
       } catch (e) {}
     }
+  }
+  // JavaScript navigation such as location.href='/login' loses the query
+  // string; keep the target in a short-lived proxy-origin cookie as fallback.
+  if (!token || !rawTarget) {
+    if (!token) token = cookieValue(request, '__gb');
+    if (!rawTarget) { rawTarget = cookieValue(request, '__gb_target'); targetFromReferer = !!rawTarget; }
   }
   if (!token || !rawTarget) return null;
   let target;
@@ -197,7 +216,7 @@ function clientScript(target, origin, token) {
   '})();';
 }
 
-function htmlHeaders(response) {
+function htmlHeaders(response, target, token) {
   const headers = new Headers(response.headers);
   headers.delete('x-frame-options');
   headers.delete('content-security-policy');
@@ -211,6 +230,10 @@ function htmlHeaders(response) {
   headers.set('Content-Security-Policy', 'frame-ancestors *');
   headers.set('Referrer-Policy', 'same-origin');
   headers.set('Cache-Control', 'no-store');
+  if (target && token) {
+    headers.append('Set-Cookie', '__gb=' + encodeURIComponent(token) + '; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=None');
+    headers.append('Set-Cookie', '__gb_target=' + encodeURIComponent(target.href) + '; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=None');
+  }
   return headers;
 }
 
@@ -255,6 +278,11 @@ async function fetchTarget(request, target, token, origin, env) {
     redirect: 'manual',
   };
   if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
+  const preferUpstream = /(^|\.)google\.com$/i.test(target.hostname) || /^claude\.ai$/i.test(target.hostname);
+  if (preferUpstream) {
+    const fallback = await fetchViaGreenBox(request, target, env);
+    if (fallback) return fallback;
+  }
   let response;
   try {
     response = await fetch(target.href, init);
@@ -292,7 +320,7 @@ function rewriteHtml(response, target, token, origin) {
   return rewriter.transform(new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
-    headers: htmlHeaders(response),
+    headers: htmlHeaders(response, target, token),
   }));
 }
 
@@ -329,7 +357,7 @@ async function handle(request, env) {
   if (type.includes('text/html') || type.includes('application/xhtml+xml')) {
     return rewriteHtml(response, target, parsed.token, url.origin);
   }
-  const headers = htmlHeaders(response);
+  const headers = htmlHeaders(response, target, parsed.token);
   if (type.includes('text/css')) {
     const css = await response.text();
     headers.delete('content-length');
