@@ -4548,6 +4548,29 @@ async function getPlatformQuotaAlerts() {
 
 // ===== 网页代理：只读安全模式 + 每日 30 分钟 =====
 const PROXY_DEFAULT_SECONDS = 30 * 60;
+const PROXY_WORKER_URL = String(process.env.PROXY_WORKER_URL || 'https://greenbox-proxy.shangtongjiang996.workers.dev').replace(/\/+$/, '');
+
+function buildProxyWorkerToken(sid, expiresAt) {
+  const secret = String(process.env.PROXY_WORKER_SECRET || '');
+  if (!secret) return '';
+  const exp = Math.floor(expiresAt / 1000);
+  const sig = crypto.createHmac('sha256', secret).update(`${sid}.${exp}`).digest('hex');
+  return `${sid}.${exp}.${sig}`;
+}
+
+function proxySessionPayload(sid, expiresAt, remaining, isAdmin, reused) {
+  const workerToken = buildProxyWorkerToken(sid, expiresAt);
+  return {
+    success: true,
+    sid,
+    expiresAt,
+    remaining,
+    isAdmin,
+    reused: !!reused,
+    workerUrl: workerToken ? PROXY_WORKER_URL : '',
+    workerToken,
+  };
+}
 
 async function getProxyConfig() {
   const saved = await kvGet('proxy_config');
@@ -4691,7 +4714,7 @@ app.post('/api/proxy/session', async (req, res) => {
     if (active && active.expiresAt > Date.now()) {
       const adminLongEnough = !isAdmin || (active.isAdmin && active.expiresAt - Date.now() > 24 * 3600 * 1000);
       if (adminLongEnough) {
-        return res.json({ success: true, sid: activeSid, expiresAt: active.expiresAt, remaining: Math.ceil((active.expiresAt - Date.now()) / 1000), reused: true });
+        return res.json(proxySessionPayload(activeSid, active.expiresAt, Math.ceil((active.expiresAt - Date.now()) / 1000), isAdmin, true));
       }
     }
   }
@@ -4706,7 +4729,7 @@ app.post('/api/proxy/session', async (req, res) => {
   await kvPut(`proxy_session:${sid}`, { username: session.username, isAdmin, createdAt: now, expiresAt }, { expirationTtl: lifetimeSeconds + 300 });
   await kvPut(`proxy_active:${session.username}`, sid, { expirationTtl: lifetimeSeconds + 300 });
   if (!isAdmin) await kvPut(usageKey, now, { expirationTtl: 48 * 3600 });
-  res.json({ success: true, sid, expiresAt, remaining: cfg.dailySeconds, isAdmin });
+  res.json(proxySessionPayload(sid, expiresAt, cfg.dailySeconds, isAdmin, false));
 });
 
 app.get('/api/proxy/view', async (req, res) => {

@@ -75,7 +75,7 @@
       <p>正在准备代理会话...</p>
     </div>
   </div>
-  <iframe class="proxy-frame" id="proxyFrame" sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation" title="网页代理" style="display:none;"></iframe>
+  <iframe class="proxy-frame" id="proxyFrame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads allow-top-navigation-by-user-activation" title="网页代理" style="display:none;"></iframe>
 
   <div class="proxy-top" id="proxyTop">
     <a class="proxy-home" href="/index.html" title="返回 GreenBox">G</a>
@@ -104,6 +104,7 @@
   var token = localStorage.getItem('greenbox_token');
   var $ = function (id) { return document.getElementById(id); };
   var sid = '', expiresAt = 0, timer = null;
+  var workerUrl = '', workerToken = '';
   var history = [], historyIndex = -1;
   var currentUrl = '';
   var pinned = false;
@@ -138,6 +139,7 @@
       var data = await res.json();
       if (!res.ok) throw new Error(data.error || '代理暂不可用');
       sid = data.sid; expiresAt = data.expiresAt;
+      workerUrl = data.workerUrl || ''; workerToken = data.workerToken || '';
       $('proxyTime').textContent = data.isAdmin ? '不限时' : fmt(data.remaining);
       if (!data.isAdmin) { clearInterval(timer); timer = setInterval(updateTime, 1000); }
       return true;
@@ -159,7 +161,11 @@
     $('proxyFrame').style.display = 'block';
     $('proxyEmpty').style.display = 'none';
     $('proxyLoading').classList.add('on');
-    $('proxyFrame').src = '/api/proxy/view?sid=' + encodeURIComponent(sid) + '&url=' + encodeURIComponent(url);
+    if (workerUrl && workerToken) {
+      $('proxyFrame').src = workerUrl.replace(/\/+$/, '') + '/t/' + workerToken + '/' + url;
+    } else {
+      $('proxyFrame').src = '/api/proxy/view?sid=' + encodeURIComponent(sid) + '&url=' + encodeURIComponent(url);
+    }
     if (addHistory !== false) {
       history = history.slice(0, historyIndex + 1);
       if (history[history.length - 1] !== url) history.push(url);
