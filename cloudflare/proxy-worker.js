@@ -76,6 +76,23 @@ async function verifyToken(token, secret) {
 }
 
 function parseRequest(url, request) {
+  // Backward compatibility with the earlier /t/<token>/<target> URLs.
+  if (url.pathname.startsWith('/t/')) {
+    const rest = url.pathname.slice(3);
+    const slash = rest.indexOf('/');
+    if (slash > 0) {
+      const legacyToken = rest.slice(0, slash);
+      const rawLegacyTarget = rest.slice(slash + 1);
+      if (/^https?:\/\//i.test(rawLegacyTarget)) {
+        try {
+          const legacyTarget = new URL(rawLegacyTarget + url.search);
+          if ((legacyTarget.protocol === 'http:' || legacyTarget.protocol === 'https:') && !isPrivateTarget(legacyTarget.hostname)) {
+            return { token: legacyToken, target: legacyTarget };
+          }
+        } catch (e) {}
+      }
+    }
+  }
   let token = url.searchParams.get('__gb') || '';
   let rawTarget = url.searchParams.get('__gb_target') || '';
   let targetFromReferer = false;
