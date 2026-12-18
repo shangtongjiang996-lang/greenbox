@@ -214,7 +214,32 @@ function htmlHeaders(response) {
   return headers;
 }
 
-async function fetchTarget(request, target, token, origin) {
+async function fetchViaGreenBox(request, target, env) {
+  if (!env || !env.PROXY_SECRET) return null;
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+  try {
+    const upstreamUrl = new URL(String(env.PROXY_UPSTREAM_URL || 'https://greenboxhweb.com/api/proxy/upstream'));
+    upstreamUrl.searchParams.set('url', target.href);
+    const upstream = await fetch(upstreamUrl, {
+      method: 'GET',
+      headers: {
+        'X-Proxy-Upstream-Secret': String(env.PROXY_SECRET),
+        'User-Agent': request.headers.get('user-agent') || 'GreenBox-Proxy/1.0',
+      },
+      redirect: 'manual',
+    });
+    const headers = new Headers();
+    for (const name of ['content-type', 'location', 'content-disposition']) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(upstream.body, { status: upstream.status, headers });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function fetchTarget(request, target, token, origin, env) {
   const headers = new Headers();
   const allowed = ['accept', 'accept-language', 'accept-encoding', 'content-type', 'range', 'if-none-match', 'if-modified-since', 'cache-control', 'user-agent'];
   allowed.forEach(function (name) {
@@ -230,7 +255,18 @@ async function fetchTarget(request, target, token, origin) {
     redirect: 'manual',
   };
   if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
-  return fetch(target.href, init);
+  let response;
+  try {
+    response = await fetch(target.href, init);
+  } catch (e) {
+    response = null;
+  }
+  if (!response || [403, 429, 500, 502, 503, 504].includes(response.status)) {
+    const fallback = await fetchViaGreenBox(request, target, env);
+    if (fallback) return fallback;
+  }
+  if (!response) throw new Error('target fetch failed');
+  return response;
 }
 
 function rewriteHtml(response, target, token, origin) {
@@ -276,7 +312,7 @@ async function handle(request, env) {
   const target = parsed.target;
   let response;
   try {
-    response = await fetchTarget(request, target, parsed.token, url.origin);
+    response = await fetchTarget(request, target, parsed.token, url.origin, env);
   } catch (e) {
     return text(502, 'GreenBox proxy: target fetch failed');
   }
@@ -286,7 +322,7 @@ async function handle(request, env) {
     let next;
     try { next = new URL(location, target); } catch (e) { return text(502, 'GreenBox proxy: invalid redirect'); }
     const headers = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'Content-Security-Policy': 'frame-ancestors *' };
-    headers.Location = next.origin === target.origin ? proxyUrl(url.origin, parsed.token, next.href) : next.href;
+    headers.Location = proxyUrl(url.origin, parsed.token, next.href);
     return new Response(null, { status: response.status, headers });
   }
   const type = String(response.headers.get('content-type') || '').toLowerCase();

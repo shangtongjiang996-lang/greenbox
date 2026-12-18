@@ -4753,6 +4753,40 @@ app.get('/api/proxy/view', async (req, res) => {
   }
 });
 
+app.get('/api/proxy/upstream', async (req, res) => {
+  const expected = String(process.env.PROXY_WORKER_SECRET || '');
+  const supplied = String(req.headers['x-proxy-upstream-secret'] || '');
+  if (!expected || !supplied || expected.length !== supplied.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) {
+    return res.status(403).type('text/plain').send('Forbidden');
+  }
+  const target = await validateProxyTarget(String(req.query.url || ''));
+  if (!target) return res.status(400).type('text/plain').send('Invalid target');
+  try {
+    const upstream = await fetch(target.toString(), {
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'Referer': target.href,
+        'Origin': target.origin,
+        'Cache-Control': 'no-cache',
+      },
+      signal: AbortSignal.timeout(25000),
+    });
+    res.status(upstream.status);
+    for (const name of ['content-type', 'location', 'content-disposition']) {
+      const value = upstream.headers.get(name);
+      if (value) res.set(name, value);
+    }
+    res.set('Cache-Control', 'no-store');
+    const body = Buffer.from(await upstream.arrayBuffer());
+    res.send(body);
+  } catch (e) {
+    res.status(502).type('text/plain').send('Upstream unavailable');
+  }
+});
+
 app.get('/api/admin/proxy/config', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   res.json(await getProxyConfig());

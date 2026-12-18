@@ -162,12 +162,7 @@
     $('proxyEmpty').style.display = 'none';
     $('proxyLoading').classList.add('on');
     var target = new URL(url);
-    if (/^(www\.)?google\.com$/i.test(target.hostname) && ['/', '/webhp', '/search'].includes(target.pathname)) {
-      var googleUrl = target.pathname === '/search'
-        ? 'https://www.google.com/search?' + target.searchParams.toString() + (target.searchParams.has('igu') ? '' : '&igu=1')
-        : 'https://www.google.com/webhp?igu=1';
-      $('proxyFrame').src = googleUrl;
-    } else if (workerUrl && workerToken) {
+    if (workerUrl && workerToken) {
       var q = target.search ? target.search + '&' : '?';
       var src = workerUrl.replace(/\/+$/, '') + (target.pathname || '/') + q
         + '__gb=' + encodeURIComponent(workerToken)
