@@ -162,7 +162,13 @@
     $('proxyEmpty').style.display = 'none';
     $('proxyLoading').classList.add('on');
     if (workerUrl && workerToken) {
-      $('proxyFrame').src = workerUrl.replace(/\/+$/, '') + '/t/' + workerToken + '/' + url;
+      var target = new URL(url);
+      var q = target.search ? target.search + '&' : '?';
+      var src = workerUrl.replace(/\/+$/, '') + (target.pathname || '/') + q
+        + '__gb=' + encodeURIComponent(workerToken)
+        + '&__gb_target=' + encodeURIComponent(target.href)
+        + target.hash;
+      $('proxyFrame').src = src;
     } else {
       $('proxyFrame').src = '/api/proxy/view?sid=' + encodeURIComponent(sid) + '&url=' + encodeURIComponent(url);
     }

@@ -75,16 +75,29 @@ async function verifyToken(token, secret) {
   return diff === 0 ? parsed : null;
 }
 
-function parseRequest(url) {
-  if (!url.pathname.startsWith('/t/')) return null;
-  const rest = url.pathname.slice(3);
-  const slash = rest.indexOf('/');
-  if (slash < 0) return null;
-  const token = rest.slice(0, slash);
-  const rawTarget = rest.slice(slash + 1);
-  if (!/^https?:\/\//i.test(rawTarget)) return null;
+function parseRequest(url, request) {
+  let token = url.searchParams.get('__gb') || '';
+  let rawTarget = url.searchParams.get('__gb_target') || '';
+  let targetFromReferer = false;
+  // Fall back to the referrer for dynamic assets and root-relative requests.
+  if ((!token || !rawTarget) && request) {
+    const referer = request.headers.get('referer') || '';
+    if (referer) {
+      try {
+        const ref = new URL(referer);
+        if (ref.origin === url.origin) {
+          if (!token) token = ref.searchParams.get('__gb') || '';
+          if (!rawTarget) { rawTarget = ref.searchParams.get('__gb_target') || ''; targetFromReferer = true; }
+        }
+      } catch (e) {}
+    }
+  }
+  if (!token || !rawTarget) return null;
   let target;
-  try { target = new URL(rawTarget + url.search); } catch (e) { return null; }
+  try {
+    target = new URL(rawTarget);
+    if (targetFromReferer) target = new URL(url.pathname + url.search, target);
+  } catch (e) { return null; }
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
   if (isPrivateTarget(target.hostname)) return null;
   return { token, target };
@@ -93,7 +106,8 @@ function parseRequest(url) {
 function proxyUrl(origin, token, absoluteUrl) {
   const clean = new URL(absoluteUrl);
   clean.hash = '';
-  return origin + '/t/' + token + '/' + clean.href;
+  const search = clean.search ? clean.search + '&' : '?';
+  return origin + clean.pathname + search + '__gb=' + encodeURIComponent(token) + '&__gb_target=' + encodeURIComponent(clean.href);
 }
 
 function rewriteUrl(raw, target, origin, token) {
@@ -134,15 +148,21 @@ function safeJson(value) {
 
 function clientScript(target, origin, token) {
   const targetJson = safeJson(target.href);
-  const prefixJson = safeJson(origin + '/t/' + token + '/');
+  const originJson = safeJson(origin);
+  const tokenJson = safeJson(token);
   return '(function(){' +
-    'var T=' + targetJson + ',P=' + prefixJson + ';' +
+    'var T=' + targetJson + ',O=' + originJson + ',K=' + tokenJson + ';' +
+    'function proxy(a){' +
+      'var q=a.search?a.search+"&":"?";' +
+      'return O+a.pathname+q+"__gb="+encodeURIComponent(K)+"&__gb_target="+encodeURIComponent(a.href);' +
+    '}' +
     'function rw(v){' +
       'var s=String(v==null?"":v).trim();if(!s||s.charAt(0)==="#"||/^(?:data|blob|javascript|mailto|tel|about):/i.test(s))return v;' +
       'var a;try{a=new URL(s,T);}catch(e){return v;}' +
       'if(a.protocol!=="http:"&&a.protocol!=="https:")return v;' +
+      'if(a.origin===window.location.origin&&a.origin!==T.origin){try{a=new URL(a.pathname+a.search+a.hash,T);}catch(e){return v;}}' +
       'if(a.origin!==T.origin)return v;' +
-      'a.hash="";return P+a.href;' +
+      'a.hash="";return proxy(a);' +
     '}' +
     'try{var of=window.fetch;window.fetch=function(input,init){' +
       'try{if(typeof input==="string"||input instanceof URL){input=rw(input);}' +
@@ -172,6 +192,7 @@ function htmlHeaders(response) {
   headers.delete('transfer-encoding');
   headers.set('Access-Control-Allow-Origin', '*');
   headers.set('Content-Security-Policy', 'frame-ancestors *');
+  headers.set('Referrer-Policy', 'same-origin');
   headers.set('Cache-Control', 'no-store');
   return headers;
 }
@@ -232,7 +253,7 @@ async function handle(request, env) {
     } });
   }
   const url = new URL(request.url);
-  const parsed = parseRequest(url);
+  const parsed = parseRequest(url, request);
   if (!parsed) return text(404, 'GreenBox proxy: missing or invalid target');
   if (!(await verifyToken(parsed.token, env.PROXY_SECRET))) return text(401, 'GreenBox proxy: session expired');
   const target = parsed.target;
