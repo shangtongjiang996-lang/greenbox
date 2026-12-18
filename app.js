@@ -4548,7 +4548,7 @@ async function getPlatformQuotaAlerts() {
 
 // ===== 网页代理：只读安全模式 + 每日 30 分钟 =====
 const PROXY_DEFAULT_SECONDS = 30 * 60;
-const PROXY_WORKER_URL = String(process.env.PROXY_WORKER_URL || 'https://greenbox-proxy.shangtongjiang996.workers.dev').replace(/\/+$/, '');
+const PROXY_WORKER_URL = String(process.env.PROXY_WORKER_URL || 'https://proxy.greenboxhweb.com').replace(/\/+$/, '');
 
 function buildProxyWorkerToken(sid, expiresAt) {
   const secret = String(process.env.PROXY_WORKER_SECRET || '');
