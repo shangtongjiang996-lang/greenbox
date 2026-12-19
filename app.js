@@ -15,6 +15,7 @@ const {
 const { getModerationState, checkModeration, applyModeration, revokeModeration } = require('./moderation');
 const { writeAudit } = require('./audit');
 const { createAgent } = require('./agent');
+const { createWebTools } = require('./webtools');
 const { appBaseUrl, layout: emailLayout, sendEmail, isEmailConfigured } = require('./email');
 
 // ===== 社交模块 =====
@@ -1626,6 +1627,12 @@ const agentLoop = createAgent({
   fileLimit: WORKSPACE_FILE_LIMIT,
   filesLimit: WORKSPACE_FILES_LIMIT,
   createTool: (ctx, args) => createToolFromAgent(ctx.username, args, ctx),
+  web: createWebTools(),
+  rateLimit: async (username, kind, limit) => {
+    const bucket = Math.floor(Date.now() / WORKSPACE_WINDOW_MS);
+    const n = await kvIncr(`agent_rl:${kind}:${username}:${bucket}`, Math.ceil(WORKSPACE_WINDOW_MS / 1000) + 3600);
+    return n <= limit;
+  },
 });
 
 function parseTextWorkspaceAction(content) {

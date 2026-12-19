@@ -9,7 +9,7 @@
     "check-env": "node scripts/check-env.js",
     "test": "node --test tests/smoke.test.js",
     "test:smoke": "node --test tests/smoke.test.js",
-    "test:agent": "node --test tests/agent.test.js",
+    "test:agent": "node --test tests/agent.test.js tests/agent-web.test.js tests/webtools.test.js",
     "dev": "nodemon app.js"
   },
   "dependencies": {
