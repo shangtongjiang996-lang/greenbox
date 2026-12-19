@@ -10489,9 +10489,13 @@ async function callDailyBriefModel(spec, messages) {
 
 async function generateDailyBrief(kind, date) {
   let results = [];
+  const safeMode = kind === 'glm';
   try {
     const web = createWebTools();
-    results = await web.search(date + ' 今日热点 时事 科技 国际 财经 新闻', 8);
+    const query = safeMode
+      ? date + ' technology AI science business culture sports news'
+      : date + ' 今日热点 时事 科技 国际 财经 新闻';
+    results = await web.search(query, safeMode ? 7 : 8);
   } catch (e) {
     results = [];
   }
@@ -10501,11 +10505,15 @@ async function generateDailyBrief(kind, date) {
   const messages = [
     {
       role: 'system',
-      content: '你是 GreenBox 每日简报编辑。只输出 Markdown 正文，不要寒暄、不要代码围栏、不要额外解释。内容要客观、简洁、可核查，不能编造搜索材料里没有的事实或链接。',
+      content: safeMode
+        ? 'You are the GreenBox daily news editor. Return Markdown only, no preamble or code fences. Cover technology, AI, science, business, culture and sports. Strictly exclude politics, war, crime, personal attacks and other sensitive topics. Never invent facts or links that are not in the supplied search results.'
+        : '你是 GreenBox 每日简报编辑。只输出 Markdown 正文，不要寒暄、不要代码围栏、不要额外解释。内容要客观、简洁、可核查，不能编造搜索材料里没有的事实或链接。',
     },
     {
       role: 'user',
-      content: '请根据以下联网搜索结果，整理 ' + date + ' 的时事热点、科技新闻和重要事件。\n要求：\n1. 按主题分类，用 Markdown 表格列出：领域 | 热点 | 一句话摘要 | 来源。\n2. “来源”列使用提供的真实链接，写成 [标题](链接)。\n3. 表格后给出“今日速览”，用 3 条短句概括。\n4. 只保留搜索结果中有的信息，不确定就省略。\n\n搜索结果：\n' + sourceText,
+      content: safeMode
+        ? 'Write a concise Chinese daily briefing for ' + date + ' using only the search results below.\nRequirements:\n1. A Markdown table with columns: 领域 | 热点 | 一句话摘要 | 来源.\n2. Link real sources as [标题](链接) in the 来源 column.\n3. Finish with "今日速览" containing three short Chinese bullets.\n4. Only use facts in the results. Keep it neutral and avoid sensitive political topics.\n\nSearch results:\n' + sourceText
+        : '请根据以下联网搜索结果，整理 ' + date + ' 的时事热点、科技新闻和重要事件。\n要求：\n1. 按主题分类，用 Markdown 表格列出：领域 | 热点 | 一句话摘要 | 来源。\n2. “来源”列使用提供的真实链接，写成 [标题](链接)。\n3. 表格后给出“今日速览”，用 3 条短句概括。\n4. 只保留搜索结果中有的信息，不确定就省略。\n\n搜索结果：\n' + sourceText,
     },
   ];
   const specs = dailyBriefModelIds(kind).map(id => AI_MODELS.find(m => m.id === id)).filter(m => m && modelAvailable(m));
