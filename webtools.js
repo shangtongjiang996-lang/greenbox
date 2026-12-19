@@ -204,6 +204,21 @@ function createWebTools(options) {
     const n = Math.max(1, Math.min(10, parseInt(count, 10) || 6));
     const env = cfg.env;
     const ctl = () => ({ signal: AbortSignal.timeout(cfg.timeoutMs) });
+    if (env.TINYFISH_API_KEY) {
+      try {
+        const r = await fetch('https://api.search.tinyfish.ai/?query=' + encodeURIComponent(q), Object.assign({
+          headers: { Accept: 'application/json', 'X-API-Key': env.TINYFISH_API_KEY },
+        }, ctl()));
+        if (r.ok) {
+          const j = await r.json();
+          return (j.results || []).slice(0, n).map(x => ({
+            title: decodeEntities(String(x.title || '').replace(/<[^>]+>/g, '')).slice(0, 150),
+            url: normalizeUrl(x.url),
+            snippet: decodeEntities(String(x.snippet || '').replace(/<[^>]+>/g, '')).slice(0, 300),
+          }));
+        }
+      } catch (e) {}
+    }
     if (env.TAVILY_API_KEY) {
       const r = await fetch('https://api.tavily.com/search', Object.assign({ method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.TAVILY_API_KEY }, body: JSON.stringify({ query: q, max_results: n }) }, ctl()));
       if (!r.ok) throw new Error('搜索服务返回 HTTP ' + r.status);
