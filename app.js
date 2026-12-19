@@ -6248,6 +6248,8 @@ app.post('/api/chat/stream', async (req, res) => {
     if (messages.length === 0) return res.status(400).json({ error: '消息内容为空' });
     const lastUserMessage = messages.slice().reverse().find(m => m.role === 'user');
     const wantsWorkspace = !!body.workspaceTools || /工作区|项目|读取|修改|文件|代码|生成|创建|制作|工具|游戏/.test(String(lastUserMessage && lastUserMessage.content || ''));
+    const wantsWeb = /联网|上网|搜索|搜一下|查一下|查找|最新|今天|新闻|实时|网页|资料|官网|天气|价格/.test(String(lastUserMessage && lastUserMessage.content || ''));
+    const wantsAgent = wantsWorkspace || wantsWeb;
 
     const requestedModelId = String((body && body.model) || '').trim();
     const explicitModel = !!requestedModelId;
@@ -6337,7 +6339,7 @@ app.post('/api/chat/stream', async (req, res) => {
       }, 10000);
     };
     let agentRun = null;
-    if (wantsWorkspace) {
+    if (wantsAgent) {
       // 优先走真正的 agent 循环（流式、多轮、实时工具事件）；模型不支持工具调用时回退到 XML 协议
       agentRun = await agentLoop.run({
         username, isAdmin, candidates: workspaceCandidates, messages, cfg,
