@@ -2211,24 +2211,6 @@
           if (toolPendingEl) { toolPendingEl.remove(); toolPendingEl = null; }
         }
 
-        function startToolPending(force) {
-          if (!toolLogEl) return;
-          clearToolPending();
-          sawToolEvent = false;
-          toolPendingStart = Date.now();
-          toolPendingEl = document.createElement('div');
-          toolPendingEl.className = 'ai-tool-pending';
-          toolPendingEl.innerHTML = '<span class="ai-tool-spinner"></span><span>正在分析并调用工作区工具…</span><span class="ai-tool-elapsed">0s</span>';
-          toolLogEl.classList.add('has-tools');
-          toolLogEl.appendChild(toolPendingEl);
-          toolPendingTimer = setInterval(function () {
-            if (!toolPendingEl) return;
-            const sec = Math.floor((Date.now() - toolPendingStart) / 1000);
-            const el = toolPendingEl.querySelector('.ai-tool-elapsed');
-            if (el) el.textContent = sec + 's';
-          }, 500);
-        }
-
         sending = true;
         sendBtn.disabled = false;
 
