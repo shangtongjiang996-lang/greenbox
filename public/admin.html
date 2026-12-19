@@ -1104,7 +1104,21 @@
         </div>
         <div id="modStatus" style="color:#64748b;font-size:0.82rem;margin-top:0.5rem;"></div>
       </div>
-      <div class="card">
+            <div class="card">
+        <h2>账号信誉分</h2>
+        <p style="color:#64748b;font-size:0.88rem;line-height:1.7;margin-bottom:0.8rem;">查看或手动调整用户信誉分。初始 100 分，低于 40 分自动禁言 24 小时，低于 20 分自动封禁 7 天；每 24 小时恢复 1 分。</p>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.8rem;">
+          <input id="trustAdminUsername" placeholder="用户名" style="padding:0.45rem;border:1px solid #cbd5e1;border-radius:7px;">
+          <button class="btn btn-outline" type="button" onclick="loadAdminTrust()">查询信誉分</button>
+        </div>
+        <div id="trustAdminSummary" style="color:#64748b;font-size:0.84rem;line-height:1.8;margin-bottom:0.8rem;">输入用户名查询信誉分</div>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+          <input id="trustAdminDelta" type="number" min="-100" max="100" step="1" placeholder="调整分值，例如 -10" style="width:160px;padding:0.45rem;border:1px solid #cbd5e1;border-radius:7px;">
+          <input id="trustAdminReason" placeholder="调整原因" maxlength="200" style="flex:1;min-width:180px;padding:0.45rem;border:1px solid #cbd5e1;border-radius:7px;">
+          <button class="btn btn-primary" type="button" onclick="adjustAdminTrust()">调整信誉分</button>
+        </div>
+      </div>
+<div class="card">
         <h2>处罚记录与撤销</h2>
         <p style="color:#64748b;font-size:0.88rem;line-height:1.7;margin-bottom:0.8rem;">查询用户的历史处罚。撤销后立即解除对应的禁言或封禁，并写入审计日志。</p>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.8rem;">
@@ -2662,6 +2676,43 @@ async function loadAdminReports() {
   } catch (e) {
     box.innerHTML = '<p style="color:#ef4444;">加载失败</p>';
   }
+}
+
+async function loadAdminTrust() {
+  const username = document.getElementById('trustAdminUsername').value.trim();
+  const box = document.getElementById('trustAdminSummary');
+  if (!username) { box.textContent = '请输入用户名'; return; }
+  box.textContent = '加载中…';
+  try {
+    const res = await fetch('/api/admin/users/' + encodeURIComponent(username) + '/trust', { headers: { 'Authorization': 'Bearer ' + token } });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || '查询失败');
+    const history = (d.history || []).slice(0, 8).map(function (h) {
+      return '<div style="font-size:.76rem;padding:3px 0;border-bottom:1px dashed #e2e8f0;">' + escapeHtmlAdmin(h.reason || '分值变动') + '：' + escapeHtmlAdmin((Number(h.delta) > 0 ? '+' : '') + h.delta) + ' → ' + escapeHtmlAdmin(h.score) + '</div>';
+    }).join('');
+    box.innerHTML = '<b style="font-size:1.3rem;color:' + (d.score < d.banThreshold ? '#dc2626' : (d.score < d.muteThreshold ? '#d97706' : '#16a34a')) + ';">' + escapeHtmlAdmin(d.score) + ' 分</b> ' +
+      '<span>（初始 ' + escapeHtmlAdmin(d.initialScore) + '，禁言线 ' + escapeHtmlAdmin(d.muteThreshold) + '，封禁线 ' + escapeHtmlAdmin(d.banThreshold) + '）</span>' +
+      '<div style="margin-top:4px;">每 ' + escapeHtmlAdmin(d.recoveryHours) + ' 小时 +' + escapeHtmlAdmin(d.recoveryAmount) + ' 分</div>' + history;
+  } catch (e) { box.textContent = e.message || '查询失败'; }
+}
+
+async function adjustAdminTrust() {
+  const username = document.getElementById('trustAdminUsername').value.trim();
+  const delta = Number(document.getElementById('trustAdminDelta').value);
+  const reason = document.getElementById('trustAdminReason').value.trim();
+  if (!username) { showToast('请输入用户名', 'error'); return; }
+  if (!Number.isFinite(delta) || Math.round(delta) === 0) { showToast('请输入非零调整分值', 'error'); return; }
+  if (!reason) { showToast('请输入调整原因', 'error'); return; }
+  try {
+    const res = await fetch('/api/admin/users/' + encodeURIComponent(username) + '/trust/adjust', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ delta: Math.round(delta), reason: reason })
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || '调整失败');
+    showToast('信誉分已调整为 ' + d.score, 'success');
+    await loadAdminTrust();
+  } catch (e) { showToast(e.message || '调整失败', 'error'); }
 }
 
 function toggleModTimeMode() {

@@ -13,6 +13,7 @@ const {
   kvWithLock, kvUpdate, kvAppend
 } = require('./redis');
 const { getModerationState, checkModeration, applyModeration, revokeModeration } = require('./moderation');
+const trust = require('./trust');
 const { writeAudit } = require('./audit');
 const { createAgent } = require('./agent');
 const { createWebTools } = require('./webtools');
@@ -1103,6 +1104,8 @@ app.post('/api/login', async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: '用户名和密码不能为空' });
   if (username !== 'admin') {
+    const existingUsers = await kvGet('users') || {};
+    if (existingUsers[username]) await trust.getTrustState(username);
     const moderationBlock = await checkModeration(username, 'login');
     if (moderationBlock) return res.status(403).json({ error: moderationBlock });
   }
@@ -1142,6 +1145,7 @@ app.post('/api/login', async (req, res) => {
     delete pendingDeletions[username];
     await kvPut('deletion_requests', pendingDeletions);
   }
+  await trust.applyDailyLogin(username);
   
   if (result.needsUpgrade) {
     const upgraded = result.upgradedRecord;
@@ -2577,6 +2581,7 @@ app.post('/api/tools/submit', upload.single('file'), async (req, res) => {
   await kvAppend('tool_submissions', item, 300);
 
   if (status === 'rejected') {
+    await trust.adjustTrust(session.username, trust.SCORE_RULES.toolRejected, '工具投稿初审未通过', { actor: 'system' });
     await pushSystemNotification(session.username,
       kind === 'update' ? '工具更新初审未通过' : '工具初审未通过',
       `AI 初审未通过：${ai.reason || '内容不符合要求'}。${kind === 'update' ? '原工具保持不变。' : '你可以修改后重新提交。'}`,
@@ -2661,6 +2666,7 @@ app.post('/api/admin/tool-submissions/:id/review', async (req, res) => {
       `管理员审核未通过。${adminReply || (item.kind === 'update' ? '原工具保持不变，请修改后重新提交更新。' : '请修改后重新提交。')}`,
       'warning', 'tool', '/submit-tool.html');
     await writeAudit('admin', 'tool:reject', item.id, adminReply || '审核退回');
+    await trust.adjustTrust(item.username, trust.SCORE_RULES.toolRejected, '工具投稿被驳回', { actor: 'admin' });
     return res.json({ success: true, submission: item });
   }
 
@@ -2791,6 +2797,7 @@ app.post('/api/admin/tool-submissions/:id/review', async (req, res) => {
     `你的工具「${item.name}」已通过审核并上线。${adminReply ? '管理员备注：' + adminReply : ''}`,
     'success', 'tool', `/usertool/${item.id}`);
   await writeAudit('admin', 'tool:approve', item.id, item.name);
+  await trust.adjustTrust(item.username, trust.SCORE_RULES.toolApproved, '工具投稿通过审核', { actor: 'admin' });
   res.json({ success: true, submission: item });
 });
 
@@ -7194,6 +7201,7 @@ app.post('/api/feedback', async (req, res) => {
     updatedAt: Date.now(),
   };
   await kvAppend('feedback', item, 500);
+  await trust.adjustTrust(session.username, trust.SCORE_RULES.feedback, '提交产品反馈', { actor: session.username });
   res.json({ success: true, feedback: item });
 });
 
@@ -7665,6 +7673,8 @@ app.post('/api/admin/reports/:id', async (req, res) => {
     if (report.targetUser === 'admin') return res.status(400).json({ error: '不能处罚管理员账号' });
     try {
       moderation = await applyModeration(report.targetUser, action, durationHours, note, session ? session.username : 'admin');
+      const trustDelta = action === 'warn' ? trust.SCORE_RULES.warn : (action === 'mute' ? trust.SCORE_RULES.mute : (action === 'ban' ? trust.SCORE_RULES.ban : 0));
+      if (trustDelta) await trust.adjustTrust(report.targetUser, trustDelta, '举报处理：' + action, { actor: session ? session.username : 'admin' });
     } catch (e) {
       return res.status(400).json({ error: e.message || '处罚失败' });
     }
@@ -7738,6 +7748,8 @@ app.post('/api/admin/users/:username/moderate', async (req, res) => {
     return res.status(400).json({ error: e.message || '处罚失败' });
   }
   const labels = { warn: '警告', mute: '禁言', ban: '封禁', unmute: '解除禁言', unban: '解除封禁' };
+  const trustDelta = action === 'warn' ? trust.SCORE_RULES.warn : (action === 'mute' ? trust.SCORE_RULES.mute : (action === 'ban' ? trust.SCORE_RULES.ban : 0));
+  if (trustDelta) await trust.adjustTrust(username, trustDelta, '管理员处罚：' + action, { actor: session ? session.username : 'admin' });
   const until = action === 'ban' || action === 'mute'
     ? `执行时间：${new Date(state.bannedFrom || state.mutedFrom).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })} 至 ${new Date(state.bannedUntil || state.mutedUntil).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}。`
     : '';
@@ -7794,6 +7806,40 @@ app.get('/api/user/moderation', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   res.json(await getModerationState(session.username));
+});
+
+// ===== 账号信誉分 =====
+app.get('/api/user/trust', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const state = await trust.getTrustState(session.username);
+  res.json({ success: true, ...(state || { score: null }), ...trust.trustMeta() });
+});
+
+app.get('/api/admin/users/:username/trust', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const username = String(req.params.username || '');
+  const users = (await kvGet('users')) || {};
+  if (!username || !users[username]) return res.status(404).json({ error: '用户不存在' });
+  const state = await trust.getTrustState(username);
+  res.json({ success: true, ...state, ...trust.trustMeta() });
+});
+
+app.post('/api/admin/users/:username/trust/adjust', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const username = String(req.params.username || '');
+  if (!username || username === 'admin') return res.status(400).json({ error: '不能调整这个账号' });
+  const users = (await kvGet('users')) || {};
+  if (!users[username]) return res.status(404).json({ error: '用户不存在' });
+  const delta = Number(req.body && req.body.delta);
+  const reason = String((req.body && req.body.reason) || '').replace(/[<>]/g, '').trim().slice(0, 200);
+  if (!Number.isFinite(delta) || Math.abs(delta) > 100 || Math.round(delta) === 0) {
+    return res.status(400).json({ error: '分值调整需为 -100 到 100 之间的非零整数' });
+  }
+  if (!reason) return res.status(400).json({ error: '请填写调整原因' });
+  const session = await getSession(getBearerToken(req));
+  const state = await trust.adjustTrust(username, Math.round(delta), reason, { actor: session ? session.username : 'admin' });
+  res.json({ success: true, ...state, ...trust.trustMeta() });
 });
 
 // ===== 处罚申诉 =====
@@ -8954,6 +9000,7 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   });
   await saveForumIndex(index);
 
+  await trust.adjustTrust(session.username, trust.SCORE_RULES.forumPost, '发布论坛帖子', { actor: session.username });
   const userScore = (await kvGet(`forum_score:${session.username}`)) || 0;
   await kvPut(`forum_score:${session.username}`, userScore + 10);
   await notifyMentionedUsers(cleanContent, session.username, post.authorDisplay, post.title, post.id);
@@ -9168,6 +9215,7 @@ app.post('/api/forum/posts/:id/comments', upload.array('images', 2), async (req,
 
   const userScore = (await kvGet(`forum_score:${session.username}`)) || 0;
   await kvPut(`forum_score:${session.username}`, userScore + 2);
+  await trust.adjustTrust(session.username, trust.SCORE_RULES.forumComment, '发表论坛评论', { actor: session.username });
   await notifyMentionedUsers(comment.content, session.username, comment.authorDisplay, post.title, post.id);
 
   res.json({ success: true, comment });

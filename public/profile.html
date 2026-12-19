@@ -560,7 +560,20 @@
           </div>
         </div>
 
-        <div class="profile-section">
+                <div class="profile-section" id="trustSection">
+          <div class="profile-section-title">账号信誉分</div>
+          <div style="display:flex;align-items:center;gap:14px;margin-bottom:8px;">
+            <div id="trustScore" style="font-size:2.2rem;font-weight:800;line-height:1;color:var(--primary);">--</div>
+            <div>
+              <div id="trustStatus" style="font-weight:700;">加载中…</div>
+              <div id="trustRecovery" class="hint" style="text-align:left;margin:2px 0 0;"></div>
+            </div>
+          </div>
+          <div id="trustRules" class="hint" style="text-align:left;margin-bottom:8px;line-height:1.7;"></div>
+          <div id="trustHistory" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+<div class="profile-section">
           <div class="profile-section-title">危险操作</div>
           <div class="btn-row">
             <button class="pbtn pbtn-outline" id="logoutBtn">退出登录</button>
@@ -1157,6 +1170,37 @@
       localStorage.removeItem('greenbox_user');
       window.location.href = '/';
     });
+
+    function trustEsc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+    }
+
+    async function loadTrust() {
+      const scoreEl = document.getElementById('trustScore');
+      const statusEl = document.getElementById('trustStatus');
+      const recoveryEl = document.getElementById('trustRecovery');
+      const rulesEl = document.getElementById('trustRules');
+      const historyEl = document.getElementById('trustHistory');
+      if (!scoreEl) return;
+      try {
+        const res = await fetch('/api/user/trust', { headers: { Authorization: `Bearer ${token}` } });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error || '加载失败');
+        if (d.score == null) { scoreEl.textContent = '管理员'; statusEl.textContent = '管理员账号不参与信誉分'; return; }
+        scoreEl.textContent = d.score;
+        scoreEl.style.color = d.score < d.banThreshold ? '#dc2626' : (d.score < d.muteThreshold ? '#d97706' : 'var(--primary)');
+        statusEl.textContent = d.score < d.banThreshold ? '信誉过低 · 自动封禁风险' : (d.score < d.muteThreshold ? '信誉偏低 · 自动禁言风险' : '信誉良好');
+        recoveryEl.textContent = '每 ' + d.recoveryHours + ' 小时自动 +' + d.recoveryAmount + ' 分（上限 ' + d.maxScore + ' 分）';
+        rulesEl.textContent = '初始 ' + d.initialScore + ' 分。低于 ' + d.muteThreshold + ' 分自动禁言 ' + d.autoMuteHours + ' 小时；低于 ' + d.banThreshold + ' 分自动封禁 ' + Math.round(d.autoBanHours / 24) + ' 天。每日登录、发帖、评论、工具过审等加分；警告/禁言/封禁、工具被驳回等扣分。';
+        const rows = (d.history || []).slice(0, 8);
+        historyEl.innerHTML = rows.length ? rows.map(function (h) {
+          const delta = Number(h.delta) || 0;
+          return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:.75rem;padding:6px 8px;border-radius:8px;background:var(--bg-alt);"><span>' + trustEsc(h.reason || '分值变动') + '</span><b style="flex:none;color:' + (delta < 0 ? '#dc2626' : '#16a34a') + ';">' + (delta > 0 ? '+' : '') + delta + ' → ' + trustEsc(h.score) + '</b></div>';
+        }).join('') : '<div class="hint" style="text-align:left;">暂无信誉记录</div>';
+      } catch (e) {
+        statusEl.textContent = e.message || '加载失败';
+      }
+    }
 
     async function loadAssistantPrefs() {
       try {
