@@ -474,6 +474,7 @@
 
     .ai-msg-row { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
     .ai-tool-log { display: flex; flex-direction: column; gap: 4px; margin: 0 0 7px; }
+  .ai-timeline { display: flex; flex-direction: column; gap: 7px; min-width: 0; margin: 0 0 7px; }
     .ai-file-log { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
     .ai-file-event { display: block; font-size: 11px; color: var(--ai-text); background: rgba(34,197,94,.08); border: 1px solid rgba(34,197,94,.3); border-radius: 8px; overflow: hidden; }
     .ai-file-event summary { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 7px 9px; cursor: pointer; list-style: none; }
@@ -2155,9 +2156,7 @@
               <summary>思考过程</summary>
               <div class="ai-thought-content"></div>
             </details>
-            <div class="ai-tool-log"></div>
-            <div class="msg-content"><div class="ai-typing"><span></span><span></span><span></span></div></div>
-            <div class="ai-file-log"></div>
+            <div class="ai-timeline"></div>
           </div></div>
         `;
         msgsEl.appendChild(row);
@@ -2165,9 +2164,46 @@
 
         const thoughtDetails = row.querySelector('.ai-thought');
         const thoughtContentEl = row.querySelector('.ai-thought-content');
-        const toolLogEl = row.querySelector('.ai-tool-log');
-        const fileLogEl = row.querySelector('.ai-file-log');
-        const contentEl = row.querySelector('.msg-content');
+        const toolLogEl = row.querySelector('.ai-timeline');
+        const fileLogEl = toolLogEl;
+        let contentEl = null;
+        const contentSegments = [];
+        function createContentBlock() {
+          const el = document.createElement('div');
+          el.className = 'msg-content';
+          toolLogEl.appendChild(el);
+          return el;
+        }
+        function prepareForTimelineItem() {
+          if (contentEl && contentEl.parentElement === toolLogEl && !contentEl.textContent.trim()) {
+            const idx = contentSegments.findIndex(function (s) { return s.el === contentEl; });
+            if (idx >= 0) contentSegments.splice(idx, 1);
+            contentEl.remove();
+          }
+        }
+        function afterTimelineItem() {
+          contentEl = createContentBlock();
+          contentSegments.push({ el: contentEl, start: fullText.length });
+        }
+        function renderContentSegments(source) {
+          const text = String(source == null ? '' : source);
+          const canSlice = text === fullText;
+          contentSegments.forEach(function (seg, i) {
+            if (!seg.el || !seg.el.parentElement) return;
+            let chunk = '';
+            if (canSlice) {
+              const end = i + 1 < contentSegments.length ? contentSegments[i + 1].start : text.length;
+              chunk = text.slice(seg.start, end);
+            } else if (i === contentSegments.length - 1) {
+              chunk = text;
+            }
+            seg.el.innerHTML = chunk ? renderMarkdown(chunk) : '';
+            if (chunk) attachCodeCopy(seg.el);
+          });
+        }
+        contentEl = createContentBlock();
+        contentEl.innerHTML = '<div class="ai-typing"><span></span><span></span><span></span></div>';
+        contentSegments.push({ el: contentEl, start: 0 });
         let toolPendingEl = null;
         let toolPendingTimer = null;
         let toolPendingStart = 0;
@@ -2226,8 +2262,7 @@
           previewTimer = setTimeout(function () {
             previewTimer = null;
             if (!finalAnswer) return;
-            contentEl.innerHTML = renderMarkdown(finalAnswer);
-            attachCodeCopy(contentEl);
+            renderContentSegments(finalAnswer);
             scrollIfSticky();
           }, 100);
         }
@@ -2346,9 +2381,11 @@
                   const toolKey = json.id ? String(json.id) : '';
                   let item = toolKey ? Array.from(toolLogEl.children).find(function (el) { return el.getAttribute('data-tool-id') === toolKey; }) : null;
                   if (!item) {
+                    prepareForTimelineItem();
                     item = document.createElement('details');
                     if (toolKey) item.setAttribute('data-tool-id', toolKey);
                     toolLogEl.appendChild(item);
+                    afterTimelineItem();
                   }
                   const wasOpen = item.open;
                   const running = json.type !== 'tool';
@@ -2388,6 +2425,7 @@
 
               if (json.type === 'file') {
                 if (fileLogEl) {
+                  prepareForTimelineItem();
                   const item = document.createElement('details');
                   item.className = 'ai-file-event';
                   const path = json.path || '';
@@ -2397,6 +2435,7 @@
                   const targetLabel = json.itemId ? '打开创作中心' : '打开工作区';
                   item.innerHTML = '<summary><span class="ai-file-mark">' + actionLabel + '</span><b>' + escapeHtml(path) + '</b><a href="' + target + '" target="_blank" rel="noopener">' + targetLabel + '</a></summary>' + preview;
                   fileLogEl.appendChild(item);
+                  afterTimelineItem();
                   scrollIfSticky();
                 }
                 continue;
@@ -2481,8 +2520,7 @@
 
           clearPreviewTimer();
           // 保留流式消息和工具位置，不要整体替换
-          contentEl.innerHTML = renderMarkdown(finalAnswer);
-          attachCodeCopy(contentEl);
+          renderContentSegments(finalAnswer);
 
           await saveCurrentSession();
 
@@ -2492,8 +2530,7 @@
           if (aborted) {
             const partial = String(finalAnswer || fullText || '').trim();
             if (partial) {
-              contentEl.innerHTML = renderMarkdown(partial);
-              attachCodeCopy(contentEl);
+              renderContentSegments(partial);
               currentMessages.push({
                 role: 'assistant',
                 content: partial,
