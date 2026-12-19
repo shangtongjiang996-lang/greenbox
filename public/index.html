@@ -1011,7 +1011,17 @@
       object-fit: cover; border: 2px solid var(--primary, var(--primary));
       vertical-align: middle; margin-right: 6px;
     }
-  </style>
+  
+  .daily-brief{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:18px 0 22px;padding:16px 18px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(22,163,74,.10),rgba(255,255,255,.75));box-shadow:0 8px 24px rgba(15,23,42,.05)}
+  .daily-brief[hidden]{display:none}
+  .daily-brief-kicker{font-size:.7rem;font-weight:800;letter-spacing:.08em;color:var(--primary-dark);margin-bottom:5px}
+  .daily-brief h2{margin:0 0 5px;font-size:1.08rem;color:var(--text)}
+  .daily-brief p{margin:0;color:var(--muted);font-size:.8rem;line-height:1.65}
+  .daily-brief-actions{display:flex;align-items:center;gap:7px;flex:none;flex-wrap:wrap}
+  .daily-brief-later{border:0;background:transparent;color:var(--muted);font:inherit;font-size:.74rem;padding:8px 6px;cursor:pointer}
+  .daily-brief-later:hover{color:var(--text)}
+  @media(max-width:700px){.daily-brief{align-items:flex-start;flex-direction:column;padding:14px}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
+</style>
 </head>
 <body>
 
@@ -1048,6 +1058,17 @@
       <h1>让工具更简单</h1>
       <p>GreenBox 汇集了日常实用小工具，全部免费、在线即用。</p>
       <a href="tools.html" class="btn-primary">浏览所有工具 →</a>
+    </section>
+    <section class="daily-brief" id="dailyBrief" hidden>
+      <div class="daily-brief-copy">
+        <div class="daily-brief-kicker">每日 AI 简报</div>
+        <h2>今天想让 AI 帮你看看时事热点吗？</h2>
+        <p>用联网搜索整理今日热点、科技新闻和重要事件，自动生成表格和来源链接。</p>
+      </div>
+      <div class="daily-brief-actions">
+        <button type="button" class="btn-primary" id="dailyBriefGo">让 AI 生成今日热点</button>
+        <button type="button" class="daily-brief-later" id="dailyBriefLater">今天不再提示</button>
+      </div>
     </section>
     <section class="featured-tools">
       <h2>热门工具</h2>
@@ -2629,6 +2650,11 @@
         await saveCurrentSession();
       });
 
+      window.gbStartDailyBrief = function (prompt) {
+        if (!panel.classList.contains('open')) btn.click();
+        setTimeout(function () { sendToAI(prompt); }, 450);
+      };
+
       sendBtn.addEventListener('click', () => {
         if (sending) {
           if (streamAbort) {
@@ -2839,6 +2865,30 @@
       }
     })();
   </script>
+<script>
+(function () {
+  var card = document.getElementById('dailyBrief');
+  if (!card) return;
+  var key = 'gb_daily_ai_brief_date';
+  var today = new Date();
+  var ymd = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+  var token = '';
+  try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
+  if (!token || localStorage.getItem(key) === ymd) { card.hidden = true; return; }
+  card.hidden = false;
+  function dismiss() {
+    try { localStorage.setItem(key, ymd); } catch (e) {}
+    card.hidden = true;
+  }
+  document.getElementById('dailyBriefLater').addEventListener('click', dismiss);
+  document.getElementById('dailyBriefGo').addEventListener('click', function () {
+    dismiss();
+    var prompt = '请联网搜索并整理 ' + ymd + ' 的时事热点、科技新闻和重要事件，按主题分类，用 Markdown 表格列出标题、摘要和来源链接，最后给出三条一句话速览。必须使用 web_search，重要的信息用 web_fetch 核实。';
+    if (typeof window.gbStartDailyBrief === 'function') window.gbStartDailyBrief(prompt);
+    else { var b = document.getElementById('aiChatBtn'); if (b) b.click(); }
+  });
+})();
+</script>
 <script src="/dialog.js"></script>
 </body>
 </html>
