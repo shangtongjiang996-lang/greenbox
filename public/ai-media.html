@@ -50,6 +50,34 @@
     .media-result-meta a { color: #168a48; }
     .media-progress { height: 8px; background: #e5eee7; border-radius: 999px; overflow: hidden; margin-top: 14px; display: none; }
     .media-progress > i { display: block; height: 100%; width: 0%; background: #168a48; border-radius: inherit; transition: width .35s ease; }
+    .media-waiting { position: relative; overflow: hidden; padding: 28px 22px 22px; border-radius: 18px; border: 1px solid rgba(232,206,146,.38); background: linear-gradient(135deg, #09291d 0%, #124a33 48%, #0a2d21 100%); color: #f5f1e4; text-align: center; box-shadow: 0 22px 55px rgba(7,42,27,.28), inset 0 1px 0 rgba(255,245,214,.12); }
+    .media-waiting::before { content: ''; position: absolute; inset: -45%; background: radial-gradient(circle at 28% 22%, rgba(240,210,143,.25), transparent 34%), radial-gradient(circle at 78% 72%, rgba(113,211,162,.18), transparent 32%); animation: mwAura 8s ease-in-out infinite alternate; pointer-events: none; }
+    .media-waiting::after { content: ''; position: absolute; top: 0; left: -65%; width: 45%; height: 100%; background: linear-gradient(100deg, transparent, rgba(255,246,218,.13), transparent); transform: skewX(-18deg); animation: mwShine 4.8s ease-in-out infinite; pointer-events: none; }
+    .media-waiting > * { position: relative; z-index: 1; }
+    .mw-orbit { position: relative; width: 68px; height: 68px; margin: 0 auto 14px; border-radius: 50%; border: 1px solid rgba(236,211,150,.45); display: flex; align-items: center; justify-content: center; }
+    .mw-orbit::before, .mw-orbit::after { content: ''; position: absolute; inset: 7px; border-radius: 50%; border: 1px solid transparent; border-top-color: rgba(246,227,177,.85); border-right-color: rgba(246,227,177,.2); animation: mwSpin 2.8s linear infinite; }
+    .mw-orbit::after { inset: 15px; border-top-color: rgba(139,222,174,.65); border-right-color: transparent; animation-direction: reverse; animation-duration: 2.1s; }
+    .mw-orbit span { font-size: 1.3rem; color: #f2d792; animation: mwPulse 2.2s ease-in-out infinite; }
+    .mw-kicker { color: #e8ce92; font-size: .65rem; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; }
+    .mw-title { margin: 8px 0 5px; font-family: Georgia, 'Times New Roman', 'Noto Serif SC', serif; font-size: 1.38rem; letter-spacing: .04em; color: #fff8e7; }
+    .mw-sub { color: rgba(241,248,240,.76); font-size: .8rem; line-height: 1.7; min-height: 1.7em; }
+    .mw-track { height: 7px; margin: 18px auto 9px; max-width: 530px; background: rgba(255,255,255,.11); border-radius: 999px; overflow: hidden; }
+    .mw-track i { display: block; height: 100%; width: 0%; border-radius: inherit; background: linear-gradient(90deg, #b58d43, #f2dda5 55%, #d2ae5f); box-shadow: 0 0 16px rgba(242,221,165,.4); transition: width .5s ease; position: relative; overflow: hidden; }
+    .mw-track i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent, rgba(255,255,255,.5), transparent); transform: translateX(-100%); animation: mwBarShine 1.8s ease-in-out infinite; }
+    .mw-track.indeterminate i { width: 38% !important; animation: mwIndeterminate 1.7s ease-in-out infinite; }
+    .mw-meta { display: flex; justify-content: space-between; gap: 10px; max-width: 530px; margin: 0 auto; color: rgba(241,248,240,.56); font-size: .68rem; }
+    .mw-elapsed { color: #e5cd94; font-variant-numeric: tabular-nums; }
+    .mw-stages { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px; margin: 16px auto 0; max-width: 630px; }
+    .mw-stages span { padding: 4px 8px; border: 1px solid rgba(235,212,158,.16); border-radius: 999px; color: rgba(241,248,240,.45); font-size: .63rem; transition: all .4s ease; }
+    .mw-stages span.active { color: #fbf0d2; border-color: rgba(235,212,158,.55); background: rgba(235,212,158,.1); box-shadow: 0 0 16px rgba(235,212,158,.12); }
+    .mw-tip { margin-top: 12px; color: #76867c; font-size: .7rem; text-align: center; line-height: 1.7; }
+    @keyframes mwSpin { to { transform: rotate(360deg); } }
+    @keyframes mwPulse { 50% { transform: scale(1.18); opacity: .7; } }
+    @keyframes mwAura { to { transform: translate3d(3%, -2%, 0) scale(1.08); } }
+    @keyframes mwShine { 0%, 60% { left: -65%; } 100% { left: 125%; } }
+    @keyframes mwBarShine { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+    @keyframes mwIndeterminate { 0% { transform: translateX(-120%); } 100% { transform: translateX(340%); } }
+    @media (prefers-reduced-motion: reduce) { .media-waiting::before, .media-waiting::after, .mw-orbit::before, .mw-orbit::after, .mw-orbit span, .mw-track i::after, .mw-track.indeterminate i { animation: none; } }
     .media-note { margin-top: 18px; padding: 12px 14px; border: 1px dashed #cfdcd3; border-radius: 12px; color: #66766d; font-size: .74rem; line-height: 1.75; }
     .media-login { display: none; background: #fff; border: 1px solid #dbe7de; border-radius: 18px; padding: 30px; text-align: center; }
     .media-login a { display: inline-block; margin-top: 12px; padding: 10px 20px; background: #168a48; color: #fff; text-decoration: none; border-radius: 10px; font-weight: 800; }
@@ -251,33 +279,95 @@
   document.getElementById('imageResult').addEventListener('click', function (e) { handleAction(e, document.getElementById('imageStatus')); });
   document.getElementById('videoResult').addEventListener('click', function (e) { handleAction(e, document.getElementById('videoStatus')); });
 
+  function waitingMarkup(kind) {
+    var stages = kind === 'video' ? ['任务排队', '分镜解析', '画面渲染', '编码封装'] : ['理解描述', '构图设计', '细节渲染', '整理作品'];
+    var title = kind === 'video' ? '正在为你制作短片' : '正在为你绘制作品';
+    var sub = kind === 'video' ? '请保持页面打开，视频生成可能需要几分钟' : '请稍候，完成后会自动显示在这里';
+    var tip = kind === 'video' ? '小提示：描述主体、动作、镜头和氛围，短片会更有电影感。' : '小提示：描述主体、风格、光线和构图，作品会更接近你的想象。';
+    return '<div class="media-waiting" data-kind="' + kind + '">' +
+      '<div class="mw-orbit"><span>✦</span></div>' +
+      '<div class="mw-kicker">AGNES AI · 创作进行中</div>' +
+      '<div class="mw-title">' + title + '</div>' +
+      '<div class="mw-sub">' + sub + '</div>' +
+      '<div class="mw-track"><i></i></div>' +
+      '<div class="mw-meta"><span class="mw-elapsed">0s</span><span>' + (kind === 'video' ? '生成完成后自动显示' : '完成后自动显示') + '</span></div>' +
+      '<div class="mw-stages">' + stages.map(function (s) { return '<span>' + s + '</span>'; }).join('') + '</div>' +
+      '</div><div class="mw-tip">' + tip + '</div>';
+  }
+  function startWaiting(kind, container) {
+    var t0 = Date.now(), value = kind === 'video' ? 0 : 4, stopped = false, timer = null;
+    container.innerHTML = waitingMarkup(kind);
+    var panel = container.querySelector('.media-waiting');
+    var bar = panel.querySelector('.mw-track i');
+    var track = panel.querySelector('.mw-track');
+    var sub = panel.querySelector('.mw-sub');
+    var elapsed = panel.querySelector('.mw-elapsed');
+    var stages = Array.prototype.slice.call(panel.querySelectorAll('.mw-stages span'));
+    var steps = kind === 'video' ? ['正在排队视频任务', '正在解析分镜与运镜', '正在渲染画面', '正在编码与封装'] : ['正在理解描述与氛围', '正在搭建画面构图', '正在渲染细节与光影', '正在整理你的作品'];
+    if (kind === 'video') track.classList.add('indeterminate');
+    function stageFor(v) {
+      if (kind === 'video') { if (v < 10) return 0; if (v < 45) return 1; if (v < 80) return 2; return 3; }
+      return Math.min(3, Math.floor(v / 24));
+    }
+    function paint() {
+      if (stopped) return;
+      elapsed.textContent = Math.max(0, Math.round((Date.now() - t0) / 1000)) + 's';
+      bar.style.width = value + '%';
+      var s = stageFor(value);
+      sub.textContent = steps[s];
+      stages.forEach(function (el, i) { el.classList.toggle('active', i === s); });
+    }
+    function tick() {
+      if (stopped) return;
+      if (kind === 'image') value = Math.min(93, value + 2 + Math.random() * 5);
+      paint();
+      timer = setTimeout(tick, 850);
+    }
+    tick();
+    return {
+      setProgress: function (p) {
+        if (stopped) return;
+        var n = Number(p) || 0;
+        if (kind === 'video') {
+          value = Math.max(value, Math.max(0, Math.min(99, n)));
+          if (value <= 0) track.classList.add('indeterminate'); else track.classList.remove('indeterminate');
+        }
+        paint();
+      },
+      complete: function () { value = 100; paint(); },
+      stop: function () { stopped = true; if (timer) clearTimeout(timer); timer = null; }
+    };
+  }
+
   document.getElementById('imageBtn').addEventListener('click', async function () {
     var btn = this, status = document.getElementById('imageStatus'), result = document.getElementById('imageResult');
     var prompt = document.getElementById('imagePrompt').value.trim();
     if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的图像描述', true); return; }
     if (uploading.image) { setStatus(status, '参考图仍在上传，请稍候', true); return; }
     btn.disabled = true; setStatus(status, uploaded.image ? '正在按参考图生成，通常需要 10–30 秒…' : '正在生成图像，通常需要 10–30 秒…');
-    result.innerHTML = '';
+    var wait = startWaiting('image', result);
     try {
       var payload = { prompt: prompt, size: document.getElementById('imageSize').value, ratio: document.getElementById('imageRatio').value };
       if (uploaded.image) payload.imageUrl = uploaded.image;
       var res = await fetch('/api/ai/image', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       var d = await readJson(res);
       if (!res.ok) throw new Error(d.error || '图像生成失败');
+      wait.stop();
       var title = 'greenbox-image-' + (d.taskId || Date.now()).toString().replace(/[^a-zA-Z0-9]/g, '').slice(0, 24);
       result.innerHTML = '<img src="' + esc(d.url) + '" alt="AI 生成图像"><div class="media-result-meta"><span>' + esc(d.model) + ' · ' + esc(d.size) + ' · ' + esc(d.ratio) + (uploaded.image ? ' · 图生图' : '') + '</span><span>' + (d.unlimited ? '管理员不计数' : '今日剩余 ' + esc(d.remaining) + ' 次') + '</span>' + actionButtons(d.url, 'image', title) + '</div>';
       setStatus(status, '图像生成完成');
       loadInfo();
-    } catch (e) { result.innerHTML = '<div class="media-status error">' + esc(e.message || '生成失败') + '</div>'; setStatus(status, '', false); }
+    } catch (e) { wait.stop(); result.innerHTML = '<div class="media-status error">' + esc(e.message || '生成失败') + '</div>'; setStatus(status, '', false); }
     finally { btn.disabled = false; }
   });
 
   document.getElementById('videoBtn').addEventListener('click', async function () {
-    var btn = this, status = document.getElementById('videoStatus'), result = document.getElementById('videoResult'), progress = document.getElementById('videoProgress');
+    var btn = this, status = document.getElementById('videoStatus'), result = document.getElementById('videoResult');
     var prompt = document.getElementById('videoPrompt').value.trim();
     if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的视频描述', true); return; }
     if (uploading.video) { setStatus(status, '首帧图仍在上传，请稍候', true); return; }
-    btn.disabled = true; setStatus(status, uploaded.video ? '正在创建图生视频任务…' : '正在创建视频任务…'); result.innerHTML = ''; progress.style.display = 'none';
+    btn.disabled = true; setStatus(status, uploaded.video ? '正在创建图生视频任务…' : '正在创建视频任务…');
+    var wait = startWaiting('video', result);
     try {
       var payload = { prompt: prompt, seconds: document.getElementById('videoSeconds').value, aspect_ratio: document.getElementById('videoRatio').value };
       if (uploaded.video) payload.imageUrl = uploaded.video;
@@ -285,25 +375,24 @@
       var d = await readJson(res);
       if (!res.ok) throw new Error(d.error || '视频任务创建失败');
       setStatus(status, '视频任务已创建，正在排队生成…');
-      progress.style.display = 'block';
       loadInfo();
       var poll = async function (videoId, model, tries) {
-        if (tries > 120) { setStatus(status, '视频生成超时，请稍后重新查询', true); btn.disabled = false; return; }
+        if (tries > 120) { wait.stop(); setStatus(status, '视频生成超时，请稍后重新查询', true); btn.disabled = false; return; }
         try {
           var r = await fetch('/api/ai/video/' + encodeURIComponent(videoId), { headers: { Authorization: 'Bearer ' + token } });
           var x = await readJson(r);
           if (!r.ok) throw new Error(x.error || '状态查询失败');
           var percent = Math.max(0, Math.min(100, Number(x.progress) || 0));
-          progress.querySelector('i').style.width = percent + '%';
+          wait.setProgress(percent);
           if (x.status === 'completed' && x.url) {
-            progress.querySelector('i').style.width = '100%';
+            wait.stop();
             var title = 'greenbox-video-' + videoId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24);
             result.innerHTML = '<video src="' + esc(x.url) + '" controls playsinline></video><div class="media-result-meta"><span>' + esc(model) + ' · 720P</span>' + actionButtons(x.url, 'video', title) + '</div>';
             setStatus(status, '视频生成完成');
             btn.disabled = false;
             return;
           }
-          if (x.status === 'failed') { setStatus(status, '视频生成失败：' + (x.error || '请稍后重试'), true); btn.disabled = false; return; }
+          if (x.status === 'failed') { wait.stop(); result.innerHTML = '<div class="media-status error">' + esc(x.error || '视频生成失败') + '</div>'; setStatus(status, '视频生成失败', true); btn.disabled = false; return; }
           setStatus(status, '生成中… ' + percent + '%');
           pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 3000);
         } catch (e) {
@@ -312,7 +401,7 @@
         }
       };
       poll(d.videoId, d.model, 0);
-    } catch (e) { setStatus(status, e.message || '视频任务创建失败', true); btn.disabled = false; }
+    } catch (e) { wait.stop(); result.innerHTML = '<div class="media-status error">' + esc(e.message || '视频任务创建失败') + '</div>'; setStatus(status, '', true); btn.disabled = false; }
   });
 
   loadInfo();
