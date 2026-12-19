@@ -619,7 +619,7 @@
     state.messages.push({ role: 'user', content: text });
     schedulePersist();
     const timeline = addMessage('assistant', '');
-    timeline.innerHTML = '<div class="ac-text placeholder">正在分析并调用工具…</div>';
+    timeline.innerHTML = '<div class="ac-text placeholder">正在思考…</div>';
     let full = '';
     try {
       const selected = $('acModel').value || state.model;

@@ -553,6 +553,10 @@
             <input id="assistantCallUser" maxlength="30" placeholder="AI 怎么称呼你，例如：小林" style="flex:1;min-width:160px;padding:0.5rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);">
             <input id="assistantName" maxlength="30" placeholder="AI 的名字，例如：绿宝" style="flex:1;min-width:160px;padding:0.5rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);">
             <button class="pbtn pbtn-outline" type="button" id="assistantSaveBtn">保存</button>
+            <label style="flex-basis:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-alt);">
+              <span><strong>Agent 模式</strong><span class="hint" style="display:block;margin-top:2px;text-align:left;">默认开启。开启后 AI 可自动调用工作区、联网搜索等工具；关闭后不自动调用工具。</span></span>
+              <input type="checkbox" id="assistantAgentMode" checked style="width:18px;height:18px;flex:none;">
+            </label>
           </div>
         </div>
 
@@ -1161,6 +1165,7 @@
         if (res.ok) {
           document.getElementById('assistantCallUser').value = data.callUser || '';
           document.getElementById('assistantName').value = data.assistantName || '';
+          document.getElementById('assistantAgentMode').checked = data.agentMode !== false;
         }
       } catch (e) {}
     }
@@ -1171,7 +1176,8 @@
           method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             callUser: document.getElementById('assistantCallUser').value.trim(),
-            assistantName: document.getElementById('assistantName').value.trim()
+            assistantName: document.getElementById('assistantName').value.trim(),
+            agentMode: document.getElementById('assistantAgentMode').checked
           })
         });
         const data = await res.json();

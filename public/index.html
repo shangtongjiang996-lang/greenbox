@@ -1193,7 +1193,7 @@
       <div class="ai-model-bar">
         <span class="ai-model-label">模型</span>
         <select id="aiModelSelect" class="ai-model-select" aria-label="选择 AI 模型" title="选择 AI 模型"></select>
-        <label class="ai-toggle" title="开启后 AI 会直接读写云端工作区，自动规划并连续执行多步任务"><input type="checkbox" id="aiUseWorkspace"> Agent 模式</label>
+        
         <a href="/workspace.html" target="_blank" rel="noopener" class="ai-workspace-open" title="打开云端工作区" aria-label="打开云端工作区"><svg class="ico" aria-hidden="true"><use href="/icons.svg#tool"/></svg></a>
         <span class="ai-model-hint" id="aiModelQuotaText">可切换不同服务商</span>
         <button type="button" class="ai-model-quota-btn" id="aiModelQuotaBtn">查看各模型额度</button>
@@ -2186,7 +2186,7 @@
         }
 
         function showToolStatus(text) {
-          if (!toolLogEl) return;
+          if (!toolLogEl || !sawToolEvent) return;
           if (!toolPendingEl) {
             toolPendingStart = Date.now();
             toolPendingEl = document.createElement('div');
@@ -2212,7 +2212,7 @@
         }
 
         function startToolPending(force) {
-          if (!toolLogEl || (!force && !document.getElementById('aiUseWorkspace')?.checked)) return;
+          if (!toolLogEl) return;
           clearToolPending();
           sawToolEvent = false;
           toolPendingStart = Date.now();
@@ -2229,10 +2229,6 @@
           }, 500);
         }
 
-        startToolPending(/工作区|项目|文件|代码|读取|修改|写入|替换|删除|生成|创建|制作|工具|游戏/.test(text));
-        const agentIntent = /工作区|项目|文件|代码|读取|修改|写入|替换|删除|生成|创建|制作|工具|游戏|agent/i.test(text);
-        const wsToggle = document.getElementById('aiUseWorkspace');
-        if (agentIntent && wsToggle && !wsToggle.checked) wsToggle.checked = true;
         sending = true;
         sendBtn.disabled = false;
 
@@ -2275,7 +2271,6 @@
             model: ownSelected ? undefined : (selectedModelId || undefined),
             useOwnKey: ownSelected,
             keyId: ownSelected ? selectedModelId.slice(4) : undefined,
-            workspaceTools: !!document.getElementById('aiUseWorkspace').checked,
           };
           const res = await fetch('/api/chat/stream', {
             method: 'POST',

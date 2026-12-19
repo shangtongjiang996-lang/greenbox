@@ -1448,6 +1448,7 @@ app.get('/api/assistant/prefs', async (req, res) => {
   res.json({
     callUser: String(prefs.callUser || '').slice(0, 30),
     assistantName: String(prefs.assistantName || 'GreenBox AI').slice(0, 30),
+    agentMode: prefs.agentMode !== false,
   });
 });
 
@@ -1456,8 +1457,9 @@ app.put('/api/assistant/prefs', async (req, res) => {
   if (!session) return res.status(401).json({ error: '请先登录' });
   const callUser = String((req.body && req.body.callUser) || '').replace(/[<>]/g, '').trim().slice(0, 30);
   const assistantName = String((req.body && req.body.assistantName) || '').replace(/[<>]/g, '').trim().slice(0, 30) || 'GreenBox AI';
-  await kvPut(`assistant_prefs:${session.username}`, { callUser, assistantName, updatedAt: Date.now() });
-  res.json({ success: true, callUser, assistantName });
+  const agentMode = req.body && typeof req.body.agentMode === 'boolean' ? req.body.agentMode : true;
+  await kvPut(`assistant_prefs:${session.username}`, { callUser, assistantName, agentMode, updatedAt: Date.now() });
+  res.json({ success: true, callUser, assistantName, agentMode });
 });
 
 // ===== 云端工作区（按用户隔离，供 AI 工具读写文本文件） =====
@@ -6247,8 +6249,10 @@ app.post('/api/chat/stream', async (req, res) => {
 
     if (messages.length === 0) return res.status(400).json({ error: '消息内容为空' });
     const lastUserMessage = messages.slice().reverse().find(m => m.role === 'user');
-    const wantsWorkspace = !!body.workspaceTools || /工作区|项目|读取|修改|文件|代码|生成|创建|制作|工具|游戏/.test(String(lastUserMessage && lastUserMessage.content || ''));
-    const wantsWeb = /联网|上网|搜索|搜一下|查一下|查找|最新|今天|新闻|实时|网页|资料|官网|天气|价格/.test(String(lastUserMessage && lastUserMessage.content || ''));
+    const assistantPrefs = await kvGet(`assistant_prefs:${session.username}`) || {};
+    const agentModeEnabled = assistantPrefs.agentMode !== false;
+    const wantsWorkspace = agentModeEnabled && (!!body.workspaceTools || /工作区|项目|读取|修改|文件|代码|生成|创建|制作|工具|游戏/.test(String(lastUserMessage && lastUserMessage.content || '')));
+    const wantsWeb = agentModeEnabled && /联网|上网|搜索|搜一下|查一下|查找|最新|今天|新闻|实时|网页|资料|官网|天气|价格/.test(String(lastUserMessage && lastUserMessage.content || ''));
     const wantsAgent = wantsWorkspace || wantsWeb;
 
     const requestedModelId = String((body && body.model) || '').trim();
@@ -6277,7 +6281,6 @@ app.post('/api/chat/stream', async (req, res) => {
     }
 
     let sysPrompt = cfg.systemPrompt || DEFAULT_CHAT_CONFIG.systemPrompt;
-    const assistantPrefs = await kvGet(`assistant_prefs:${session.username}`) || {};
     if (assistantPrefs.callUser) sysPrompt += `\n用户希望你称呼TA为“${String(assistantPrefs.callUser).slice(0, 30)}”。`;
     if (assistantPrefs.assistantName) sysPrompt += `\n你的名字是“${String(assistantPrefs.assistantName).slice(0, 30)}”。`;
     if (wantsWorkspace) {
