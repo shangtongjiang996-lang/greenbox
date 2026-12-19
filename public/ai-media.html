@@ -34,6 +34,14 @@
     .media-btn { border: 0; border-radius: 11px; padding: 11px 22px; background: #168a48; color: #fff; font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
     .media-btn:hover { background: #126d39; }
     .media-btn:disabled { opacity: .55; cursor: wait; }
+    .media-link-btn { border: 1px solid #cfe3d3; background: #fff; color: #168a48; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: .74rem; font-weight: 700; cursor: pointer; }
+    .media-link-btn:hover { background: #f0fdf4; }
+    .media-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+    .media-upload-btn { border: 1px dashed #a9cbb4; border-radius: 10px; padding: 8px 13px; color: #168a48; background: #f6fcf7; font-size: .78rem; font-weight: 800; cursor: pointer; }
+    .media-upload-btn:hover { background: #eafaf0; }
+    .media-upload-preview { display: flex; align-items: center; gap: 8px; }
+    .media-upload-preview img { width: 58px; height: 58px; object-fit: cover; border-radius: 9px; border: 1px solid #dbe7de; }
+    .media-remove-btn { border: 0; background: transparent; color: #6b7c71; font: inherit; font-size: .74rem; cursor: pointer; text-decoration: underline; }
     .media-status { color: #64756b; font-size: .78rem; line-height: 1.6; }
     .media-status.error { color: #b91c1c; }
     .media-result { margin-top: 20px; min-height: 0; }
@@ -82,7 +90,13 @@
       </div>
       <section class="media-card" id="imageTab">
         <label for="imagePrompt">图像描述</label>
-        <textarea id="imagePrompt" maxlength="1200" placeholder="例如：清晨薄雾中的绿色山谷，电影级写实风格，柔和金色光线，高清细节"></textarea>
+        <textarea id="imagePrompt" maxlength="1200" placeholder="例如：清晨薄雾中的绿色山谷，电影级写实风格，柔和金色光线，高清细节。上传图片后可填写修改要求，如“把背景改成海边日落”"></textarea>
+        <div class="media-upload-row">
+          <label class="media-upload-btn" for="imageFile">上传参考图（图生图）</label>
+          <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" style="display:none;">
+          <div class="media-upload-preview" id="imageUploadWrap" style="display:none;"><img id="imagePreview" alt="参考图预览"><button class="media-remove-btn" type="button" id="imageRemoveBtn">移除</button></div>
+          <span class="media-status" id="imageUploadStatus"></span>
+        </div>
         <div class="media-grid">
           <div><label for="imageSize">分辨率</label><select id="imageSize"><option value="1K">1K（推荐）</option><option value="2K">2K</option></select></div>
           <div><label for="imageRatio">画面比例</label><select id="imageRatio"><option value="1:1">1:1 方形</option><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="3:2">3:2</option><option value="2:3">2:3</option><option value="21:9">21:9 超宽</option></select></div>
@@ -95,7 +109,13 @@
       </section>
       <section class="media-card" id="videoTab" style="display:none;">
         <label for="videoPrompt">视频描述</label>
-        <textarea id="videoPrompt" maxlength="1200" placeholder="例如：雨后的未来城市街道，霓虹灯倒映在地面，一辆银色跑车缓慢驶过，电影级运镜"></textarea>
+        <textarea id="videoPrompt" maxlength="1200" placeholder="例如：雨后的未来城市街道，霓虹灯倒映在地面，一辆银色跑车缓慢驶过，电影级运镜。上传图片后会作为首帧生成图生视频"></textarea>
+        <div class="media-upload-row">
+          <label class="media-upload-btn" for="videoFile">上传首帧图（图生视频）</label>
+          <input type="file" id="videoFile" accept="image/png,image/jpeg,image/webp" style="display:none;">
+          <div class="media-upload-preview" id="videoUploadWrap" style="display:none;"><img id="videoPreview" alt="首帧图预览"><button class="media-remove-btn" type="button" id="videoRemoveBtn">移除</button></div>
+          <span class="media-status" id="videoUploadStatus"></span>
+        </div>
         <div class="media-grid">
           <div><label for="videoRatio">画面比例</label><select id="videoRatio"><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="1:1">1:1 方形</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="21:9">21:9 超宽</option></select></div>
           <div><label for="videoSeconds">视频时长</label><select id="videoSeconds"><option value="4">4 秒</option><option value="5" selected>5 秒</option><option value="6">6 秒</option><option value="8">8 秒</option><option value="12">12 秒</option></select></div>
@@ -112,102 +132,191 @@
     </div>
   </main>
   <script>
-  (function () {
-    var token = '';
-    try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
-    var app = document.getElementById('mediaApp');
-    var login = document.getElementById('mediaLogin');
-    var quota = document.getElementById('mediaQuota');
-    if (!token) { login.style.display = 'block'; quota.textContent = '登录后查看今日免费额度'; return; }
-    var query = new URLSearchParams(location.search);
-    var currentTab = query.get('mode') === 'video' ? 'video' : 'image';
-    var pollTimer = null;
+(function () {
+  var token = '';
+  try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
+  var app = document.getElementById('mediaApp');
+  var login = document.getElementById('mediaLogin');
+  var quota = document.getElementById('mediaQuota');
+  if (!token) { login.style.display = 'block'; quota.textContent = '登录后查看今日免费额度'; return; }
+  var query = new URLSearchParams(location.search);
+  var currentTab = query.get('mode') === 'video' ? 'video' : 'image';
+  var pollTimer = null;
+  var uploaded = { image: '', video: '' };
+  var uploading = { image: false, video: false };
 
-    function esc(s) {
-      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
-    }
-    async function readJson(res) { try { return await res.json(); } catch (e) { return {}; } }
-    function setStatus(el, text, error) { el.textContent = text || ''; el.className = 'media-status' + (error ? ' error' : ''); }
-    async function loadInfo() {
-      try {
-        var res = await fetch('/api/ai/media/info', { headers: { Authorization: 'Bearer ' + token } });
-        var d = await readJson(res);
-        if (res.status === 401) { login.style.display = 'block'; app.style.display = 'none'; quota.textContent = '登录已过期，请重新登录'; return; }
-        if (!res.ok) throw new Error(d.error || '读取额度失败');
-        app.style.display = 'block';
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+  }
+  async function readJson(res) { try { return await res.json(); } catch (e) { return {}; } }
+  function setStatus(el, text, error) { if (!el) return; el.textContent = text || ''; el.className = 'media-status' + (error ? ' error' : ''); }
+  async function loadInfo() {
+    try {
+      var res = await fetch('/api/ai/media/info', { headers: { Authorization: 'Bearer ' + token } });
+      var d = await readJson(res);
+      if (res.status === 401) { login.style.display = 'block'; app.style.display = 'none'; quota.textContent = '登录已过期，请重新登录'; return; }
+      if (!res.ok) throw new Error(d.error || '读取额度失败');
+      app.style.display = 'block';
+      if (d.unlimited) {
+        quota.innerHTML = '<span>管理员账号：<b>不限次数，不计数</b></span><span>模型：' + esc(d.image.model) + ' / ' + esc(d.video.model) + '</span>';
+      } else {
         quota.innerHTML = '<span>今日剩余图像：<b>' + esc(d.remaining.image) + '</b> / ' + esc(d.limits.image) + '</span><span>今日剩余视频：<b>' + esc(d.remaining.video) + '</b> / ' + esc(d.limits.video) + '</span><span>模型：' + esc(d.image.model) + ' / ' + esc(d.video.model) + '</span>';
-        document.getElementById('mediaNote').textContent = d.note || '';
-        if (!d.enabled) setStatus(document.getElementById('imageStatus'), 'Agnes AI 尚未配置', true);
-      } catch (e) { quota.textContent = e.message || '读取额度失败'; }
-    }
-    function switchTab(tab) {
-      currentTab = tab;
-      document.querySelectorAll('.media-tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
-      document.getElementById('imageTab').style.display = tab === 'image' ? 'block' : 'none';
-      document.getElementById('videoTab').style.display = tab === 'video' ? 'block' : 'none';
-      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-    }
-    document.querySelectorAll('.media-tab').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
-    switchTab(currentTab);
+      }
+      document.getElementById('mediaNote').textContent = d.note || '';
+      if (!d.enabled) setStatus(document.getElementById('imageStatus'), 'Agnes AI 尚未配置', true);
+    } catch (e) { quota.textContent = e.message || '读取额度失败'; }
+  }
+  function switchTab(tab) {
+    currentTab = tab;
+    document.querySelectorAll('.media-tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
+    document.getElementById('imageTab').style.display = tab === 'image' ? 'block' : 'none';
+    document.getElementById('videoTab').style.display = tab === 'video' ? 'block' : 'none';
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  }
+  document.querySelectorAll('.media-tab').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
+  switchTab(currentTab);
 
-    document.getElementById('imageBtn').addEventListener('click', async function () {
-      var btn = this, status = document.getElementById('imageStatus'), result = document.getElementById('imageResult');
-      var prompt = document.getElementById('imagePrompt').value.trim();
-      if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的图像描述', true); return; }
-      btn.disabled = true; setStatus(status, '正在生成图像，通常需要 10–30 秒…');
-      result.innerHTML = '';
+  function setupUpload(kind, fileId, previewId, wrapId, statusId, removeId) {
+    var fileEl = document.getElementById(fileId);
+    var previewEl = document.getElementById(previewId);
+    var wrap = document.getElementById(wrapId);
+    var statusEl = document.getElementById(statusId);
+    var removeBtn = document.getElementById(removeId);
+    fileEl.addEventListener('change', async function () {
+      var f = fileEl.files && fileEl.files[0];
+      if (!f) return;
+      if (f.size > 8 * 1024 * 1024) { setStatus(statusEl, '图片不能超过 8MB', true); fileEl.value = ''; return; }
+      previewEl.src = URL.createObjectURL(f); wrap.style.display = 'flex';
+      uploaded[kind] = ''; uploading[kind] = true; setStatus(statusEl, '正在上传参考图…');
       try {
-        var res = await fetch('/api/ai/image', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: prompt, size: document.getElementById('imageSize').value, ratio: document.getElementById('imageRatio').value }) });
+        var fd = new FormData(); fd.append('image', f);
+        var res = await fetch('/api/ai/media/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: fd });
         var d = await readJson(res);
-        if (!res.ok) throw new Error(d.error || '图像生成失败');
-        result.innerHTML = '<img src="' + esc(d.url) + '" alt="AI 生成图像"><div class="media-result-meta"><span>' + esc(d.model) + ' · ' + esc(d.size) + ' · ' + esc(d.ratio) + '</span><a href="' + esc(d.url) + '" target="_blank" rel="noopener">打开原图 ↗</a><span>今日剩余 ' + esc(d.remaining) + ' 次</span></div>';
-        setStatus(status, '图像生成完成');
-        loadInfo();
-      } catch (e) { result.innerHTML = '<div class="media-status error">' + esc(e.message || '生成失败') + '</div>'; setStatus(status, '', false); }
-      finally { btn.disabled = false; }
+        if (!res.ok) throw new Error(d.error || '上传失败');
+        uploaded[kind] = d.url;
+        setStatus(statusEl, kind === 'video' ? '首帧图已上传，可用于图生视频' : '参考图已上传，可用于图生图');
+      } catch (e) {
+        uploaded[kind] = ''; wrap.style.display = 'none'; fileEl.value = '';
+        setStatus(statusEl, e.message || '上传失败', true);
+      } finally { uploading[kind] = false; }
     });
+    removeBtn.addEventListener('click', function () {
+      uploaded[kind] = ''; uploading[kind] = false; fileEl.value = ''; wrap.style.display = 'none'; setStatus(statusEl, '');
+    });
+  }
+  setupUpload('image', 'imageFile', 'imagePreview', 'imageUploadWrap', 'imageUploadStatus', 'imageRemoveBtn');
+  setupUpload('video', 'videoFile', 'videoPreview', 'videoUploadWrap', 'videoUploadStatus', 'videoRemoveBtn');
 
-    document.getElementById('videoBtn').addEventListener('click', async function () {
-      var btn = this, status = document.getElementById('videoStatus'), result = document.getElementById('videoResult'), progress = document.getElementById('videoProgress');
-      var prompt = document.getElementById('videoPrompt').value.trim();
-      if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的视频描述', true); return; }
-      btn.disabled = true; setStatus(status, '正在创建视频任务…'); result.innerHTML = ''; progress.style.display = 'none';
+  function actionButtons(url, type, title) {
+    return '<button type="button" class="media-link-btn" data-media-action="download" data-media-url="' + esc(url) + '" data-media-type="' + esc(type) + '" data-media-title="' + esc(title) + '">' + (type === 'video' ? '下载视频' : '下载图片') + '</button>' +
+      '<button type="button" class="media-link-btn" data-media-action="share" data-media-url="' + esc(url) + '" data-media-title="' + esc(title) + '">分享</button>';
+  }
+  async function downloadMedia(url, type, title, statusEl) {
+    setStatus(statusEl, '正在准备下载…');
+    try {
+      var res = await fetch('/api/ai/media/download?url=' + encodeURIComponent(url) + '&type=' + encodeURIComponent(type) + '&name=' + encodeURIComponent(title || 'greenbox-media'), { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) { var d = await readJson(res); throw new Error(d.error || '下载失败'); }
+      var blob = await res.blob();
+      var a = document.createElement('a');
+      var obj = URL.createObjectURL(blob);
+      a.href = obj; a.download = (title || 'greenbox-media') + (type === 'video' ? '.mp4' : '.png');
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(obj); }, 15000);
+      setStatus(statusEl, '下载已开始');
+    } catch (e) { setStatus(statusEl, e.message || '下载失败', true); }
+  }
+  async function shareMedia(url, title, statusEl) {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'GreenBox AI · ' + title, text: '我用 GreenBox AI 生成的作品', url: url });
+        setStatus(statusEl, '已打开分享');
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setStatus(statusEl, '分享链接已复制到剪贴板');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
       try {
-        var res = await fetch('/api/ai/video', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: prompt, seconds: document.getElementById('videoSeconds').value, aspect_ratio: document.getElementById('videoRatio').value }) });
-        var d = await readJson(res);
-        if (!res.ok) throw new Error(d.error || '视频任务创建失败');
-        setStatus(status, '视频任务已创建，正在排队生成…');
-        progress.style.display = 'block';
-        loadInfo();
-        var poll = async function (videoId, model, tries) {
-          if (tries > 120) { setStatus(status, '视频生成超时，请稍后重新查询', true); btn.disabled = false; return; }
-          try {
-            var r = await fetch('/api/ai/video/' + encodeURIComponent(videoId), { headers: { Authorization: 'Bearer ' + token } });
-            var x = await readJson(r);
-            if (!r.ok) throw new Error(x.error || '状态查询失败');
-            var percent = Math.max(0, Math.min(100, Number(x.progress) || 0));
-            progress.querySelector('i').style.width = percent + '%';
-            if (x.status === 'completed' && x.url) {
-              progress.querySelector('i').style.width = '100%';
-              result.innerHTML = '<video src="' + esc(x.url) + '" controls playsinline></video><div class="media-result-meta"><span>' + esc(model) + ' · 720P</span><a href="' + esc(x.url) + '" target="_blank" rel="noopener">打开视频 ↗</a></div>';
-              setStatus(status, '视频生成完成');
-              btn.disabled = false;
-              return;
-            }
-            if (x.status === 'failed') { setStatus(status, '视频生成失败：' + (x.error || '请稍后重试'), true); btn.disabled = false; return; }
-            setStatus(status, '生成中… ' + percent + '%');
-            pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 3000);
-          } catch (e) {
-            setStatus(status, '查询视频状态失败：' + (e.message || '网络错误'), true);
-            pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 5000);
+        await navigator.clipboard.writeText(url);
+        setStatus(statusEl, '分享链接已复制到剪贴板');
+      } catch (x) { setStatus(statusEl, '分享失败，请打开原图链接后复制地址', true); }
+    }
+  }
+  async function handleAction(event, statusEl) {
+    var btn = event.target && event.target.closest ? event.target.closest('[data-media-action]') : null;
+    if (!btn) return;
+    if (btn.dataset.mediaAction === 'download') await downloadMedia(btn.dataset.mediaUrl, btn.dataset.mediaType, btn.dataset.mediaTitle, statusEl);
+    else await shareMedia(btn.dataset.mediaUrl, btn.dataset.mediaTitle, statusEl);
+  }
+  document.getElementById('imageResult').addEventListener('click', function (e) { handleAction(e, document.getElementById('imageStatus')); });
+  document.getElementById('videoResult').addEventListener('click', function (e) { handleAction(e, document.getElementById('videoStatus')); });
+
+  document.getElementById('imageBtn').addEventListener('click', async function () {
+    var btn = this, status = document.getElementById('imageStatus'), result = document.getElementById('imageResult');
+    var prompt = document.getElementById('imagePrompt').value.trim();
+    if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的图像描述', true); return; }
+    if (uploading.image) { setStatus(status, '参考图仍在上传，请稍候', true); return; }
+    btn.disabled = true; setStatus(status, uploaded.image ? '正在按参考图生成，通常需要 10–30 秒…' : '正在生成图像，通常需要 10–30 秒…');
+    result.innerHTML = '';
+    try {
+      var payload = { prompt: prompt, size: document.getElementById('imageSize').value, ratio: document.getElementById('imageRatio').value };
+      if (uploaded.image) payload.imageUrl = uploaded.image;
+      var res = await fetch('/api/ai/image', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      var d = await readJson(res);
+      if (!res.ok) throw new Error(d.error || '图像生成失败');
+      var title = 'greenbox-image-' + (d.taskId || Date.now()).toString().replace(/[^a-zA-Z0-9]/g, '').slice(0, 24);
+      result.innerHTML = '<img src="' + esc(d.url) + '" alt="AI 生成图像"><div class="media-result-meta"><span>' + esc(d.model) + ' · ' + esc(d.size) + ' · ' + esc(d.ratio) + (uploaded.image ? ' · 图生图' : '') + '</span><span>' + (d.unlimited ? '管理员不计数' : '今日剩余 ' + esc(d.remaining) + ' 次') + '</span>' + actionButtons(d.url, 'image', title) + '</div>';
+      setStatus(status, '图像生成完成');
+      loadInfo();
+    } catch (e) { result.innerHTML = '<div class="media-status error">' + esc(e.message || '生成失败') + '</div>'; setStatus(status, '', false); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('videoBtn').addEventListener('click', async function () {
+    var btn = this, status = document.getElementById('videoStatus'), result = document.getElementById('videoResult'), progress = document.getElementById('videoProgress');
+    var prompt = document.getElementById('videoPrompt').value.trim();
+    if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的视频描述', true); return; }
+    if (uploading.video) { setStatus(status, '首帧图仍在上传，请稍候', true); return; }
+    btn.disabled = true; setStatus(status, uploaded.video ? '正在创建图生视频任务…' : '正在创建视频任务…'); result.innerHTML = ''; progress.style.display = 'none';
+    try {
+      var payload = { prompt: prompt, seconds: document.getElementById('videoSeconds').value, aspect_ratio: document.getElementById('videoRatio').value };
+      if (uploaded.video) payload.imageUrl = uploaded.video;
+      var res = await fetch('/api/ai/video', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      var d = await readJson(res);
+      if (!res.ok) throw new Error(d.error || '视频任务创建失败');
+      setStatus(status, '视频任务已创建，正在排队生成…');
+      progress.style.display = 'block';
+      loadInfo();
+      var poll = async function (videoId, model, tries) {
+        if (tries > 120) { setStatus(status, '视频生成超时，请稍后重新查询', true); btn.disabled = false; return; }
+        try {
+          var r = await fetch('/api/ai/video/' + encodeURIComponent(videoId), { headers: { Authorization: 'Bearer ' + token } });
+          var x = await readJson(r);
+          if (!r.ok) throw new Error(x.error || '状态查询失败');
+          var percent = Math.max(0, Math.min(100, Number(x.progress) || 0));
+          progress.querySelector('i').style.width = percent + '%';
+          if (x.status === 'completed' && x.url) {
+            progress.querySelector('i').style.width = '100%';
+            var title = 'greenbox-video-' + videoId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24);
+            result.innerHTML = '<video src="' + esc(x.url) + '" controls playsinline></video><div class="media-result-meta"><span>' + esc(model) + ' · 720P</span>' + actionButtons(x.url, 'video', title) + '</div>';
+            setStatus(status, '视频生成完成');
+            btn.disabled = false;
+            return;
           }
-        };
-        poll(d.videoId, d.model, 0);
-      } catch (e) { setStatus(status, e.message || '视频任务创建失败', true); btn.disabled = false; }
-    });
+          if (x.status === 'failed') { setStatus(status, '视频生成失败：' + (x.error || '请稍后重试'), true); btn.disabled = false; return; }
+          setStatus(status, '生成中… ' + percent + '%');
+          pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 3000);
+        } catch (e) {
+          setStatus(status, '查询视频状态失败：' + (e.message || '网络错误'), true);
+          pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 5000);
+        }
+      };
+      poll(d.videoId, d.model, 0);
+    } catch (e) { setStatus(status, e.message || '视频任务创建失败', true); btn.disabled = false; }
+  });
 
-    loadInfo();
-  })();
-  </script>
+  loadInfo();
+})();
+</script>
 </body>
 </html>
