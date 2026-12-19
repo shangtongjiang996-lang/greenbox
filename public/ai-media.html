@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="GreenBox AI 图像与视频生成，接入 Agnes AI 当前免费 Flash 模型。">
+  <title>AI 图像与视频生成 - GreenBox</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f8f4; color: #17251b; font-family: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+    .media-nav { height: 58px; background: #fff; border-bottom: 1px solid #dbe7de; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; position: sticky; top: 0; z-index: 10; }
+    .media-brand { color: #168a48; font-weight: 900; font-size: 1.24rem; text-decoration: none; letter-spacing: -.02em; }
+    .media-nav-links { display: flex; align-items: center; gap: 14px; font-size: .84rem; }
+    .media-nav-links a { color: #52635a; text-decoration: none; }
+    .media-nav-links a:hover { color: #168a48; }
+    .media-wrap { max-width: 980px; margin: 0 auto; padding: 32px 18px 70px; }
+    .media-head { margin-bottom: 20px; }
+    .media-badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: .72rem; font-weight: 800; letter-spacing: .04em; }
+    .media-head h1 { margin: 12px 0 8px; font-size: clamp(1.6rem, 4vw, 2.25rem); letter-spacing: -.04em; }
+    .media-head p { margin: 0; color: #5b6b61; line-height: 1.75; font-size: .92rem; max-width: 720px; }
+    .media-quota { margin: 16px 0; padding: 11px 14px; border: 1px solid #cfe3d3; border-radius: 12px; background: #f0fdf4; color: #2d5a3c; font-size: .8rem; display: flex; gap: 8px 18px; flex-wrap: wrap; }
+    .media-tabs { display: flex; gap: 8px; margin: 22px 0 14px; }
+    .media-tab { border: 1px solid #d3e1d6; background: #fff; color: #5b6b61; border-radius: 10px; padding: 9px 16px; cursor: pointer; font: inherit; font-size: .86rem; font-weight: 700; }
+    .media-tab.active { background: #168a48; border-color: #168a48; color: #fff; }
+    .media-card { background: #fff; border: 1px solid #dbe7de; border-radius: 18px; padding: 20px; box-shadow: 0 10px 30px rgba(17, 71, 39, .05); }
+    .media-card label { display: block; color: #34463a; font-size: .8rem; font-weight: 800; margin: 0 0 7px; }
+    .media-card textarea { width: 100%; min-height: 112px; resize: vertical; padding: 12px; border: 1px solid #cedbd2; border-radius: 11px; font: inherit; color: #17251b; background: #fbfdfb; line-height: 1.65; }
+    .media-card textarea:focus, .media-card select:focus { outline: 2px solid rgba(22,138,72,.25); border-color: #168a48; }
+    .media-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0 16px; }
+    .media-grid label { margin-top: 0; }
+    .media-card select { width: 100%; padding: 9px 10px; border: 1px solid #cedbd2; border-radius: 10px; background: #fbfdfb; color: #17251b; font: inherit; font-size: .84rem; }
+    .media-action-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .media-btn { border: 0; border-radius: 11px; padding: 11px 22px; background: #168a48; color: #fff; font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
+    .media-btn:hover { background: #126d39; }
+    .media-btn:disabled { opacity: .55; cursor: wait; }
+    .media-status { color: #64756b; font-size: .78rem; line-height: 1.6; }
+    .media-status.error { color: #b91c1c; }
+    .media-result { margin-top: 20px; min-height: 0; }
+    .media-result img, .media-result video { display: block; max-width: 100%; max-height: 70vh; border-radius: 13px; border: 1px solid #dbe7de; background: #f4f8f4; margin: 0 auto; }
+    .media-result-meta { display: flex; align-items: center; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; font-size: .76rem; color: #64756b; }
+    .media-result-meta a { color: #168a48; }
+    .media-progress { height: 8px; background: #e5eee7; border-radius: 999px; overflow: hidden; margin-top: 14px; display: none; }
+    .media-progress > i { display: block; height: 100%; width: 0%; background: #168a48; border-radius: inherit; transition: width .35s ease; }
+    .media-note { margin-top: 18px; padding: 12px 14px; border: 1px dashed #cfdcd3; border-radius: 12px; color: #66766d; font-size: .74rem; line-height: 1.75; }
+    .media-login { display: none; background: #fff; border: 1px solid #dbe7de; border-radius: 18px; padding: 30px; text-align: center; }
+    .media-login a { display: inline-block; margin-top: 12px; padding: 10px 20px; background: #168a48; color: #fff; text-decoration: none; border-radius: 10px; font-weight: 800; }
+    @media (max-width: 640px) {
+      .media-wrap { padding-top: 22px; }
+      .media-card { padding: 15px; border-radius: 14px; }
+      .media-grid { grid-template-columns: 1fr 1fr; }
+      .media-nav { padding: 0 14px; }
+      .media-nav-links { gap: 9px; font-size: .78rem; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="media-nav">
+    <a class="media-brand" href="/index.html">GreenBox</a>
+    <div class="media-nav-links">
+      <a href="/index.html">首页</a>
+      <a href="/tools.html">工具</a>
+      <a href="/profile.html">个人中心</a>
+    </div>
+  </nav>
+  <main class="media-wrap">
+    <div class="media-head">
+      <span class="media-badge">Agnes AI · 当前限时免费</span>
+      <h1>AI 图像 / 视频生成</h1>
+      <p>输入一段描述，让 Agnes AI 生成图片或 720P 短视频。仅使用当前免费的 Flash 模型，不调用付费的 Video 3.0 或 Video 2.5 标准版。</p>
+    </div>
+    <div class="media-quota" id="mediaQuota">正在读取今日额度…</div>
+    <div class="media-login" id="mediaLogin">
+      <h2>请先登录</h2>
+      <p>登录后每天可免费体验图像和视频生成。</p>
+      <a href="/login.html?redirect=/ai-media.html">去登录</a>
+    </div>
+    <div id="mediaApp" style="display:none;">
+      <div class="media-tabs" role="tablist">
+        <button class="media-tab active" type="button" data-tab="image">图像生成</button>
+        <button class="media-tab" type="button" data-tab="video">视频生成</button>
+      </div>
+      <section class="media-card" id="imageTab">
+        <label for="imagePrompt">图像描述</label>
+        <textarea id="imagePrompt" maxlength="1200" placeholder="例如：清晨薄雾中的绿色山谷，电影级写实风格，柔和金色光线，高清细节"></textarea>
+        <div class="media-grid">
+          <div><label for="imageSize">分辨率</label><select id="imageSize"><option value="1K">1K（推荐）</option><option value="2K">2K</option></select></div>
+          <div><label for="imageRatio">画面比例</label><select id="imageRatio"><option value="1:1">1:1 方形</option><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="3:2">3:2</option><option value="2:3">2:3</option><option value="21:9">21:9 超宽</option></select></div>
+        </div>
+        <div class="media-action-row">
+          <button class="media-btn" type="button" id="imageBtn">生成图像</button>
+          <span class="media-status" id="imageStatus"></span>
+        </div>
+        <div class="media-result" id="imageResult"></div>
+      </section>
+      <section class="media-card" id="videoTab" style="display:none;">
+        <label for="videoPrompt">视频描述</label>
+        <textarea id="videoPrompt" maxlength="1200" placeholder="例如：雨后的未来城市街道，霓虹灯倒映在地面，一辆银色跑车缓慢驶过，电影级运镜"></textarea>
+        <div class="media-grid">
+          <div><label for="videoRatio">画面比例</label><select id="videoRatio"><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="1:1">1:1 方形</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="21:9">21:9 超宽</option></select></div>
+          <div><label for="videoSeconds">视频时长</label><select id="videoSeconds"><option value="4">4 秒</option><option value="5" selected>5 秒</option><option value="6">6 秒</option><option value="8">8 秒</option><option value="12">12 秒</option></select></div>
+          <div><label>输出清晰度</label><select disabled><option>720P（固定）</option></select></div>
+        </div>
+        <div class="media-action-row">
+          <button class="media-btn" type="button" id="videoBtn">生成视频</button>
+          <span class="media-status" id="videoStatus"></span>
+        </div>
+        <div class="media-progress" id="videoProgress"><i></i></div>
+        <div class="media-result" id="videoResult"></div>
+      </section>
+      <div class="media-note" id="mediaNote">官方文档当前标注图像 Flash 与视频 2.5 Flash 为限时免费。我们只启用这两个免费模型，但免费政策可能由 Agnes AI 调整，实际以官方公告和账户账单为准。</div>
+    </div>
+  </main>
+  <script>
+  (function () {
+    var token = '';
+    try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
+    var app = document.getElementById('mediaApp');
+    var login = document.getElementById('mediaLogin');
+    var quota = document.getElementById('mediaQuota');
+    if (!token) { login.style.display = 'block'; quota.textContent = '登录后查看今日免费额度'; return; }
+    var query = new URLSearchParams(location.search);
+    var currentTab = query.get('mode') === 'video' ? 'video' : 'image';
+    var pollTimer = null;
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+    }
+    async function readJson(res) { try { return await res.json(); } catch (e) { return {}; } }
+    function setStatus(el, text, error) { el.textContent = text || ''; el.className = 'media-status' + (error ? ' error' : ''); }
+    async function loadInfo() {
+      try {
+        var res = await fetch('/api/ai/media/info', { headers: { Authorization: 'Bearer ' + token } });
+        var d = await readJson(res);
+        if (res.status === 401) { login.style.display = 'block'; app.style.display = 'none'; quota.textContent = '登录已过期，请重新登录'; return; }
+        if (!res.ok) throw new Error(d.error || '读取额度失败');
+        app.style.display = 'block';
+        quota.innerHTML = '<span>今日剩余图像：<b>' + esc(d.remaining.image) + '</b> / ' + esc(d.limits.image) + '</span><span>今日剩余视频：<b>' + esc(d.remaining.video) + '</b> / ' + esc(d.limits.video) + '</span><span>模型：' + esc(d.image.model) + ' / ' + esc(d.video.model) + '</span>';
+        document.getElementById('mediaNote').textContent = d.note || '';
+        if (!d.enabled) setStatus(document.getElementById('imageStatus'), 'Agnes AI 尚未配置', true);
+      } catch (e) { quota.textContent = e.message || '读取额度失败'; }
+    }
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.media-tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
+      document.getElementById('imageTab').style.display = tab === 'image' ? 'block' : 'none';
+      document.getElementById('videoTab').style.display = tab === 'video' ? 'block' : 'none';
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    }
+    document.querySelectorAll('.media-tab').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
+    switchTab(currentTab);
+
+    document.getElementById('imageBtn').addEventListener('click', async function () {
+      var btn = this, status = document.getElementById('imageStatus'), result = document.getElementById('imageResult');
+      var prompt = document.getElementById('imagePrompt').value.trim();
+      if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的图像描述', true); return; }
+      btn.disabled = true; setStatus(status, '正在生成图像，通常需要 10–30 秒…');
+      result.innerHTML = '';
+      try {
+        var res = await fetch('/api/ai/image', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: prompt, size: document.getElementById('imageSize').value, ratio: document.getElementById('imageRatio').value }) });
+        var d = await readJson(res);
+        if (!res.ok) throw new Error(d.error || '图像生成失败');
+        result.innerHTML = '<img src="' + esc(d.url) + '" alt="AI 生成图像"><div class="media-result-meta"><span>' + esc(d.model) + ' · ' + esc(d.size) + ' · ' + esc(d.ratio) + '</span><a href="' + esc(d.url) + '" target="_blank" rel="noopener">打开原图 ↗</a><span>今日剩余 ' + esc(d.remaining) + ' 次</span></div>';
+        setStatus(status, '图像生成完成');
+        loadInfo();
+      } catch (e) { result.innerHTML = '<div class="media-status error">' + esc(e.message || '生成失败') + '</div>'; setStatus(status, '', false); }
+      finally { btn.disabled = false; }
+    });
+
+    document.getElementById('videoBtn').addEventListener('click', async function () {
+      var btn = this, status = document.getElementById('videoStatus'), result = document.getElementById('videoResult'), progress = document.getElementById('videoProgress');
+      var prompt = document.getElementById('videoPrompt').value.trim();
+      if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的视频描述', true); return; }
+      btn.disabled = true; setStatus(status, '正在创建视频任务…'); result.innerHTML = ''; progress.style.display = 'none';
+      try {
+        var res = await fetch('/api/ai/video', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: prompt, seconds: document.getElementById('videoSeconds').value, aspect_ratio: document.getElementById('videoRatio').value }) });
+        var d = await readJson(res);
+        if (!res.ok) throw new Error(d.error || '视频任务创建失败');
+        setStatus(status, '视频任务已创建，正在排队生成…');
+        progress.style.display = 'block';
+        loadInfo();
+        var poll = async function (videoId, model, tries) {
+          if (tries > 120) { setStatus(status, '视频生成超时，请稍后重新查询', true); btn.disabled = false; return; }
+          try {
+            var r = await fetch('/api/ai/video/' + encodeURIComponent(videoId), { headers: { Authorization: 'Bearer ' + token } });
+            var x = await readJson(r);
+            if (!r.ok) throw new Error(x.error || '状态查询失败');
+            var percent = Math.max(0, Math.min(100, Number(x.progress) || 0));
+            progress.querySelector('i').style.width = percent + '%';
+            if (x.status === 'completed' && x.url) {
+              progress.querySelector('i').style.width = '100%';
+              result.innerHTML = '<video src="' + esc(x.url) + '" controls playsinline></video><div class="media-result-meta"><span>' + esc(model) + ' · 720P</span><a href="' + esc(x.url) + '" target="_blank" rel="noopener">打开视频 ↗</a></div>';
+              setStatus(status, '视频生成完成');
+              btn.disabled = false;
+              return;
+            }
+            if (x.status === 'failed') { setStatus(status, '视频生成失败：' + (x.error || '请稍后重试'), true); btn.disabled = false; return; }
+            setStatus(status, '生成中… ' + percent + '%');
+            pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 3000);
+          } catch (e) {
+            setStatus(status, '查询视频状态失败：' + (e.message || '网络错误'), true);
+            pollTimer = setTimeout(function () { poll(videoId, model, tries + 1); }, 5000);
+          }
+        };
+        poll(d.videoId, d.model, 0);
+      } catch (e) { setStatus(status, e.message || '视频任务创建失败', true); btn.disabled = false; }
+    });
+
+    loadInfo();
+  })();
+  </script>
+</body>
+</html>

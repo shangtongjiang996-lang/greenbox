@@ -1033,6 +1033,13 @@
   .daily-brief-error{color:#dc2626;padding:4px 0}
   @media(max-width:700px){.daily-brief{padding:14px}.daily-brief-top{align-items:flex-start;flex-direction:column}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
   @media(max-width:700px){.daily-brief{align-items:flex-start;flex-direction:column;padding:14px}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
+
+  .ai-media-entry{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:0 0 24px;padding:16px 18px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(59,130,246,.08),rgba(255,255,255,.78));box-shadow:0 8px 24px rgba(15,23,42,.04)}
+  .ai-media-entry .kicker{font-size:.7rem;font-weight:800;letter-spacing:.08em;color:#2563eb;margin-bottom:5px}
+  .ai-media-entry h2{margin:0 0 5px;font-size:1.08rem;color:var(--text)}
+  .ai-media-entry p{margin:0;color:var(--muted);font-size:.8rem;line-height:1.65}
+  .ai-media-entry .btn-primary{flex:none;padding:10px 18px;border-radius:10px;text-decoration:none;text-align:center}
+  @media(max-width:700px){.ai-media-entry{align-items:flex-start;flex-direction:column;padding:14px}.ai-media-entry .btn-primary{width:100%}}
 </style>
 </head>
 <body>
@@ -1085,6 +1092,14 @@
       </div>
       <div class="daily-brief-content" id="dailyBriefContent"></div>
       <div class="daily-brief-meta" id="dailyBriefMeta"></div>
+    </section>
+    <section class="ai-media-entry">
+      <div>
+        <div class="kicker">Agnes AI · 当前限时免费</div>
+        <h2>AI 图像 / 视频生成</h2>
+        <p>输入提示词生成图片，或生成 720P 短视频。仅使用当前免费的 Flash 模型。</p>
+      </div>
+      <a href="/ai-media.html" class="btn-primary">进入生成器 →</a>
     </section>
     <section class="featured-tools">
       <h2>热门工具</h2>

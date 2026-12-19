@@ -4293,6 +4293,11 @@ const AI_PROVIDERS = {
     noKey: true,
     label: 'Pollinations',
   },
+  agnes: {
+    url: 'https://apihub.agnes-ai.com/v1/chat/completions',
+    keyEnv: 'AGNES_API_KEY',
+    label: 'Agnes AI',
+  },
 };
 
 const AI_MODELS = [
@@ -4305,6 +4310,7 @@ const AI_MODELS = [
   { id: 'openrouter-nemotron-3-ultra-free', label: 'Nemotron 3 Ultra · OpenRouter', provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', free: true, note: '免费模型' },
   { id: 'groq-gpt-oss-120b', label: 'GPT-OSS 120B · Groq', provider: 'groq', model: 'openai/gpt-oss-120b', free: true, note: '免费额度' },
   { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'gemini', model: 'gemini-3.6-flash', free: true, note: '免费额度' },
+  { id: 'agnes-3.0-flash', label: 'Agnes 3.0 Flash', provider: 'agnes', model: 'agnes-3.0-flash', free: true, note: 'Agnes AI · 当前限时免费' },
 ];
 
 const AI_MODEL_ALIASES = {
@@ -10624,6 +10630,170 @@ app.post('/api/daily-brief/regenerate', async (req, res) => {
     res.json({ success: true, ...entry });
   } catch (e) {
     res.status(502).json({ error: 'GLM 重新生成失败：' + (e && e.message ? e.message : '未知错误') });
+  }
+});
+
+// ===== Agnes AI 图像与视频（仅当前免费 Flash 模型） =====
+const AGNES_MEDIA_IMAGE_MODEL = 'agnes-image-2.5-flash';
+const AGNES_MEDIA_VIDEO_MODEL = 'agnes-video-2.5-flash';
+const AGNES_MEDIA_IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '2:3', '3:2', '21:9'];
+const AGNES_MEDIA_VIDEO_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+
+function agnesApiRoot() {
+  return String(process.env.AGNES_BASE_URL || 'https://apihub.agnes-ai.com').replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+function agnesApiKey() {
+  return String(process.env.AGNES_API_KEY || '').trim();
+}
+function agnesError(data, fallback) {
+  if (!data) return fallback;
+  if (typeof data === 'string') return data.slice(0, 300);
+  return String(data.message || (data.error && (data.error.message || data.error)) || data.detail || fallback).slice(0, 300);
+}
+async function agnesMediaLimits(session) {
+  const admin = await isAdminSession(session);
+  return admin ? { image: 100, video: 10 } : { image: 10, video: 2 };
+}
+async function agnesMediaUsage(username, date) {
+  const raw = await kvGet(`ai_media_usage:${username}:${date}`);
+  return { image: Number(raw && raw.image) || 0, video: Number(raw && raw.video) || 0 };
+}
+
+app.get('/api/ai/media/info', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const date = todayKey();
+  const limits = await agnesMediaLimits(session);
+  const used = await agnesMediaUsage(session.username, date);
+  res.json({
+    success: true,
+    enabled: !!agnesApiKey(),
+    freeOnly: true,
+    date,
+    limits,
+    used,
+    remaining: { image: Math.max(0, limits.image - used.image), video: Math.max(0, limits.video - used.video) },
+    image: { model: AGNES_MEDIA_IMAGE_MODEL, sizes: ['1K', '2K'], ratios: AGNES_MEDIA_IMAGE_RATIOS },
+    video: { model: AGNES_MEDIA_VIDEO_MODEL, size: '720P', ratios: AGNES_MEDIA_VIDEO_RATIOS, seconds: ['4', '5', '6', '8', '12'] },
+    note: '仅启用 Agnes 当前免费的 Flash 模型，不调用付费模型。官方标明为限时免费，若政策变化以平台公告为准。',
+  });
+});
+
+app.post('/api/ai/image', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const key = agnesApiKey();
+  if (!key) return res.status(503).json({ error: 'Agnes AI 尚未配置' });
+  const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 1200);
+  if (prompt.length < 2) return res.status(400).json({ error: '请输入图像描述' });
+  const size = ['1K', '2K'].includes(req.body && req.body.size) ? req.body.size : '1K';
+  const ratio = AGNES_MEDIA_IMAGE_RATIOS.includes(req.body && req.body.ratio) ? req.body.ratio : '1:1';
+  const date = todayKey();
+  const limits = await agnesMediaLimits(session);
+  const used = await agnesMediaUsage(session.username, date);
+  if (used.image >= limits.image) return res.status(429).json({ error: '今天的图像生成次数已用完，明天再试' });
+  try {
+    const upstream = await fetch(agnesApiRoot() + '/v1/images/generations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model: AGNES_MEDIA_IMAGE_MODEL,
+        prompt,
+        size,
+        ratio,
+        extra_body: { response_format: 'url' },
+      }),
+    });
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok) {
+      const message = agnesError(data, '图像生成失败');
+      return res.status(upstream.status === 429 ? 429 : 502).json({ error: message });
+    }
+    const item = data && Array.isArray(data.data) ? data.data[0] : null;
+    const url = item && (item.url || (item.b64_json ? 'data:image/png;base64,' + item.b64_json : ''));
+    if (!url) return res.status(502).json({ error: 'Agnes 没有返回图片地址' });
+    used.image += 1;
+    await kvPut(`ai_media_usage:${session.username}:${date}`, used, { expirationTtl: 2 * 24 * 3600 });
+    res.json({
+      success: true,
+      url,
+      model: AGNES_MEDIA_IMAGE_MODEL,
+      size,
+      ratio,
+      taskId: data.task_id || '',
+      free: true,
+      remaining: Math.max(0, limits.image - used.image),
+    });
+  } catch (e) {
+    res.status(502).json({ error: '图像生成请求失败：' + (e && e.message ? e.message : '网络错误') });
+  }
+});
+
+app.post('/api/ai/video', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const key = agnesApiKey();
+  if (!key) return res.status(503).json({ error: 'Agnes AI 尚未配置' });
+  const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 1200);
+  if (prompt.length < 2) return res.status(400).json({ error: '请输入视频描述' });
+  const seconds = ['4', '5', '6', '8', '12'].includes(String(req.body && req.body.seconds)) ? String(req.body.seconds) : '5';
+  const ratio = AGNES_MEDIA_VIDEO_RATIOS.includes(req.body && req.body.aspect_ratio) ? req.body.aspect_ratio : '16:9';
+  const date = todayKey();
+  const limits = await agnesMediaLimits(session);
+  const used = await agnesMediaUsage(session.username, date);
+  if (used.video >= limits.video) return res.status(429).json({ error: '今天的视频生成次数已用完，明天再试' });
+  try {
+    const upstream = await fetch(agnesApiRoot() + '/v1/videos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model: AGNES_MEDIA_VIDEO_MODEL,
+        prompt,
+        seconds,
+        mode: 'text',
+        size: '720P',
+        aspect_ratio: ratio,
+      }),
+    });
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok) {
+      if (data && data.code === 'video_queue_full') return res.status(503).json({ error: 'Agnes 视频队列暂时已满，请稍后再试', code: 'video_queue_full' });
+      return res.status(upstream.status === 429 ? 429 : 502).json({ error: agnesError(data, '视频任务创建失败') });
+    }
+    const videoId = data && (data.video_id || data.id || data.task_id);
+    if (!videoId) return res.status(502).json({ error: 'Agnes 没有返回视频任务 ID' });
+    const task = { videoId: String(videoId), model: AGNES_MEDIA_VIDEO_MODEL, prompt, seconds, aspect_ratio: ratio, createdAt: Date.now(), status: data.status || 'queued', progress: Number(data.progress) || 0, url: '', error: '' };
+    await kvPut(`ai_video_task:${session.username}:${task.videoId}`, task, { expirationTtl: 3 * 24 * 3600 });
+    used.video += 1;
+    await kvPut(`ai_media_usage:${session.username}:${date}`, used, { expirationTtl: 2 * 24 * 3600 });
+    res.json({ success: true, videoId: task.videoId, status: task.status, progress: task.progress, model: task.model, remaining: Math.max(0, limits.video - used.video) });
+  } catch (e) {
+    res.status(502).json({ error: '视频任务请求失败：' + (e && e.message ? e.message : '网络错误') });
+  }
+});
+
+app.get('/api/ai/video/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const key = agnesApiKey();
+  if (!key) return res.status(503).json({ error: 'Agnes AI 尚未配置' });
+  const videoId = String(req.params.id || '');
+  const task = await kvGet(`ai_video_task:${session.username}:${videoId}`);
+  if (!task) return res.status(404).json({ error: '视频任务不存在' });
+  try {
+    const url = agnesApiRoot() + '/agnesapi?video_id=' + encodeURIComponent(videoId) + '&model_name=' + encodeURIComponent(AGNES_MEDIA_VIDEO_MODEL);
+    const upstream = await fetch(url, { headers: { Authorization: 'Bearer ' + key } });
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok) return res.status(upstream.status === 429 ? 429 : 502).json({ error: agnesError(data, '视频状态查询失败') });
+    task.status = String((data && data.status) || task.status || 'pending');
+    task.progress = Number(data && data.progress) || 0;
+    task.url = (data && data.url) || task.url || '';
+    task.error = (data && data.error && (data.error.message || String(data.error))) || '';
+    task.updatedAt = Date.now();
+    await kvPut(`ai_video_task:${session.username}:${videoId}`, task, { expirationTtl: 3 * 24 * 3600 });
+    res.json({ success: true, videoId, status: task.status, progress: task.progress, url: task.url, error: task.error, model: task.model });
+  } catch (e) {
+    res.status(502).json({ error: '视频状态查询失败：' + (e && e.message ? e.message : '网络错误') });
   }
 });
 
