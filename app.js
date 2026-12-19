@@ -10463,6 +10463,114 @@ function checkWin(row, col, player, board) {
 // ============================================================
 //  挂载社交模块（私聊 / 好友 / 用户主页 / 论坛收藏转发）
 // ============================================================
+// ===== 每日 AI 简报 =====
+const dailyBriefInflight = new Map();
+
+function dailyBriefModelIds(kind) {
+  return kind === 'glm'
+    ? ['glm-4.7-flash', 'glm-4-flash']
+    : ['groq-gpt-oss-120b', 'glm-4.7-flash', 'glm-4-flash'];
+}
+
+async function callDailyBriefModel(spec, messages) {
+  const attempt = await fetchChatProvider(spec, messages, { temperature: 0.45 }, 4000, { stream: false });
+  if (!attempt.response.ok) {
+    const text = await attempt.response.text().catch(() => '');
+    throw new Error('模型 HTTP ' + attempt.response.status + (text ? '：' + text.slice(0, 100) : ''));
+  }
+  const json = await attempt.response.json();
+  const msg = (json.choices && json.choices[0] && json.choices[0].message) || {};
+  let content = msg.content;
+  if (Array.isArray(content)) content = content.map(x => (x && (x.text || x.content)) || '').join('');
+  content = String(content || '').trim();
+  if (!content) throw new Error('模型返回空内容');
+  return content.replace(/^```(?:markdown)?\s*/i, '').replace(/```\s*$/i, '').trim();
+}
+
+async function generateDailyBrief(kind, date) {
+  let results = [];
+  try {
+    const web = createWebTools();
+    results = await web.search(date + ' 今日热点 时事 科技 国际 财经 新闻', 8);
+  } catch (e) {
+    results = [];
+  }
+  const sourceText = results.length
+    ? results.map((r, i) => (i + 1) + '. ' + r.title + '\n' + r.url + '\n' + (r.snippet || '')).join('\n\n')
+    : '（本次搜索暂时没有返回结果，请不要编造具体事实，可只列出明确可确认的内容。）';
+  const messages = [
+    {
+      role: 'system',
+      content: '你是 GreenBox 每日简报编辑。只输出 Markdown 正文，不要寒暄、不要代码围栏、不要额外解释。内容要客观、简洁、可核查，不能编造搜索材料里没有的事实或链接。',
+    },
+    {
+      role: 'user',
+      content: '请根据以下联网搜索结果，整理 ' + date + ' 的时事热点、科技新闻和重要事件。\n要求：\n1. 按主题分类，用 Markdown 表格列出：领域 | 热点 | 一句话摘要 | 来源。\n2. “来源”列使用提供的真实链接，写成 [标题](链接)。\n3. 表格后给出“今日速览”，用 3 条短句概括。\n4. 只保留搜索结果中有的信息，不确定就省略。\n\n搜索结果：\n' + sourceText,
+    },
+  ];
+  const specs = dailyBriefModelIds(kind).map(id => AI_MODELS.find(m => m.id === id)).filter(m => m && modelAvailable(m));
+  if (!specs.length) throw new Error('没有可用的日报模型');
+  let lastError = null;
+  for (const spec of specs) {
+    try {
+      const content = await callDailyBriefModel(spec, messages);
+      if (content.length < 80) throw new Error('模型返回内容过短');
+      return {
+        date,
+        content: content.slice(0, 30000),
+        model: spec.label,
+        modelId: spec.id,
+        source: kind,
+        generatedAt: Date.now(),
+      };
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError || new Error('生成每日简报失败');
+}
+
+async function getOrGenerateDailyBrief(date, kind) {
+  const key = date + ':' + kind;
+  if (dailyBriefInflight.has(key)) return dailyBriefInflight.get(key);
+  const promise = generateDailyBrief(kind, date).finally(function () { dailyBriefInflight.delete(key); });
+  dailyBriefInflight.set(key, promise);
+  return promise;
+}
+
+app.get('/api/daily-brief', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const date = todayKey();
+  const override = await kvGet(`daily_brief_user:${session.username}:${date}`);
+  if (override && override.content) return res.json({ success: true, ...override });
+  const cached = await kvGet(`daily_brief:${date}`);
+  if (cached && cached.content) return res.json({ success: true, ...cached });
+  try {
+    const entry = await getOrGenerateDailyBrief(date, 'gpt');
+    await kvPut(`daily_brief:${date}`, entry, { expirationTtl: 3 * 24 * 3600 });
+    res.json({ success: true, ...entry });
+  } catch (e) {
+    res.status(502).json({ error: '每日简报暂时生成失败：' + (e && e.message ? e.message : '未知错误') });
+  }
+});
+
+app.post('/api/daily-brief/regenerate', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const date = todayKey();
+  const key = `daily_brief_regen:${session.username}:${date}`;
+  const count = await kvIncr(key, 48 * 3600);
+  if (count > 10) return res.status(429).json({ error: '今天用 GLM 重新生成次数已达上限，明天再试' });
+  try {
+    const entry = await generateDailyBrief('glm', date);
+    await kvPut(`daily_brief_user:${session.username}:${date}`, entry, { expirationTtl: 3 * 24 * 3600 });
+    res.json({ success: true, ...entry });
+  } catch (e) {
+    res.status(502).json({ error: 'GLM 重新生成失败：' + (e && e.message ? e.message : '未知错误') });
+  }
+});
+
 registerSocialRoutes(app, { checkAdmin, getSession, io });
 registerSocialSocket(io, { getSession });
 

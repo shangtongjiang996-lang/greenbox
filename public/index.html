@@ -1012,14 +1012,26 @@
       vertical-align: middle; margin-right: 6px;
     }
   
-  .daily-brief{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:18px 0 22px;padding:16px 18px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(22,163,74,.10),rgba(255,255,255,.75));box-shadow:0 8px 24px rgba(15,23,42,.05)}
+.daily-brief{margin:18px 0 22px;padding:16px 18px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(22,163,74,.10),rgba(255,255,255,.75));box-shadow:0 8px 24px rgba(15,23,42,.05)}
   .daily-brief[hidden]{display:none}
+  .daily-brief-top{display:flex;align-items:center;justify-content:space-between;gap:18px}
   .daily-brief-kicker{font-size:.7rem;font-weight:800;letter-spacing:.08em;color:var(--primary-dark);margin-bottom:5px}
   .daily-brief h2{margin:0 0 5px;font-size:1.08rem;color:var(--text)}
   .daily-brief p{margin:0;color:var(--muted);font-size:.8rem;line-height:1.65}
   .daily-brief-actions{display:flex;align-items:center;gap:7px;flex:none;flex-wrap:wrap}
   .daily-brief-later{border:0;background:transparent;color:var(--muted);font:inherit;font-size:.74rem;padding:8px 6px;cursor:pointer}
   .daily-brief-later:hover{color:var(--text)}
+  .daily-brief-content{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);font-size:.86rem;line-height:1.7;color:var(--text);overflow-x:auto}
+  .daily-brief-content p{margin:0 0 .6em;color:var(--text);font-size:.86rem}
+  .daily-brief-content table{border-collapse:collapse;width:100%;min-width:560px;margin:8px 0;font-size:.78rem}
+  .daily-brief-content th,.daily-brief-content td{border:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top;white-space:normal;word-break:break-word}
+  .daily-brief-content th{background:var(--bg-alt);font-weight:800}
+  .daily-brief-content a{color:var(--primary-dark);word-break:break-word}
+  .daily-brief-content ul,.daily-brief-content ol{padding-left:20px;margin:6px 0}
+  .daily-brief-meta{margin-top:10px;color:var(--muted);font-size:.68rem}
+  .daily-brief-loading{color:var(--muted);padding:4px 0}
+  .daily-brief-error{color:#dc2626;padding:4px 0}
+  @media(max-width:700px){.daily-brief{padding:14px}.daily-brief-top{align-items:flex-start;flex-direction:column}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
   @media(max-width:700px){.daily-brief{align-items:flex-start;flex-direction:column;padding:14px}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
 </style>
 </head>
@@ -1060,15 +1072,19 @@
       <a href="tools.html" class="btn-primary">浏览所有工具 →</a>
     </section>
     <section class="daily-brief" id="dailyBrief" hidden>
-      <div class="daily-brief-copy">
-        <div class="daily-brief-kicker">每日 AI 简报</div>
-        <h2>今天想让 AI 帮你看看时事热点吗？</h2>
-        <p>用联网搜索整理今日热点、科技新闻和重要事件，自动生成表格和来源链接。</p>
+      <div class="daily-brief-top">
+        <div class="daily-brief-copy">
+          <div class="daily-brief-kicker">每日 AI 简报</div>
+          <h2>今日时事热点</h2>
+          <p>服务器每天用 GPT 自动整理，不满意可以用 GLM 重新生成。</p>
+        </div>
+        <div class="daily-brief-actions">
+          <button type="button" class="btn-primary" id="dailyBriefGo">用 GLM 重新生成</button>
+          <button type="button" class="daily-brief-later" id="dailyBriefLater">今天不再提示</button>
+        </div>
       </div>
-      <div class="daily-brief-actions">
-        <button type="button" class="btn-primary" id="dailyBriefGo">让 AI 生成今日热点</button>
-        <button type="button" class="daily-brief-later" id="dailyBriefLater">今天不再提示</button>
-      </div>
+      <div class="daily-brief-content" id="dailyBriefContent"></div>
+      <div class="daily-brief-meta" id="dailyBriefMeta"></div>
     </section>
     <section class="featured-tools">
       <h2>热门工具</h2>
@@ -2650,6 +2666,7 @@
         await saveCurrentSession();
       });
 
+      window.gbRenderMarkdown = renderMarkdown;
       window.gbStartDailyBrief = function (prompt) {
         if (!panel.classList.contains('open')) btn.click();
         setTimeout(function () { sendToAI(prompt); }, 450);
@@ -2869,6 +2886,9 @@
 (function () {
   var card = document.getElementById('dailyBrief');
   if (!card) return;
+  var contentEl = document.getElementById('dailyBriefContent');
+  var metaEl = document.getElementById('dailyBriefMeta');
+  var goBtn = document.getElementById('dailyBriefGo');
   var key = 'gb_daily_ai_brief_date';
   var today = new Date();
   var ymd = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
@@ -2876,17 +2896,48 @@
   try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
   if (!token || localStorage.getItem(key) === ymd) { card.hidden = true; return; }
   card.hidden = false;
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+  }
+  function render(text) {
+    if (typeof window.gbRenderMarkdown === 'function') return window.gbRenderMarkdown(text);
+    return escHtml(text).replace(/\n/g, '<br>');
+  }
   function dismiss() {
     try { localStorage.setItem(key, ymd); } catch (e) {}
     card.hidden = true;
   }
+  function setMeta(d) {
+    if (!metaEl) return;
+    var label = d && d.model ? d.model : 'GPT';
+    var src = d && d.source === 'glm' ? 'GLM 重新生成' : '每日自动生成';
+    metaEl.textContent = src + ' · ' + label + (d && d.date ? ' · ' + d.date : '');
+  }
+  async function load(regenerate) {
+    if (goBtn) goBtn.disabled = true;
+    contentEl.innerHTML = '<div class="daily-brief-loading">' + (regenerate ? '正在用 GLM 重新生成…' : '正在生成今日热点…') + '</div>';
+    metaEl.textContent = '';
+    try {
+      var url = regenerate ? '/api/daily-brief/regenerate' : '/api/daily-brief';
+      var res = await fetch(url, {
+        method: regenerate ? 'POST' : 'GET',
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: regenerate ? '{}' : undefined,
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || '生成失败');
+      contentEl.innerHTML = render(data.content || '');
+      setMeta(data);
+    } catch (e) {
+      contentEl.innerHTML = '<div class="daily-brief-error">' + escHtml(e.message || '生成失败') + '</div>';
+      metaEl.textContent = '可以点击“用 GLM 重新生成”再试一次';
+    } finally {
+      if (goBtn) goBtn.disabled = false;
+    }
+  }
   document.getElementById('dailyBriefLater').addEventListener('click', dismiss);
-  document.getElementById('dailyBriefGo').addEventListener('click', function () {
-    dismiss();
-    var prompt = '请联网搜索并整理 ' + ymd + ' 的时事热点、科技新闻和重要事件，按主题分类，用 Markdown 表格列出标题、摘要和来源链接，最后给出三条一句话速览。必须使用 web_search，重要的信息用 web_fetch 核实。';
-    if (typeof window.gbStartDailyBrief === 'function') window.gbStartDailyBrief(prompt);
-    else { var b = document.getElementById('aiChatBtn'); if (b) b.click(); }
-  });
+  goBtn.addEventListener('click', function () { load(true); });
+  load(false);
 })();
 </script>
 <script src="/dialog.js"></script>
