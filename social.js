@@ -1005,6 +1005,8 @@ function registerSocialRoutes(app, deps) {
     const list = await kvGet(`forum_repost:${req.params.id}`);
     res.json(Array.isArray(list) ? list : []);
   });
+
+  return { deliverMessage, deliverGroupMessage };
 }
 // ============================================================
 //  WebSocket

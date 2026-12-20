@@ -10973,7 +10973,129 @@ app.get('/api/ai/video/:id', async (req, res) => {
   }
 });
 
-registerSocialRoutes(app, { checkAdmin, getSession, io });
+const socialApi = registerSocialRoutes(app, { checkAdmin, getSession, io });
+
+// ===== 将 AI 生成作品分享到论坛 / 私聊 =====
+async function fetchAiShareMedia(url) {
+  if (!agnesDownloadAllowed(url)) {
+    const err = new Error('不能分享这个媒体地址');
+    err.statusCode = 400;
+    throw err;
+  }
+  const upstream = await fetch(url, { headers: { 'User-Agent': 'GreenBox/1.0' }, signal: AbortSignal.timeout(180000) });
+  if (!upstream.ok) {
+    const err = new Error('媒体文件读取失败');
+    err.statusCode = 502;
+    throw err;
+  }
+  const declared = Number(upstream.headers.get('content-length') || 0);
+  if (declared > 100 * 1024 * 1024) {
+    const err = new Error('媒体文件不能超过 100MB');
+    err.statusCode = 413;
+    throw err;
+  }
+  const buffer = Buffer.from(await upstream.arrayBuffer());
+  if (buffer.length > 100 * 1024 * 1024) {
+    const err = new Error('媒体文件不能超过 100MB');
+    err.statusCode = 413;
+    throw err;
+  }
+  const mime = String(upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+  return { buffer, mime, size: buffer.length };
+}
+
+app.post('/api/ai/media/share/forum', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const moderationBlock = await checkModeration(session.username, 'post');
+  if (moderationBlock) return res.status(403).json({ error: moderationBlock });
+  const mediaUrl = String((req.body && req.body.url) || '').trim();
+  const type = String((req.body && req.body.type) || 'image') === 'video' ? 'video' : 'image';
+  const title = String((req.body && req.body.title) || '').replace(/[<>]/g, '').trim().slice(0, 100) || (type === 'video' ? '分享一个 AI 生成视频' : '分享一张 AI 生成图片');
+  const content = String((req.body && req.body.content) || '').replace(/[<>]/g, '').trim().slice(0, 5000) || '我用 GreenBox AI 生成的作品，分享给大家。';
+  try {
+    const media = await fetchAiShareMedia(mediaUrl);
+    if (type === 'image' && !media.mime.startsWith('image/')) return res.status(400).json({ error: '分享内容不是图片' });
+    if (type === 'video' && !media.mime.startsWith('video/')) return res.status(400).json({ error: '分享内容不是视频' });
+    const postId = genPostId();
+    const profile = await getPublicProfile(session.username);
+    const avatar = await kvGet(`user_avatar:${session.username}`);
+    const now = Date.now();
+    const imageUrls = [];
+    let dataUri = '';
+    if (type === 'image') {
+      let optimized = { buffer: media.buffer, mime: media.mime };
+      try { optimized = await optimizeForumImage(media.buffer, media.mime, 1600, 82); } catch (e) {}
+      dataUri = 'data:' + optimized.mime + ';base64,' + optimized.buffer.toString('base64');
+      await kvPut(`forum_image:${postId}:0`, dataUri, { expirationTtl: 90 * 24 * 3600 });
+      await kvPut(`forum_cover:${postId}`, dataUri, { expirationTtl: 90 * 24 * 3600 });
+      imageUrls.push('/api/forum/posts/' + postId + '/image/0');
+      const thumb = await makeForumCoverThumb(dataUri);
+      if (thumb && thumb !== dataUri) await kvPutRaw(`forum_cover_thumb:${postId}`, thumb, { expirationTtl: 90 * 24 * 3600 });
+    }
+    const post = {
+      id: postId,
+      title,
+      content,
+      excerpt: (type === 'video' ? 'AI 生成视频：' + content : 'AI 生成图片：' + content).slice(0, 150),
+      author: session.username,
+      authorDisplay: profile.displayName || session.username,
+      authorAvatar: avatar ? `/api/user/avatar/${encodeURIComponent(session.username)}` : null,
+      category: 'general',
+      tags: ['AI作品'],
+      images: imageUrls,
+      videoUrl: type === 'video' ? mediaUrl : '',
+      links: extractLinks(content),
+      resource: null,
+      likes: [],
+      views: 0,
+      commentCount: 0,
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await kvPut(`forum_post:${postId}`, post, { expirationTtl: 90 * 24 * 3600 });
+    const index = await getForumIndex();
+    index.unshift({
+      id: postId, title, excerpt: post.excerpt, author: session.username,
+      authorDisplay: post.authorDisplay, category: post.category, tags: post.tags,
+      hasImages: imageUrls.length > 0, hasLinks: post.links.length > 0, resource: null,
+      coverImage: imageUrls.length ? '/api/forum/posts/' + postId + '/cover' : null,
+      likes: 0, views: 0, commentCount: 0, pinned: false, createdAt: now,
+    });
+    await saveForumIndex(index);
+    await trust.adjustTrust(session.username, trust.SCORE_RULES.forumPost, '发布论坛帖子', { actor: session.username }).catch(() => {});
+    res.json({ success: true, postId, link: '/forum.html' });
+  } catch (e) {
+    res.status(e.statusCode || 502).json({ error: e.message || '分享到论坛失败' });
+  }
+});
+
+app.post('/api/ai/media/share/dm', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const to = String((req.body && req.body.to) || '').trim();
+  if (!to || to === session.username) return res.status(400).json({ error: '请选择要分享的好友' });
+  const mediaUrl = String((req.body && req.body.url) || '').trim();
+  const type = String((req.body && req.body.type) || 'image') === 'video' ? 'video' : 'image';
+  const content = String((req.body && req.body.content) || '').replace(/[<>]/g, '').trim().slice(0, 1000) || (type === 'video' ? '分享一个 AI 生成的视频' : '分享一张 AI 生成的图片');
+  if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: '私聊附件存储尚未配置' });
+  try {
+    const media = await fetchAiShareMedia(mediaUrl);
+    if (type === 'image' && !media.mime.startsWith('image/')) return res.status(400).json({ error: '分享内容不是图片' });
+    if (type === 'video' && !media.mime.startsWith('video/')) return res.status(400).json({ error: '分享内容不是视频' });
+    const ext = media.mime === 'image/png' ? 'png' : media.mime === 'image/webp' ? 'webp' : media.mime.startsWith('video/') ? (media.mime === 'video/webm' ? 'webm' : 'mp4') : 'jpg';
+    const key = 'dm/' + session.username + '/' + crypto.randomUUID() + '.' + ext;
+    await b2Client.send(new PutObjectCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: key, Body: media.buffer, ContentType: media.mime }));
+    const attachment = { key, name: 'greenbox-' + type + '-' + Date.now() + '.' + ext, size: media.size, mime: media.mime };
+    const result = await socialApi.deliverMessage(session.username, to, content, undefined, io, attachment, undefined);
+    if (result.error) return res.status(result.code || 400).json({ error: result.error });
+    res.json({ success: true, message: result.message });
+  } catch (e) {
+    res.status(e.statusCode || 502).json({ error: e.message || '发送私聊分享失败' });
+  }
+});
+
 registerSocialSocket(io, { getSession });
 
 // ======== 启动服务器 ========

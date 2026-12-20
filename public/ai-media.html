@@ -87,6 +87,12 @@
     .share-card h2 { margin: 7px 0 4px; font-family: Georgia, 'Times New Roman', 'Noto Serif SC', serif; font-size: 1.38rem; }
     .share-card p { margin: 0 0 12px; color: rgba(241,248,240,.72); font-size: .78rem; line-height: 1.7; }
     .share-card input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 9px; border: 1px solid rgba(236,211,150,.35); background: rgba(255,255,255,.08); color: #f8f3e6; font: inherit; font-size: .78rem; }
+    .share-card textarea, .share-card select { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 9px; border: 1px solid rgba(236,211,150,.35); background: rgba(255,255,255,.08); color: #f8f3e6; font: inherit; font-size: .78rem; }
+    .share-card textarea { min-height: 74px; resize: vertical; line-height: 1.65; }
+    .share-card label { display: block; margin: 11px 0 5px; color: #e8ce92; font-size: .72rem; font-weight: 700; }
+    .share-card option { color: #10291d; background: #f7f3e6; }
+    .share-message { min-height: 1.4em; margin-top: 10px; color: #e5cd94; font-size: .76rem; line-height: 1.6; }
+    .share-message a { color: #f2dda5; }
     .share-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
     .share-actions .media-btn { padding: 8px 14px; font-size: .78rem; background: #d8b76e; color: #10291d; }
     .share-actions .media-btn:hover { background: #ecd59f; }
@@ -187,12 +193,47 @@
     <div class="share-card" role="dialog" aria-modal="true" aria-labelledby="shareHeading">
       <div class="share-kicker">GREENBOX AI · SHARE</div>
       <h2 id="shareHeading">分享作品</h2>
-      <p id="shareHint">当前浏览器不支持自动复制，请选中链接手动复制，或直接打开作品链接。</p>
+      <p id="shareHint">选择分享方式，或复制作品链接后发给朋友。</p>
       <input id="shareLink" readonly>
       <div class="share-actions">
         <a id="shareOpenLink" class="share-open-link" href="#" target="_blank" rel="noopener">打开作品 ↗</a>
         <button id="shareCopyBtn" class="media-btn" type="button">复制链接</button>
+        <button id="shareNativeBtn" class="media-btn" type="button" style="display:none;">系统分享</button>
+        <button id="shareForumBtn" class="media-btn" type="button">分享到论坛</button>
+        <button id="shareDmBtn" class="media-btn" type="button">私聊好友</button>
         <button id="shareCloseBtn" class="share-close-btn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+  <div class="share-overlay" id="forumShareModal" aria-hidden="true">
+    <div class="share-card" role="dialog" aria-modal="true" aria-labelledby="forumShareHeading">
+      <div class="share-kicker">GREENBOX AI · FORUM</div>
+      <h2 id="forumShareHeading">分享到论坛</h2>
+      <p>发布后会出现在论坛中，其他用户可以直接查看作品。</p>
+      <label for="forumShareTitle">帖子标题</label>
+      <input id="forumShareTitle" maxlength="100" placeholder="给作品起个标题">
+      <label for="forumShareText">帖子内容</label>
+      <textarea id="forumShareText" maxlength="5000" placeholder="写几句话介绍你的作品…"></textarea>
+      <div class="share-message" id="forumShareMsg"></div>
+      <div class="share-actions">
+        <button id="forumShareSubmit" class="media-btn" type="button">发布到论坛</button>
+        <button id="forumShareCancel" class="share-close-btn" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+  <div class="share-overlay" id="dmShareModal" aria-hidden="true">
+    <div class="share-card" role="dialog" aria-modal="true" aria-labelledby="dmShareHeading">
+      <div class="share-kicker">GREENBOX AI · PRIVATE MESSAGE</div>
+      <h2 id="dmShareHeading">私聊分享</h2>
+      <p>选择一个好友，作品会作为图片或视频附件发送到私聊。</p>
+      <label for="dmShareFriend">选择好友</label>
+      <select id="dmShareFriend"><option value="">正在加载好友…</option></select>
+      <label for="dmShareText">附言</label>
+      <textarea id="dmShareText" maxlength="1000" placeholder="加一句话，例如：刚用 AI 生成的作品，你看看"></textarea>
+      <div class="share-message" id="dmShareMsg"></div>
+      <div class="share-actions">
+        <button id="dmShareSubmit" class="media-btn" type="button">发送到私聊</button>
+        <button id="dmShareCancel" class="share-close-btn" type="button">取消</button>
       </div>
     </div>
   </div>
@@ -208,6 +249,7 @@
   var currentTab = query.get('mode') === 'video' ? 'video' : 'image';
   var pollTimer = null;
   var lastShareStatusEl = null;
+  var shareItem = null;
   var uploaded = { image: '', video: '' };
   var uploading = { image: false, video: false };
 
@@ -312,7 +354,7 @@
 
   function actionButtons(url, type, title) {
     return '<button type="button" class="media-link-btn" data-media-action="download" data-media-url="' + esc(url) + '" data-media-type="' + esc(type) + '" data-media-title="' + esc(title) + '">' + (type === 'video' ? '下载视频' : '下载图片') + '</button>' +
-      '<button type="button" class="media-link-btn" data-media-action="share" data-media-url="' + esc(url) + '" data-media-title="' + esc(title) + '">分享作品</button>';
+      '<button type="button" class="media-link-btn" data-media-action="share" data-media-url="' + esc(url) + '" data-media-title="' + esc(title) + '" data-media-type="' + esc(type) + '">分享作品</button>';
   }
   async function downloadMedia(url, type, title, statusEl) {
     setStatus(statusEl, '正在准备下载…');
@@ -328,40 +370,63 @@
       setStatus(statusEl, '下载已开始');
     } catch (e) { setStatus(statusEl, e.message || '下载失败', true); }
   }
-  function openShareFallback(url, title, statusEl) {
+  function showShareModal(id, show) {
+    var modal = document.getElementById(id);
+    if (!modal) return;
+    modal.style.display = show ? 'flex' : 'none';
+    modal.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+  function closeAllShareModals() {
+    showShareModal('shareModal', false);
+    showShareModal('forumShareModal', false);
+    showShareModal('dmShareModal', false);
+  }
+  function openShareFallback(url, title, statusEl, type) {
     lastShareStatusEl = statusEl || null;
+    shareItem = { url: url, title: title || 'greenbox-media', type: type || 'image' };
     document.getElementById('shareLink').value = url;
     document.getElementById('shareOpenLink').href = url;
-    var modal = document.getElementById('shareModal');
-    modal.style.display = 'flex';
-    modal.setAttribute('aria-hidden', 'false');
+    var nativeBtn = document.getElementById('shareNativeBtn');
+    if (nativeBtn) nativeBtn.style.display = navigator.share ? 'inline-block' : 'none';
+    showShareModal('shareModal', true);
     setTimeout(function () { var inp = document.getElementById('shareLink'); inp.focus(); inp.select(); }, 40);
   }
-  function closeShareFallback() {
-    var modal = document.getElementById('shareModal');
-    modal.style.display = 'none';
-    modal.setAttribute('aria-hidden', 'true');
+  async function shareMedia(url, title, statusEl, type) {
+    openShareFallback(url, title, statusEl, type);
   }
-  async function shareMedia(url, title, statusEl) {
-    try {
-      if (navigator.share) {
-        try {
-          await navigator.share({ title: 'GreenBox AI · ' + title, text: '我用 GreenBox AI 生成的作品', url: url });
-          setStatus(statusEl, '已打开系统分享');
-          return;
-        } catch (e) { if (e && e.name === 'AbortError') return; }
-      }
-      try {
-        await navigator.clipboard.writeText(url);
-        setStatus(statusEl, '分享链接已复制到剪贴板');
-        return;
-      } catch (e) {}
-      openShareFallback(url, title, statusEl);
-    } catch (e) { openShareFallback(url, title, statusEl); }
+  function openForumShare() {
+    if (!shareItem) return;
+    showShareModal('shareModal', false);
+    var d = new Date();
+    var ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    document.getElementById('forumShareTitle').value = (shareItem.type === 'video' ? 'AI 视频分享' : 'AI 图片分享') + ' · ' + ymd;
+    document.getElementById('forumShareText').value = shareItem.type === 'video' ? '我用 GreenBox AI 生成了这个视频，分享给大家。' : '我用 GreenBox AI 生成了这张图片，分享给大家。';
+    document.getElementById('forumShareMsg').textContent = '';
+    showShareModal('forumShareModal', true);
   }
-  document.getElementById('shareCloseBtn').addEventListener('click', closeShareFallback);
-  document.getElementById('shareModal').addEventListener('click', function (e) { if (e.target === this) closeShareFallback(); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeShareFallback(); });
+  function openDmShare() {
+    if (!shareItem) return;
+    showShareModal('shareModal', false);
+    var sel = document.getElementById('dmShareFriend');
+    sel.innerHTML = '<option value="">正在加载好友…</option>';
+    document.getElementById('dmShareText').value = '';
+    document.getElementById('dmShareMsg').textContent = '';
+    showShareModal('dmShareModal', true);
+    fetch('/api/social/friends', { headers: { Authorization: 'Bearer ' + token } }).then(async function (res) {
+      var list = await readJson(res);
+      if (!res.ok) throw new Error(list.error || '好友列表加载失败');
+      var usable = (Array.isArray(list) ? list : []).filter(function (f) { return !f.blocked; });
+      sel.innerHTML = usable.length ? usable.map(function (f) { return '<option value="' + esc(f.username) + '">' + esc(f.displayName || f.username) + '</option>'; }).join('') : '<option value="">暂无好友，请先到消息页添加好友</option>';
+    }).catch(function (e) { sel.innerHTML = '<option value="">' + esc(e.message || '好友列表加载失败') + '</option>'; });
+  }
+  document.getElementById('shareCloseBtn').addEventListener('click', function () { showShareModal('shareModal', false); });
+  document.getElementById('forumShareCancel').addEventListener('click', function () { showShareModal('forumShareModal', false); });
+  document.getElementById('dmShareCancel').addEventListener('click', function () { showShareModal('dmShareModal', false); });
+  ['shareModal', 'forumShareModal', 'dmShareModal'].forEach(function (id) {
+    var modal = document.getElementById(id);
+    modal.addEventListener('click', function (e) { if (e.target === this) showShareModal(id, false); });
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAllShareModals(); });
   document.getElementById('shareCopyBtn').addEventListener('click', async function () {
     var input = document.getElementById('shareLink');
     input.focus(); input.select();
@@ -371,11 +436,47 @@
     if (ok) setStatus(lastShareStatusEl, '分享链接已复制到剪贴板');
     else { setStatus(lastShareStatusEl, '请手动复制分享链接', true); input.select(); }
   });
+  document.getElementById('shareForumBtn').addEventListener('click', openForumShare);
+  document.getElementById('shareDmBtn').addEventListener('click', openDmShare);
+  document.getElementById('shareNativeBtn').addEventListener('click', async function () {
+    if (!shareItem || !navigator.share) return;
+    try { await navigator.share({ title: 'GreenBox AI · ' + shareItem.title, text: '我用 GreenBox AI 生成的作品', url: shareItem.url }); setStatus(lastShareStatusEl, '已打开系统分享'); showShareModal('shareModal', false); }
+    catch (e) { if (!e || e.name !== 'AbortError') setStatus(lastShareStatusEl, '系统分享不可用，可复制链接', true); }
+  });
+  document.getElementById('forumShareSubmit').addEventListener('click', async function () {
+    if (!shareItem) return;
+    var btn = this, msg = document.getElementById('forumShareMsg');
+    btn.disabled = true; msg.textContent = '正在发布到论坛…';
+    try {
+      var res = await fetch('/api/ai/media/share/forum', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: shareItem.url, type: shareItem.type, title: document.getElementById('forumShareTitle').value.trim(), content: document.getElementById('forumShareText').value.trim() }) });
+      var d = await readJson(res);
+      if (!res.ok) throw new Error(d.error || '发布失败');
+      msg.innerHTML = '已发布到论坛。<a href="' + esc(d.link || '/forum.html') + '" target="_blank" rel="noopener">打开论坛 ↗</a>';
+      setStatus(lastShareStatusEl, '已分享到论坛');
+    } catch (e) { msg.textContent = e.message || '发布失败'; }
+    finally { btn.disabled = false; }
+  });
+  document.getElementById('dmShareSubmit').addEventListener('click', async function () {
+    if (!shareItem) return;
+    var btn = this, msg = document.getElementById('dmShareMsg');
+    var to = document.getElementById('dmShareFriend').value;
+    var text = document.getElementById('dmShareText').value.trim();
+    if (!to) { msg.textContent = '请选择要发送的好友'; return; }
+    btn.disabled = true; msg.textContent = '正在发送到私聊…';
+    try {
+      var res = await fetch('/api/ai/media/share/dm', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ to: to, url: shareItem.url, type: shareItem.type, content: text }) });
+      var d = await readJson(res);
+      if (!res.ok) throw new Error(d.error || '发送失败');
+      msg.textContent = '已发送到好友私聊，可在消息页查看。';
+      setStatus(lastShareStatusEl, '已发送到私聊');
+    } catch (e) { msg.textContent = e.message || '发送失败'; }
+    finally { btn.disabled = false; }
+  });
   async function handleAction(event, statusEl) {
     var btn = event.target && event.target.closest ? event.target.closest('[data-media-action]') : null;
     if (!btn) return;
     if (btn.dataset.mediaAction === 'download') await downloadMedia(btn.dataset.mediaUrl, btn.dataset.mediaType, btn.dataset.mediaTitle, statusEl);
-    else await shareMedia(btn.dataset.mediaUrl, btn.dataset.mediaTitle, statusEl);
+    else await shareMedia(btn.dataset.mediaUrl, btn.dataset.mediaTitle, statusEl, btn.dataset.mediaType || 'image');
   }
   document.getElementById('imageResult').addEventListener('click', function (e) { handleAction(e, document.getElementById('imageStatus')); });
   document.getElementById('videoResult').addEventListener('click', function (e) { handleAction(e, document.getElementById('videoStatus')); });
