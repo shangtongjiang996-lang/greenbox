@@ -1012,27 +1012,29 @@
       vertical-align: middle; margin-right: 6px;
     }
   
-.daily-brief{margin:18px 0 22px;padding:16px 18px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(22,163,74,.10),rgba(255,255,255,.75));box-shadow:0 8px 24px rgba(15,23,42,.05)}
+.daily-brief{margin:10px 0 18px;padding:10px 0 12px;border:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);border-radius:0;background:transparent;box-shadow:none}
   .daily-brief[hidden]{display:none}
-  .daily-brief-top{display:flex;align-items:center;justify-content:space-between;gap:18px}
-  .daily-brief-kicker{font-size:.7rem;font-weight:800;letter-spacing:.08em;color:var(--primary-dark);margin-bottom:5px}
-  .daily-brief h2{margin:0 0 5px;font-size:1.08rem;color:var(--text)}
-  .daily-brief p{margin:0;color:var(--muted);font-size:.8rem;line-height:1.65}
-  .daily-brief-actions{display:flex;align-items:center;gap:7px;flex:none;flex-wrap:wrap}
-  .daily-brief-later{border:0;background:transparent;color:var(--muted);font:inherit;font-size:.74rem;padding:8px 6px;cursor:pointer}
+  .daily-brief-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .daily-brief-kicker{font-size:.64rem;font-weight:700;letter-spacing:.06em;color:var(--muted);margin-bottom:3px}
+  .daily-brief h2{margin:0 0 3px;font-size:.95rem;font-weight:700;color:var(--text)}
+  .daily-brief p{margin:0;color:var(--muted);font-size:.74rem;line-height:1.55}
+  .daily-brief-actions{display:flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}
+  .daily-brief-regen{border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:7px;padding:4px 9px;font:inherit;font-size:.72rem;line-height:1.4;cursor:pointer}
+  .daily-brief-regen:hover{color:var(--text);border-color:var(--primary)}
+  .daily-brief-regen:disabled{opacity:.55;cursor:wait}
+  .daily-brief-later{border:0;background:transparent;color:var(--muted);font:inherit;font-size:.72rem;padding:5px 4px;cursor:pointer}
   .daily-brief-later:hover{color:var(--text)}
-  .daily-brief-content{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);font-size:.86rem;line-height:1.7;color:var(--text);overflow-x:auto}
-  .daily-brief-content p{margin:0 0 .6em;color:var(--text);font-size:.86rem}
-  .daily-brief-content table{border-collapse:collapse;width:100%;min-width:560px;margin:8px 0;font-size:.78rem}
+  .daily-brief-content{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:.82rem;line-height:1.65;color:var(--text);overflow-x:auto}
+  .daily-brief-content p{margin:0 0 .6em;color:var(--text);font-size:.82rem}
+  .daily-brief-content table{border-collapse:collapse;width:100%;min-width:560px;margin:8px 0;font-size:.76rem}
   .daily-brief-content th,.daily-brief-content td{border:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top;white-space:normal;word-break:break-word}
-  .daily-brief-content th{background:var(--bg-alt);font-weight:800}
+  .daily-brief-content th{background:var(--bg-alt);font-weight:700}
   .daily-brief-content a{color:var(--primary-dark);word-break:break-word}
   .daily-brief-content ul,.daily-brief-content ol{padding-left:20px;margin:6px 0}
-  .daily-brief-meta{margin-top:10px;color:var(--muted);font-size:.68rem}
+  .daily-brief-meta{margin-top:7px;color:var(--muted);font-size:.66rem}
   .daily-brief-loading{color:var(--muted);padding:4px 0}
   .daily-brief-error{color:#dc2626;padding:4px 0}
-  @media(max-width:700px){.daily-brief{padding:14px}.daily-brief-top{align-items:flex-start;flex-direction:column}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
-  @media(max-width:700px){.daily-brief{align-items:flex-start;flex-direction:column;padding:14px}.daily-brief-actions{width:100%}.daily-brief-actions .btn-primary{flex:1;justify-content:center;text-align:center}}
+  @media(max-width:700px){.daily-brief-top{flex-direction:column;gap:8px}.daily-brief-actions{width:auto}.daily-brief-regen{padding:5px 10px}}
 
   .ai-media-entry{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:0 0 24px;padding:16px 18px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(135deg,rgba(59,130,246,.08),rgba(255,255,255,.78));box-shadow:0 8px 24px rgba(15,23,42,.04)}
   .ai-media-entry .kicker{font-size:.7rem;font-weight:800;letter-spacing:.08em;color:#2563eb;margin-bottom:5px}
@@ -1083,10 +1085,10 @@
         <div class="daily-brief-copy">
           <div class="daily-brief-kicker">每日 AI 简报</div>
           <h2>今日时事热点</h2>
-          <p>服务器每天用 GPT 自动整理，不满意可以用 GLM 重新生成。</p>
+          <p>服务器每天自动整理今日热点，不满意可以重新生成。</p>
         </div>
         <div class="daily-brief-actions">
-          <button type="button" class="btn-primary" id="dailyBriefGo">用 GLM 重新生成</button>
+          <button type="button" class="daily-brief-regen" id="dailyBriefGo">重新生成</button>
           <button type="button" class="daily-brief-later" id="dailyBriefLater">今天不再提示</button>
         </div>
       </div>
@@ -2925,12 +2927,12 @@
   function setMeta(d) {
     if (!metaEl) return;
     var label = d && d.model ? d.model : 'GPT';
-    var src = d && d.source === 'glm' ? 'GLM 重新生成' : '每日自动生成';
+    var src = d && d.source === 'glm' ? '重新生成' : '每日自动生成';
     metaEl.textContent = src + ' · ' + label + (d && d.date ? ' · ' + d.date : '');
   }
   async function load(regenerate) {
     if (goBtn) goBtn.disabled = true;
-    contentEl.innerHTML = '<div class="daily-brief-loading">' + (regenerate ? '正在用 GLM 重新生成…' : '正在生成今日热点…') + '</div>';
+    contentEl.innerHTML = '<div class="daily-brief-loading">' + (regenerate ? '正在重新生成…' : '正在生成今日热点…') + '</div>';
     metaEl.textContent = '';
     try {
       var url = regenerate ? '/api/daily-brief/regenerate' : '/api/daily-brief';
@@ -2945,7 +2947,7 @@
       setMeta(data);
     } catch (e) {
       contentEl.innerHTML = '<div class="daily-brief-error">' + escHtml(e.message || '生成失败') + '</div>';
-      metaEl.textContent = '可以点击“用 GLM 重新生成”再试一次';
+      metaEl.textContent = '可以点击“重新生成”再试一次';
     } finally {
       if (goBtn) goBtn.disabled = false;
     }
