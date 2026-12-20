@@ -10655,7 +10655,7 @@ async function generateCloudflareImage(prompt) {
   const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
   const token = String(process.env.CLOUDFLARE_API_TOKEN || '').trim();
   if (!accountId || !token) throw new Error('Cloudflare Workers AI 尚未配置');
-  const upstream = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + encodeURIComponent(CLOUDFLARE_AI_IMAGE_MODEL), {
+  const upstream = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + CLOUDFLARE_AI_IMAGE_MODEL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: JSON.stringify({ prompt: String(prompt || '').slice(0, 2048), steps: 4 }),
