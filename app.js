@@ -4299,6 +4299,11 @@ const AI_PROVIDERS = {
     keyEnv: 'AGNES_API_KEY',
     label: 'Agnes AI',
   },
+  cloudflare: {
+    url: 'https://api.cloudflare.com/client/v4/accounts/' + (process.env.CLOUDFLARE_ACCOUNT_ID || '') + '/ai/v1/chat/completions',
+    keyEnv: 'CLOUDFLARE_API_TOKEN',
+    label: 'Cloudflare Workers AI',
+  },
 };
 
 const AI_MODELS = [
@@ -4312,6 +4317,7 @@ const AI_MODELS = [
   { id: 'groq-gpt-oss-120b', label: 'GPT-OSS 120B · Groq', provider: 'groq', model: 'openai/gpt-oss-120b', free: true, note: '免费额度' },
   { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'gemini', model: 'gemini-3.6-flash', free: true, note: '免费额度' },
   { id: 'agnes-3.0-flash', label: 'Agnes 3.0 Flash', provider: 'agnes', model: 'agnes-3.0-flash', free: true, note: 'Agnes AI · 当前限时免费' },
+  { id: 'cf-gpt-oss-120b', label: 'GPT-OSS 120B · Cloudflare', provider: 'cloudflare', model: '@cf/openai/gpt-oss-120b', free: true, note: 'Cloudflare 每日免费额度' },
 ];
 
 const AI_MODEL_ALIASES = {
@@ -4327,6 +4333,7 @@ function modelAvailable(spec) {
   const provider = AI_PROVIDERS[spec.provider];
   if (!provider) return false;
   if (provider.noKey || spec.noKey) return true;
+  if (spec.provider === 'cloudflare' && !String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim()) return false;
   return !!String(process.env[provider.keyEnv] || '').trim();
 }
 function publicChatModels() {
@@ -10639,6 +10646,30 @@ const AGNES_MEDIA_IMAGE_MODEL = 'agnes-image-2.5-flash';
 const AGNES_MEDIA_VIDEO_MODEL = 'agnes-video-2.5-flash';
 const AGNES_MEDIA_IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '2:3', '3:2', '21:9'];
 const AGNES_MEDIA_VIDEO_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+const CLOUDFLARE_AI_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+
+function cloudflareAiConfigured() {
+  return !!(String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim() && String(process.env.CLOUDFLARE_API_TOKEN || '').trim());
+}
+async function generateCloudflareImage(prompt) {
+  const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  const token = String(process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  if (!accountId || !token) throw new Error('Cloudflare Workers AI 尚未配置');
+  const upstream = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + encodeURIComponent(CLOUDFLARE_AI_IMAGE_MODEL), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ prompt: String(prompt || '').slice(0, 2048), steps: 4 }),
+    signal: AbortSignal.timeout(120000),
+  });
+  const data = await upstream.json().catch(() => null);
+  if (!upstream.ok || !data || data.success === false) throw new Error('Cloudflare 图像生成失败');
+  const base64 = data.result && data.result.image;
+  if (!base64) throw new Error('Cloudflare 没有返回图片数据');
+  const id = 'cfimg_' + crypto.randomBytes(12).toString('hex');
+  await kvPutRaw(`ai_generated:${id}`, base64, { expirationTtl: 24 * 3600 });
+  await kvPut(`ai_generated_meta:${id}`, { mime: 'image/jpeg', model: CLOUDFLARE_AI_IMAGE_MODEL, createdAt: Date.now() }, { expirationTtl: 24 * 3600 });
+  return { id, url: appBaseUrl() + '/api/ai/generated/' + id };
+}
 
 function agnesApiRoot() {
   return String(process.env.AGNES_BASE_URL || 'https://apihub.agnes-ai.com').replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -10679,6 +10710,7 @@ function agnesDownloadAllowed(value) {
     const u = new URL(String(value || ''));
     if (u.protocol !== 'https:') return false;
     const h = u.hostname.toLowerCase();
+    if (u.hostname.replace(/^www\./, '') === new URL(appBaseUrl()).hostname.replace(/^www\./, '') && /^\/api\/ai\/generated\//.test(u.pathname)) return true;
     return h.endsWith('.agnes-ai.space') || h === 'agnes-ai.space' || h.endsWith('.agnes-ai.com') || h.endsWith('.agnes-ai.cn') || h === 'storage.googleapis.com';
   } catch (e) { return false; }
 }
@@ -10695,6 +10727,17 @@ app.post('/api/ai/media/upload', agnesUploadMiddleware.single('image'), async (r
   await kvPutRaw(`ai_media_upload:${id}`, req.file.buffer.toString('base64'), { expirationTtl: 24 * 3600 });
   await kvPut(`ai_media_upload_meta:${id}`, { username: session.username, mime, size: req.file.size, createdAt: Date.now() }, { expirationTtl: 24 * 3600 });
   res.json({ success: true, id, url: appBaseUrl() + '/api/ai/media/upload/' + id, mime, expiresIn: 24 * 3600 });
+});
+
+app.get('/api/ai/generated/:id', async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^cfimg_[A-Za-z0-9]+$/.test(id)) return res.status(400).json({ error: '图片 ID 无效' });
+  const raw = await kvGetRaw(`ai_generated:${id}`);
+  if (!raw) return res.status(404).json({ error: '图片不存在或已过期' });
+  const meta = await kvGet(`ai_generated_meta:${id}`) || {};
+  res.setHeader('Content-Type', meta.mime || 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(Buffer.from(raw, 'base64'));
 });
 
 app.get('/api/ai/media/upload/:id', async (req, res) => {
@@ -10754,7 +10797,8 @@ app.get('/api/ai/media/info', async (req, res) => {
     remaining: limits.unlimited ? { image: null, video: null } : { image: Math.max(0, limits.image - used.image), video: Math.max(0, limits.video - used.video) },
     image: { model: AGNES_MEDIA_IMAGE_MODEL, sizes: ['1K', '2K'], ratios: AGNES_MEDIA_IMAGE_RATIOS },
     video: { model: AGNES_MEDIA_VIDEO_MODEL, size: '720P', ratios: AGNES_MEDIA_VIDEO_RATIOS, seconds: ['4', '5', '6', '8', '12'] },
-    note: '仅启用 Agnes 当前免费的 Flash 模型，不调用付费模型。官方标明为限时免费，若政策变化以平台公告为准。',
+    fallbackImage: cloudflareAiConfigured() ? { model: CLOUDFLARE_AI_IMAGE_MODEL, provider: 'cloudflare' } : null,
+    note: '仅启用当前免费的模型。Agnes 图像生成失败时会自动回退到 Cloudflare Workers AI 的 FLUX.1 schnell 免费额度；官方免费政策可能调整，以平台公告和账户额度为准。',
   });
 });
 
@@ -10762,7 +10806,6 @@ app.post('/api/ai/image', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const key = agnesApiKey();
-  if (!key) return res.status(503).json({ error: 'Agnes AI 尚未配置' });
   const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 1200);
   if (prompt.length < 2) return res.status(400).json({ error: '请输入图像描述' });
   const size = ['1K', '2K'].includes(req.body && req.body.size) ? req.body.size : '1K';
@@ -10774,6 +10817,35 @@ app.post('/api/ai/image', async (req, res) => {
   const limits = await agnesMediaLimits(session);
   const used = await agnesMediaUsage(session.username, date);
   if (!limits.unlimited && used.image >= limits.image) return res.status(429).json({ error: '今天的图像生成次数已用完，明天再试' });
+  const cloudflareFallback = async function () {
+    if (imageRef || !cloudflareAiConfigured()) return null;
+    try {
+      const cf = await generateCloudflareImage(prompt);
+      if (!limits.unlimited) {
+        used.image += 1;
+        await kvPut(`ai_media_usage:${session.username}:${date}`, used, { expirationTtl: 2 * 24 * 3600 });
+      }
+      return {
+        success: true,
+        url: cf.url,
+        model: 'FLUX.1 schnell · Cloudflare',
+        provider: 'cloudflare',
+        size: '512×512',
+        ratio: '1:1',
+        taskId: cf.id,
+        free: true,
+        unlimited: !!limits.unlimited,
+        remaining: limits.unlimited ? null : Math.max(0, limits.image - used.image),
+      };
+    } catch (e) {
+      return null;
+    }
+  };
+  if (!key) {
+    const fb = await cloudflareFallback();
+    if (fb) return res.json(fb);
+    return res.status(503).json({ error: 'Agnes AI 尚未配置' });
+  }
   try {
     const upstream = await fetch(agnesApiRoot() + '/v1/images/generations', {
       method: 'POST',
@@ -10789,11 +10861,17 @@ app.post('/api/ai/image', async (req, res) => {
     const data = await upstream.json().catch(() => null);
     if (!upstream.ok) {
       const message = agnesError(data, '图像生成失败');
+      const fb = await cloudflareFallback();
+      if (fb) return res.json(fb);
       return res.status(upstream.status === 429 ? 429 : 502).json({ error: message });
     }
     const item = data && Array.isArray(data.data) ? data.data[0] : null;
     const url = item && (item.url || (item.b64_json ? 'data:image/png;base64,' + item.b64_json : ''));
-    if (!url) return res.status(502).json({ error: 'Agnes 没有返回图片地址' });
+    if (!url) {
+      const fb = await cloudflareFallback();
+      if (fb) return res.json(fb);
+      return res.status(502).json({ error: 'Agnes 没有返回图片地址' });
+    }
     if (!limits.unlimited) {
       used.image += 1;
       await kvPut(`ai_media_usage:${session.username}:${date}`, used, { expirationTtl: 2 * 24 * 3600 });
@@ -10810,6 +10888,8 @@ app.post('/api/ai/image', async (req, res) => {
       remaining: limits.unlimited ? null : Math.max(0, limits.image - used.image),
     });
   } catch (e) {
+    const fb = await cloudflareFallback();
+    if (fb) return res.json(fb);
     res.status(502).json({ error: '图像生成请求失败：' + (e && e.message ? e.message : '网络错误') });
   }
 });
