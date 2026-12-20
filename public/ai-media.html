@@ -81,6 +81,17 @@
     @keyframes mwBarShine { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
     @keyframes mwIndeterminate { 0% { transform: translateX(-120%); } 100% { transform: translateX(340%); } }
     @media (prefers-reduced-motion: reduce) { .media-waiting::before, .media-waiting::after, .mw-orbit::before, .mw-orbit::after, .mw-orbit span, .mw-track i::after, .mw-track.indeterminate i { animation: none; } }
+    .share-overlay { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; padding: 18px; background: rgba(8, 30, 19, .58); backdrop-filter: blur(5px); }
+    .share-card { width: min(520px, 100%); padding: 22px; border-radius: 18px; border: 1px solid rgba(236,211,150,.55); background: linear-gradient(145deg, #103b29, #0a2b1e); color: #f7f3e6; box-shadow: 0 26px 80px rgba(0,0,0,.35); }
+    .share-kicker { color: #e8ce92; font-size: .66rem; font-weight: 800; letter-spacing: .18em; }
+    .share-card h2 { margin: 7px 0 4px; font-family: Georgia, 'Times New Roman', 'Noto Serif SC', serif; font-size: 1.38rem; }
+    .share-card p { margin: 0 0 12px; color: rgba(241,248,240,.72); font-size: .78rem; line-height: 1.7; }
+    .share-card input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 9px; border: 1px solid rgba(236,211,150,.35); background: rgba(255,255,255,.08); color: #f8f3e6; font: inherit; font-size: .78rem; }
+    .share-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .share-actions .media-btn { padding: 8px 14px; font-size: .78rem; background: #d8b76e; color: #10291d; }
+    .share-actions .media-btn:hover { background: #ecd59f; }
+    .share-open-link { color: #d8e9dc; font-size: .76rem; text-decoration: underline; margin-right: auto; }
+    .share-close-btn { border: 1px solid rgba(236,211,150,.3); background: transparent; color: #e6e4d9; border-radius: 8px; padding: 7px 12px; font: inherit; font-size: .76rem; cursor: pointer; }
     .media-note { margin-top: 18px; padding: 12px 14px; border: 1px dashed #cfdcd3; border-radius: 12px; color: #66766d; font-size: .74rem; line-height: 1.75; }
     .media-login { display: none; background: #fff; border: 1px solid #dbe7de; border-radius: 18px; padding: 30px; text-align: center; }
     .media-login a { display: inline-block; margin-top: 12px; padding: 10px 20px; background: #168a48; color: #fff; text-decoration: none; border-radius: 10px; font-weight: 800; }
@@ -104,9 +115,9 @@
   </nav>
   <main class="media-wrap">
     <div class="media-head">
-      <span class="media-badge">Agnes AI · 当前限时免费</span>
+      <span class="media-badge">Agnes AI × Cloudflare · 当前免费模型</span>
       <h1>AI 图像 / 视频生成</h1>
-      <p>输入一段描述，让 Agnes AI 生成图片或 720P 短视频。仅使用当前免费的 Flash 模型，不调用付费的 Video 3.0 或 Video 2.5 标准版。</p>
+      <p>选择 Agnes 或 Cloudflare 免费模型生成图片，或使用 Agnes 生成 720P 短视频。不调用付费模型。</p>
     </div>
     <div class="media-quota" id="mediaQuota">正在读取今日额度…</div>
     <div class="media-login" id="mediaLogin">
@@ -172,6 +183,19 @@
       <div class="media-note" id="mediaNote">官方文档当前标注图像 Flash 与视频 2.5 Flash 为限时免费。我们只启用这两个免费模型，但免费政策可能由 Agnes AI 调整，实际以官方公告和账户账单为准。</div>
     </div>
   </main>
+  <div class="share-overlay" id="shareModal" aria-hidden="true">
+    <div class="share-card" role="dialog" aria-modal="true" aria-labelledby="shareHeading">
+      <div class="share-kicker">GREENBOX AI · SHARE</div>
+      <h2 id="shareHeading">分享作品</h2>
+      <p id="shareHint">当前浏览器不支持自动复制，请选中链接手动复制，或直接打开作品链接。</p>
+      <input id="shareLink" readonly>
+      <div class="share-actions">
+        <a id="shareOpenLink" class="share-open-link" href="#" target="_blank" rel="noopener">打开作品 ↗</a>
+        <button id="shareCopyBtn" class="media-btn" type="button">复制链接</button>
+        <button id="shareCloseBtn" class="share-close-btn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
   <script>
 (function () {
   var token = '';
@@ -183,6 +207,7 @@
   var query = new URLSearchParams(location.search);
   var currentTab = query.get('mode') === 'video' ? 'video' : 'image';
   var pollTimer = null;
+  var lastShareStatusEl = null;
   var uploaded = { image: '', video: '' };
   var uploading = { image: false, video: false };
 
@@ -303,23 +328,49 @@
       setStatus(statusEl, '下载已开始');
     } catch (e) { setStatus(statusEl, e.message || '下载失败', true); }
   }
+  function openShareFallback(url, title, statusEl) {
+    lastShareStatusEl = statusEl || null;
+    document.getElementById('shareLink').value = url;
+    document.getElementById('shareOpenLink').href = url;
+    var modal = document.getElementById('shareModal');
+    modal.style.display = 'flex';
+    modal.setAttribute('aria-hidden', 'false');
+    setTimeout(function () { var inp = document.getElementById('shareLink'); inp.focus(); inp.select(); }, 40);
+  }
+  function closeShareFallback() {
+    var modal = document.getElementById('shareModal');
+    modal.style.display = 'none';
+    modal.setAttribute('aria-hidden', 'true');
+  }
   async function shareMedia(url, title, statusEl) {
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'GreenBox AI · ' + title, text: '我用 GreenBox AI 生成的作品', url: url });
-        setStatus(statusEl, '已打开分享');
-        return;
+        try {
+          await navigator.share({ title: 'GreenBox AI · ' + title, text: '我用 GreenBox AI 生成的作品', url: url });
+          setStatus(statusEl, '已打开系统分享');
+          return;
+        } catch (e) { if (e && e.name === 'AbortError') return; }
       }
-      await navigator.clipboard.writeText(url);
-      setStatus(statusEl, '分享链接已复制到剪贴板');
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
       try {
         await navigator.clipboard.writeText(url);
         setStatus(statusEl, '分享链接已复制到剪贴板');
-      } catch (x) { setStatus(statusEl, '分享失败，请打开原图链接后复制地址', true); }
-    }
+        return;
+      } catch (e) {}
+      openShareFallback(url, title, statusEl);
+    } catch (e) { openShareFallback(url, title, statusEl); }
   }
+  document.getElementById('shareCloseBtn').addEventListener('click', closeShareFallback);
+  document.getElementById('shareModal').addEventListener('click', function (e) { if (e.target === this) closeShareFallback(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeShareFallback(); });
+  document.getElementById('shareCopyBtn').addEventListener('click', async function () {
+    var input = document.getElementById('shareLink');
+    input.focus(); input.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    try { await navigator.clipboard.writeText(input.value); ok = true; } catch (e) {}
+    if (ok) setStatus(lastShareStatusEl, '分享链接已复制到剪贴板');
+    else { setStatus(lastShareStatusEl, '请手动复制分享链接', true); input.select(); }
+  });
   async function handleAction(event, statusEl) {
     var btn = event.target && event.target.closest ? event.target.closest('[data-media-action]') : null;
     if (!btn) return;
