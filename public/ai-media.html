@@ -42,6 +42,9 @@
     .media-upload-preview { display: flex; align-items: center; gap: 8px; }
     .media-upload-preview img { width: 58px; height: 58px; object-fit: cover; border-radius: 9px; border: 1px solid #dbe7de; }
     .media-remove-btn { border: 0; background: transparent; color: #6b7c71; font: inherit; font-size: .74rem; cursor: pointer; text-decoration: underline; }
+    .media-model-row { display: flex; flex-direction: column; gap: 7px; margin: 14px 0 0; }
+    .media-model-row label { margin: 0; }
+    .media-model-note { color: #75847a; font-size: .72rem; line-height: 1.6; min-height: 1.6em; }
     .media-status { color: #64756b; font-size: .78rem; line-height: 1.6; }
     .media-status.error { color: #b91c1c; }
     .media-result { margin-top: 20px; min-height: 0; }
@@ -125,6 +128,11 @@
           <div class="media-upload-preview" id="imageUploadWrap" style="display:none;"><img id="imagePreview" alt="参考图预览"><button class="media-remove-btn" type="button" id="imageRemoveBtn">移除</button></div>
           <span class="media-status" id="imageUploadStatus"></span>
         </div>
+        <div class="media-model-row">
+          <label for="imageModel">生成模型</label>
+          <select id="imageModel"><option value="auto">自动 · Agnes → Cloudflare</option></select>
+          <div class="media-model-note" id="imageModelNote">自动模式优先使用 Agnes，失败时使用 Cloudflare FLUX 免费额度。</div>
+        </div>
         <div class="media-grid">
           <div><label for="imageSize">分辨率</label><select id="imageSize"><option value="1K">1K（推荐）</option><option value="2K">2K</option></select></div>
           <div><label for="imageRatio">画面比例</label><select id="imageRatio"><option value="1:1">1:1 方形</option><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="3:2">3:2</option><option value="2:3">2:3</option><option value="21:9">21:9 超宽</option></select></div>
@@ -143,6 +151,11 @@
           <input type="file" id="videoFile" accept="image/png,image/jpeg,image/webp" style="display:none;">
           <div class="media-upload-preview" id="videoUploadWrap" style="display:none;"><img id="videoPreview" alt="首帧图预览"><button class="media-remove-btn" type="button" id="videoRemoveBtn">移除</button></div>
           <span class="media-status" id="videoUploadStatus"></span>
+        </div>
+        <div class="media-model-row">
+          <label for="videoModel">生成模型</label>
+          <select id="videoModel"><option value="agnes-video-2.5-flash">Agnes Video 2.5 Flash</option></select>
+          <div class="media-model-note" id="videoModelNote">当前免费视频模型：Agnes Video 2.5 Flash（720P）。</div>
         </div>
         <div class="media-grid">
           <div><label for="videoRatio">画面比例</label><select id="videoRatio"><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="1:1">1:1 方形</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="21:9">21:9 超宽</option></select></div>
@@ -178,6 +191,40 @@
   }
   async function readJson(res) { try { return await res.json(); } catch (e) { return {}; } }
   function setStatus(el, text, error) { if (!el) return; el.textContent = text || ''; el.className = 'media-status' + (error ? ' error' : ''); }
+  var CF_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+  var AGNES_IMAGE_MODEL = 'agnes-image-2.5-flash';
+  function syncImageModelControls() {
+    var modelSel = document.getElementById('imageModel');
+    var sizeSel = document.getElementById('imageSize');
+    var ratioSel = document.getElementById('imageRatio');
+    var note = document.getElementById('imageModelNote');
+    if (!modelSel || !sizeSel || !ratioSel) return;
+    var isCf = modelSel.value === CF_IMAGE_MODEL;
+    sizeSel.disabled = isCf;
+    ratioSel.disabled = isCf;
+    if (note) {
+      if (isCf) note.textContent = 'Cloudflare FLUX.1 schnell：固定 512×512，仅支持文生图，不支持参考图。';
+      else if (modelSel.value === AGNES_IMAGE_MODEL) note.textContent = 'Agnes Image 2.5 Flash：支持图生图，可选分辨率与画面比例。';
+      else note.textContent = '自动模式优先使用 Agnes，失败时使用 Cloudflare FLUX 免费额度。';
+    }
+  }
+  function populateModels(d) {
+    var im = document.getElementById('imageModel');
+    var vm = document.getElementById('videoModel');
+    if (d.imageModels && d.imageModels.length) {
+      var cur = im.value;
+      im.innerHTML = d.imageModels.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.label) + '</option>'; }).join('');
+      if (d.imageModels.some(function (x) { return x.id === cur; })) im.value = cur;
+    }
+    if (d.videoModels && d.videoModels.length) {
+      var vcur = vm.value;
+      vm.innerHTML = d.videoModels.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.label) + '</option>'; }).join('');
+      if (d.videoModels.some(function (x) { return x.id === vcur; })) vm.value = vcur;
+      var vnote = document.getElementById('videoModelNote');
+      if (vnote) vnote.textContent = d.videoModels[0].note || '当前免费视频模型：Agnes Video 2.5 Flash（720P）。';
+    }
+    syncImageModelControls();
+  }
   async function loadInfo() {
     try {
       var res = await fetch('/api/ai/media/info', { headers: { Authorization: 'Bearer ' + token } });
@@ -185,6 +232,7 @@
       if (res.status === 401) { login.style.display = 'block'; app.style.display = 'none'; quota.textContent = '登录已过期，请重新登录'; return; }
       if (!res.ok) throw new Error(d.error || '读取额度失败');
       app.style.display = 'block';
+      populateModels(d);
       if (d.unlimited) {
         quota.innerHTML = '<span>管理员账号：<b>不限次数，不计数</b></span><span>模型：' + esc(d.image.model) + ' / ' + esc(d.video.model) + '</span>';
       } else {
@@ -215,6 +263,7 @@
       if (!f) return;
       if (f.size > 8 * 1024 * 1024) { setStatus(statusEl, '图片不能超过 8MB', true); fileEl.value = ''; return; }
       previewEl.src = URL.createObjectURL(f); wrap.style.display = 'flex';
+      if (kind === 'image' && document.getElementById('imageModel').value === CF_IMAGE_MODEL) { document.getElementById('imageModel').value = AGNES_IMAGE_MODEL; syncImageModelControls(); }
       uploaded[kind] = ''; uploading[kind] = true; setStatus(statusEl, '正在上传参考图…');
       try {
         var fd = new FormData(); fd.append('image', f);
@@ -234,10 +283,11 @@
   }
   setupUpload('image', 'imageFile', 'imagePreview', 'imageUploadWrap', 'imageUploadStatus', 'imageRemoveBtn');
   setupUpload('video', 'videoFile', 'videoPreview', 'videoUploadWrap', 'videoUploadStatus', 'videoRemoveBtn');
+  document.getElementById('imageModel').addEventListener('change', syncImageModelControls);
 
   function actionButtons(url, type, title) {
     return '<button type="button" class="media-link-btn" data-media-action="download" data-media-url="' + esc(url) + '" data-media-type="' + esc(type) + '" data-media-title="' + esc(title) + '">' + (type === 'video' ? '下载视频' : '下载图片') + '</button>' +
-      '<button type="button" class="media-link-btn" data-media-action="share" data-media-url="' + esc(url) + '" data-media-title="' + esc(title) + '">分享</button>';
+      '<button type="button" class="media-link-btn" data-media-action="share" data-media-url="' + esc(url) + '" data-media-title="' + esc(title) + '">分享作品</button>';
   }
   async function downloadMedia(url, type, title, statusEl) {
     setStatus(statusEl, '正在准备下载…');
@@ -347,7 +397,7 @@
     btn.disabled = true; setStatus(status, uploaded.image ? '正在按参考图生成，通常需要 10–30 秒…' : '正在生成图像，通常需要 10–30 秒…');
     var wait = startWaiting('image', result);
     try {
-      var payload = { prompt: prompt, size: document.getElementById('imageSize').value, ratio: document.getElementById('imageRatio').value };
+      var payload = { prompt: prompt, model: document.getElementById('imageModel').value, size: document.getElementById('imageSize').value, ratio: document.getElementById('imageRatio').value };
       if (uploaded.image) payload.imageUrl = uploaded.image;
       var res = await fetch('/api/ai/image', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       var d = await readJson(res);
@@ -369,7 +419,7 @@
     btn.disabled = true; setStatus(status, uploaded.video ? '正在创建图生视频任务…' : '正在创建视频任务…');
     var wait = startWaiting('video', result);
     try {
-      var payload = { prompt: prompt, seconds: document.getElementById('videoSeconds').value, aspect_ratio: document.getElementById('videoRatio').value };
+      var payload = { prompt: prompt, model: document.getElementById('videoModel').value, seconds: document.getElementById('videoSeconds').value, aspect_ratio: document.getElementById('videoRatio').value };
       if (uploaded.video) payload.imageUrl = uploaded.video;
       var res = await fetch('/api/ai/video', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       var d = await readJson(res);
