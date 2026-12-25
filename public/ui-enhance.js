@@ -84,10 +84,41 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
   }
 
+  function setupHomeQuickPanels() {
+    if (!/^\/(?:index\.html)?$/.test(location.pathname)) return;
+    var right = document.querySelector('.navbar-right');
+    if (!right || document.getElementById('gbHomeSettingsBtn')) return;
+    var btn = document.createElement('button');
+    btn.id = 'gbHomeSettingsBtn'; btn.type = 'button'; btn.textContent = '设置'; btn.title = '主题与偏好设置';
+    btn.style.cssText = 'border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;margin:0 4px;';
+    right.insertBefore(btn, right.firstChild);
+    btn.addEventListener('click', function () { openPageEmbed('/settings.html', '主题与偏好设置'); });
+    function openPageEmbed(url, title) {
+      var overlay = document.createElement('div');
+      overlay.className = 'gb-page-embed-overlay';
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:10010;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.6);backdrop-filter:blur(5px);';
+      overlay.innerHTML = '<div style="width:min(980px,100%);height:min(86vh,900px);background:var(--bg,#f6faf5);border:1px solid var(--border,#dbe7dc);border-radius:18px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.35);"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border,#dbe7dc);"><b style="font-size:.95rem;">' + title + '</b><button type="button" class="gb-page-embed-close" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:4px 10px;cursor:pointer;">关闭</button></div><iframe title="' + title + '" src="' + url + '" style="flex:1;width:100%;border:0;background:var(--bg,#f6faf5);"></iframe></div>';
+      document.body.appendChild(overlay);
+      var close = function () { overlay.remove(); };
+      overlay.querySelector('.gb-page-embed-close').addEventListener('click', close);
+      overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+      var frame = overlay.querySelector('iframe');
+      frame.addEventListener('load', function () {
+        try {
+          var doc = frame.contentDocument; if (!doc) return;
+          var nav = doc.querySelector('nav'); if (nav) nav.style.display = 'none';
+          var style = doc.createElement('style'); style.textContent = 'body{padding-bottom:12px!important}'; doc.head.appendChild(style);
+          frame.height = doc.documentElement.scrollHeight;
+        } catch (e) {}
+      });
+    }
+  }
+
   function boot() {
     injectStyle();
     setupScrollLock();
     setupUnreadBadge();
+    setupHomeQuickPanels();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
