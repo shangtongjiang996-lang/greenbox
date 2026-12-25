@@ -9375,6 +9375,11 @@
       showToast('内容较长，已自动转为 txt 文件', 'info');
     }
     if (!text && !file && !resource) return;
+    if (file && file.size > DM_MULTIPART_THRESHOLD) {
+      if (resource) { showToast('大文件暂不支持同时分享资源', 'error'); return; }
+      await sendLargeDmAttachment(file, text);
+      return;
+    }
 
     const sendBtn = document.getElementById('dmSendBtn');
     const reply = replyTo;
