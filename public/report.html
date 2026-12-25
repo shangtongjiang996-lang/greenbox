@@ -109,7 +109,7 @@
   var targetId = params.get('id') || '';
   var parentId = params.get('parentId') || '';
   var targetUser = params.get('user') || '';
-  var typeLabels = { post: '论坛帖子', comment: '论坛评论', message: '私信会话', tool: '用户工具', user: '用户' };
+  var typeLabels = { post: '论坛帖子', comment: '论坛评论', message: '私信会话', tool: '用户工具', resource: '资源中心资源', user: '用户' };
 
   if (!typeLabels[type] || !targetId) {
     targetEl.textContent = '举报参数不完整，请从帖子、评论或工具页面点击举报。';

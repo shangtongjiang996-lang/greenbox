@@ -1019,6 +1019,7 @@
   .daily-brief h2{margin:0 0 3px;font-size:.95rem;font-weight:700;color:var(--text)}
   .daily-brief p{margin:0;color:var(--muted);font-size:.74rem;line-height:1.55}
   .daily-brief-actions{display:flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}
+  .daily-brief-date{border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:7px;padding:4px 6px;font:inherit;font-size:.72rem;line-height:1.4;cursor:pointer}
   .daily-brief-regen{border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:7px;padding:4px 9px;font:inherit;font-size:.72rem;line-height:1.4;cursor:pointer}
   .daily-brief-regen:hover{color:var(--text);border-color:var(--primary)}
   .daily-brief-regen:disabled{opacity:.55;cursor:wait}
@@ -1088,6 +1089,7 @@
           <p>服务器每天自动整理今日热点，不满意可以重新生成。</p>
         </div>
         <div class="daily-brief-actions">
+          <select id="dailyBriefDate" class="daily-brief-date" title="切换查看最近 14 天"></select>
           <button type="button" class="daily-brief-regen" id="dailyBriefGo">重新生成</button>
           <button type="button" class="daily-brief-later" id="dailyBriefLater">今天不再提示</button>
         </div>
@@ -2906,9 +2908,12 @@
   var contentEl = document.getElementById('dailyBriefContent');
   var metaEl = document.getElementById('dailyBriefMeta');
   var goBtn = document.getElementById('dailyBriefGo');
+  var dateSel = document.getElementById('dailyBriefDate');
   var key = 'gb_daily_ai_brief_date';
   var today = new Date();
   var ymd = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+  var todayDate = ymd;
+  var selectedDate = ymd;
   var token = '';
   try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
   if (!token || localStorage.getItem(key) === ymd) { card.hidden = true; return; }
@@ -2919,6 +2924,18 @@
   function render(text) {
     if (typeof window.gbRenderMarkdown === 'function') return window.gbRenderMarkdown(text);
     return escHtml(text).replace(/\n/g, '<br>');
+  }
+  function populateDates() {
+    if (!dateSel) return;
+    var opts = '';
+    for (var i = 0; i < 14; i++) {
+      var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+      var value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      var label = i === 0 ? '今天' : (i === 1 ? '昨天' : value.slice(5));
+      opts += '<option value="' + value + '">' + label + '</option>';
+    }
+    dateSel.innerHTML = opts;
+    dateSel.value = selectedDate;
   }
   function dismiss() {
     try { localStorage.setItem(key, ymd); } catch (e) {}
@@ -2931,11 +2948,12 @@
     metaEl.textContent = src + ' · ' + label + (d && d.date ? ' · ' + d.date : '');
   }
   async function load(regenerate) {
+    if (regenerate && selectedDate !== todayDate) return;
     if (goBtn) goBtn.disabled = true;
-    contentEl.innerHTML = '<div class="daily-brief-loading">' + (regenerate ? '正在重新生成…' : '正在生成今日热点…') + '</div>';
+    contentEl.innerHTML = '<div class="daily-brief-loading">' + (regenerate ? '正在重新生成…' : (selectedDate === todayDate ? '正在生成今日热点…' : '正在读取历史简报…')) + '</div>';
     metaEl.textContent = '';
     try {
-      var url = regenerate ? '/api/daily-brief/regenerate' : '/api/daily-brief';
+      var url = regenerate ? '/api/daily-brief/regenerate' : '/api/daily-brief?date=' + encodeURIComponent(selectedDate);
       var res = await fetch(url, {
         method: regenerate ? 'POST' : 'GET',
         headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -2947,13 +2965,15 @@
       setMeta(data);
     } catch (e) {
       contentEl.innerHTML = '<div class="daily-brief-error">' + escHtml(e.message || '生成失败') + '</div>';
-      metaEl.textContent = '可以点击“重新生成”再试一次';
+      metaEl.textContent = selectedDate === todayDate ? '可以点击“重新生成”再试一次' : '';
     } finally {
-      if (goBtn) goBtn.disabled = false;
+      if (goBtn) { goBtn.disabled = selectedDate !== todayDate; goBtn.style.display = selectedDate === todayDate ? '' : 'none'; }
     }
   }
+  populateDates();
   document.getElementById('dailyBriefLater').addEventListener('click', dismiss);
-  goBtn.addEventListener('click', function () { load(true); });
+  if (dateSel) dateSel.addEventListener('change', function () { selectedDate = dateSel.value; load(false); });
+  goBtn.addEventListener('click', function () { if (selectedDate !== todayDate) { selectedDate = todayDate; if (dateSel) dateSel.value = todayDate; } load(true); });
   load(false);
 })();
 </script>

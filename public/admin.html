@@ -1165,6 +1165,11 @@
           <span id="backupScheduleStatus" style="font-size:0.78rem;color:#64748b;"></span>
         </div>
         <div id="backupHistory" style="font-size:0.8rem;color:#64748b;margin-bottom:0.7rem;"></div>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.7rem;">
+          <select id="backupRemoteSelect" style="padding:0.42rem 0.5rem;border:1px solid #cbd5e1;border-radius:7px;max-width:100%;"><option value="">正在加载云端备份…</option></select>
+          <button class="btn btn-outline btn-sm" type="button" onclick="restoreRemoteBackup()">从云端备份恢复</button>
+        </div>
+        <div id="backupRemoteStatus" style="color:#64748b;font-size:0.78rem;margin-bottom:0.7rem;"></div>
         <hr style="border:none;border-top:1px solid #e2e8f0;margin:1rem 0;">
         <div style="display:flex;flex-direction:column;gap:0.6rem;">
           <input type="file" id="backupFile" accept=".json,application/json">
@@ -2638,7 +2643,7 @@ async function loadAdminReports() {
     count.textContent = `（${pending.length} 条待处理 / 共 ${list.length} 条）`;
     if (!list.length) { box.innerHTML = '<p style="color:#94a3b8;">暂无举报</p>'; return; }
     const statusLabels = { pending: '待处理', resolved: '已处理', dismissed: '已忽略' };
-    const typeLabels = { post: '帖子', comment: '评论', message: '私信', tool: '工具', user: '用户' };
+    const typeLabels = { post: '帖子', comment: '评论', message: '私信', tool: '工具', resource: '资源', user: '用户' };
     const actionLabels = { none: '不处罚', warn: '警告', mute: '禁言', ban: '封禁' };
     box.innerHTML = list.map(x => {
       const cls = x.status === 'pending' ? 'info' : (x.status === 'resolved' ? 'success' : 'warning');
@@ -3284,6 +3289,7 @@ async function loadBackupStatus() {
       document.getElementById('backupScheduleTime').value = data.schedule.time || '03:30';
     }
     const hist = Array.isArray(data.history) ? data.history : [];
+    loadBackupRemoteList();
     document.getElementById('backupHistory').innerHTML = hist.length
       ? '<b>最近备份记录</b>' + hist.slice(0, 10).map(function (h) {
           return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #e2e8f0;"><span>' + new Date(h.lastAt).toLocaleString('zh-CN') + (h.source === 'scheduled' ? ' · 定时' : ' · 手动') + '</span><span>' + (h.size / 1024 / 1024).toFixed(2) + ' MB · ' + h.keys + ' 键</span></div>';
@@ -3293,6 +3299,39 @@ async function loadBackupStatus() {
     const s = data.status;
     el.textContent = `最近备份：${new Date(s.lastAt).toLocaleString('zh-CN')} · ${s.keys} 个键 · ${(s.size / 1024 / 1024).toFixed(2)} MB`;
   } catch (e) { el.textContent = '备份状态读取失败：' + e.message; }
+}
+
+async function loadBackupRemoteList() {
+  const sel = document.getElementById('backupRemoteSelect');
+  const st = document.getElementById('backupRemoteStatus');
+  if (!sel) return;
+  try {
+    const res = await fetch('/api/admin/backup/list', { headers: { 'Authorization': `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '读取失败');
+    const items = Array.isArray(data.items) ? data.items : [];
+    sel.innerHTML = items.length ? items.map(function (x) {
+      return '<option value="' + escapeHtmlAdmin(x.key) + '">' + new Date(x.lastModified).toLocaleString('zh-CN') + ' · ' + (x.size / 1024 / 1024).toFixed(2) + ' MB</option>';
+    }).join('') : '<option value="">最近 ' + (data.retentionDays || 14) + ' 天暂无云端备份</option>';
+    if (st) st.textContent = '云端保留最近 ' + (data.retentionDays || 14) + ' 天的备份，可按时间选择恢复。';
+  } catch (e) { if (sel) sel.innerHTML = '<option value="">读取云端备份失败</option>'; if (st) st.textContent = e.message || '读取失败'; }
+}
+
+window.restoreRemoteBackup = async function () {
+  const sel = document.getElementById('backupRemoteSelect');
+  const key = sel ? sel.value : '';
+  if (!key) { showToast('请选择要恢复的云端备份', 'error'); return; }
+  if (!(await gbConfirm('将从备份 ' + key + ' 恢复，覆盖同名数据，确定继续？', { title: '云端恢复备份', danger: true, okText: '恢复' }))) return;
+  const st = document.getElementById('backupRemoteStatus');
+  if (st) st.textContent = '正在从云端下载并恢复，请勿关闭页面…';
+  try {
+    const res = await fetch('/api/admin/backup/restore-remote', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify({ key: key, confirm: 'RESTORE' }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '恢复失败');
+    showToast('恢复完成：' + data.restored + ' 个键', 'success');
+    if (st) st.textContent = '恢复完成：' + data.restored + ' 个键，跳过 ' + data.skipped + ' 个。';
+    loadBackupStatus();
+  } catch (e) { if (st) st.textContent = e.message || '恢复失败'; showToast(e.message || '恢复失败', 'error'); }
 }
 
 window.saveBackupSchedule = async function () {

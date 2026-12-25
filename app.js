@@ -27,7 +27,7 @@ const { registerSocialRoutes, registerSocialSocket, emitToUser } = require('./so
 const {
   S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand,
   CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand,
-  AbortMultipartUploadCommand, ListPartsCommand, HeadBucketCommand
+  AbortMultipartUploadCommand, ListPartsCommand, HeadBucketCommand, ListObjectsV2Command
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
@@ -3302,6 +3302,44 @@ app.post('/api/tool/quick-upload', async (req, res) => {
 });
 
 // 通过开放接口删除工具：与上传共用 Key / 密码
+// 管理员 API：覆盖已有工具内容（不保留旧版本历史，效果等同删除后重新上传）
+app.post('/api/tool/quick-overwrite', async (req, res) => {
+  const fails = await toolUploadFailCount(req);
+  if (fails >= TOOL_UPLOAD_MAX_FAILS) return res.status(429).json({ error: '尝试次数过多，请 10 分钟后再试' });
+  let auth = await checkToolUploadAuth(req, 'tool:upload');
+  if (!auth.ok) auth = await checkToolUploadAuth(req, 'tool:delete');
+  if (!auth.ok) { await bumpToolUploadFail(req); return res.status(401).json({ error: 'Key 或密码无效' }); }
+  const id = String((req.body && req.body.id) || '').trim();
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(id)) return res.status(400).json({ error: '工具 id 格式错误，需要提供 id' });
+  const data = (await kvGet('site_data')) || { tools: [] };
+  const existing = (Array.isArray(data.tools) ? data.tools : []).find(t => t && (t.url === '/tool/' + id || t.url === '/usertool/' + id));
+  if (!existing) return res.status(404).json({ error: '工具不存在，覆盖更新不能创建新工具' });
+  const { name, description, icon, category, html } = req.body || {};
+  const htmlContent = String(html || '');
+  if (!htmlContent.trim()) return res.status(400).json({ error: 'HTML 内容不能为空' });
+  if (Buffer.byteLength(htmlContent, 'utf8') > TOOL_UPLOAD_MAX_HTML) return res.status(413).json({ error: 'HTML 不能超过 2MB' });
+  const cleanName = String(name || existing.name || '').replace(/[<>]/g, '').trim().slice(0, 60);
+  if (!cleanName) return res.status(400).json({ error: '缺少工具名称' });
+  const cleanDesc = String(description !== undefined ? description : (existing.description || '')).replace(/[<>]/g, '').trim().slice(0, 200);
+  const cleanIcon = String(icon !== undefined ? icon : (existing.icon || '')).replace(/[<>]/g, '').trim().slice(0, 300);
+  const cleanCategory = String(category !== undefined ? category : (existing.category || 'other')).replace(/[<>]/g, '').trim().slice(0, 30) || 'other';
+  const isGame = ['1', 'true', 'on'].includes(String((req.body && req.body.isGame) || '').toLowerCase()) || cleanCategory === 'game' || !!existing.isGame;
+  const versions = (await kvGet('tool_versions:' + id)) || [];
+  for (const v of versions) { if (v && v.id) await kvDelete('tool_version:' + id + ':' + v.id); }
+  await kvDelete('tool_versions:' + id);
+  await kvDelete('tool_content_prev:' + id);
+  await kvPut('tool_content:' + id, htmlContent);
+  await mutateSiteData(siteData => {
+    const tools = Array.isArray(siteData.tools) ? siteData.tools : [];
+    const i = tools.findIndex(t => t && (t.url === '/tool/' + id || t.url === '/usertool/' + id));
+    if (i >= 0) tools[i] = { name: cleanName, icon: cleanIcon, description: cleanDesc, category: cleanCategory, isGame, url: existing.url };
+    siteData.tools = tools;
+  });
+  await kvDelete('toolup:fail:' + clientIp(req));
+  await writeAudit(openApiActor(auth), 'tool:api:overwrite', id, '覆盖更新工具，清除版本历史');
+  res.json({ success: true, id, url: existing.url, overwritten: true, versionsCleared: true, via: auth.via });
+});
+
 app.delete('/api/tool/quick-delete', async (req, res) => {
   const fails = await toolUploadFailCount(req);
   if (fails >= TOOL_UPLOAD_MAX_FAILS) {
@@ -7508,6 +7546,41 @@ function isBackupKey(key) {
   return !BACKUP_EXCLUDE_PREFIXES.some(prefix => key.startsWith(prefix));
 }
 
+const BACKUP_RETENTION_DAYS = 14;
+async function listB2BackupObjects() {
+  if (!process.env.B2_BUCKET_NAME) return [];
+  const out = [];
+  let token = undefined;
+  do {
+    const res = await b2Client.send(new ListObjectsV2Command({
+      Bucket: process.env.B2_BUCKET_NAME,
+      Prefix: 'backups/',
+      MaxKeys: 1000,
+      ContinuationToken: token,
+    }));
+    for (const obj of (res.Contents || [])) {
+      if (obj && obj.Key && obj.Key.startsWith('backups/greenbox-')) out.push(obj);
+    }
+    token = res.IsTruncated ? res.NextContinuationToken : undefined;
+  } while (token);
+  out.sort((a, b) => new Date(b.LastModified || 0) - new Date(a.LastModified || 0));
+  return out;
+}
+async function pruneOldBackups() {
+  if (!process.env.B2_BUCKET_NAME) return;
+  const cutoff = Date.now() - BACKUP_RETENTION_DAYS * 24 * 3600 * 1000;
+  const objects = await listB2BackupObjects();
+  for (const obj of objects) {
+    if (new Date(obj.LastModified || 0).getTime() >= cutoff) continue;
+    try { await b2Client.send(new DeleteObjectCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: obj.Key })); } catch (e) {}
+  }
+  const history = await kvGet('backup_history') || [];
+  if (Array.isArray(history)) {
+    const kept = history.filter(h => h && Number(h.lastAt) >= cutoff);
+    if (kept.length !== history.length) await kvPut('backup_history', kept.slice(0, 50));
+  }
+}
+
 async function buildBackupPayload() {
   const allKeys = (await kvScan('*', 300)).filter(isBackupKey).sort();
   if (allKeys.length > 20000) {
@@ -7616,6 +7689,49 @@ app.get('/api/admin/backup/status', async (req, res) => {
   res.json({ success: true, status, history: Array.isArray(history) ? history : [], schedule: await getBackupSchedule(), configured: !!process.env.B2_BUCKET_NAME });
 });
 
+app.get('/api/admin/backup/list', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  try {
+    const objects = await listB2BackupObjects();
+    const since = Date.now() - BACKUP_RETENTION_DAYS * 24 * 3600 * 1000;
+    const items = objects.filter(o => new Date(o.LastModified || 0).getTime() >= since).map(o => ({
+      key: o.Key, size: Number(o.Size) || 0,
+      lastModified: new Date(o.LastModified || 0).toISOString(),
+    }));
+    res.json({ success: true, retentionDays: BACKUP_RETENTION_DAYS, items });
+  } catch (e) { res.status(502).json({ error: '读取云端备份列表失败：' + (e.message || '未知错误') }); }
+});
+
+app.post('/api/admin/backup/restore-remote', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+  const key = String((req.body && req.body.key) || '');
+  if (!/^backups\/greenbox-[0-9T\-Z.]+\.json$/.test(key)) return res.status(400).json({ error: '云端备份 key 无效' });
+  if (String((req.body && req.body.confirm) || '') !== 'RESTORE') return res.status(400).json({ error: '请输入 RESTORE 确认恢复' });
+  try {
+    const obj = await b2Client.send(new GetObjectCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: key }));
+    const text = await obj.Body.transformToString('utf8');
+    if (text.length > 120 * 1024 * 1024) return res.status(413).json({ error: '备份内容过大' });
+    const payload = JSON.parse(text);
+    if (!payload || payload.format !== 'greenbox-backup' || !payload.keys || typeof payload.keys !== 'object' || Array.isArray(payload.keys)) {
+      return res.status(400).json({ error: '不是 GreenBox 备份文件' });
+    }
+    const entries = Object.entries(payload.keys);
+    if (entries.length > 20000) return res.status(413).json({ error: '备份键数量过多' });
+    if (Object.prototype.hasOwnProperty.call(payload.keys, 'push_vapid')) vapidCache = null;
+    let restored = 0, skipped = 0, total = 0;
+    for (const [k, value] of entries) {
+      if (!isBackupKey(k) || typeof value !== 'string') { skipped += 1; continue; }
+      total += Buffer.byteLength(value, 'utf8');
+      if (total > 80 * 1024 * 1024) return res.status(413).json({ error: '备份内容超过 80MB' });
+      await kvPutRaw(k, value);
+      restored += 1;
+    }
+    await writeAudit((req.adminSession && req.adminSession.username) || 'admin', 'backup:restore', key, '从云端备份恢复：' + restored + ' 个键');
+    res.json({ success: true, restored, skipped, key });
+  } catch (e) { res.status(500).json({ error: '云端恢复失败：' + (e.message || '未知错误') }); }
+});
+
 app.put('/api/admin/backup/schedule', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const time = String((req.body && req.body.time) || '');
@@ -7698,7 +7814,7 @@ app.post('/api/admin/backup/restore',
 // ============================================================
 //  举报与审核队列
 // ============================================================
-const REPORT_TYPES = ['post', 'comment', 'message', 'tool', 'user'];
+const REPORT_TYPES = ['post', 'comment', 'message', 'tool', 'user', 'resource'];
 const REPORT_REASONS = ['垃圾广告', '诈骗或钓鱼', '色情低俗', '辱骂攻击', '侵权内容', '其他'];
 
 function genReportId() {
@@ -7743,6 +7859,15 @@ async function resolveReportTarget(type, targetId, parentId, targetUserHint) {
     result.targetTitle = '帖子评论';
     result.targetPreview = String(comment.content || '').slice(0, 240);
     result.link = '/forum.html';
+    return result;
+  }
+  if (type === 'resource') {
+    const resource = await kvGet(`resource:${targetId}`);
+    if (!resource) return null;
+    result.targetUser = resource.uploader || '';
+    result.targetTitle = String(resource.title || '资源').slice(0, 100);
+    result.targetPreview = String(resource.title || '').slice(0, 240);
+    result.link = '/resource.html?id=' + encodeURIComponent(targetId);
     return result;
   }
   if (type === 'message') {
@@ -10771,33 +10896,60 @@ async function getOrGenerateDailyBrief(date, kind) {
   return promise;
 }
 
+const DAILY_BRIEF_HISTORY_DAYS = 14;
+const DAILY_BRIEF_TTL = (DAILY_BRIEF_HISTORY_DAYS + 1) * 24 * 3600;
+function recentDailyBriefDates() {
+  const dates = [];
+  const now = Date.now();
+  for (let i = 0; i < DAILY_BRIEF_HISTORY_DAYS; i++) {
+    dates.push(new Date(now + 8 * 3600 * 1000 - i * 24 * 3600 * 1000).toISOString().slice(0, 10));
+  }
+  return dates;
+}
 app.get('/api/daily-brief', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-  const date = todayKey();
-  const override = await kvGet(`daily_brief_user:${session.username}:${date}`);
+  const today = todayKey();
+  const date = String((req.query && req.query.date) || today).trim();
+  if (!recentDailyBriefDates().includes(date)) return res.status(400).json({ error: '只支持查看最近 14 天的新闻总结' });
+  const override = await kvGet('daily_brief_user:' + session.username + ':' + date);
   if (override && override.content) return res.json({ success: true, ...override });
-  const cached = await kvGet(`daily_brief:${date}`);
+  const cached = await kvGet('daily_brief:' + date);
   if (cached && cached.content) return res.json({ success: true, ...cached });
+  if (date !== today) return res.status(404).json({ error: '该日期暂无新闻总结' });
   try {
     const entry = await getOrGenerateDailyBrief(date, 'gpt');
-    await kvPut(`daily_brief:${date}`, entry, { expirationTtl: 3 * 24 * 3600 });
+    await kvPut('daily_brief:' + date, entry, { expirationTtl: DAILY_BRIEF_TTL });
     res.json({ success: true, ...entry });
   } catch (e) {
     res.status(502).json({ error: '每日简报暂时生成失败：' + (e && e.message ? e.message : '未知错误') });
   }
 });
 
+app.get('/api/daily-brief/history', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const dates = recentDailyBriefDates();
+  const items = [];
+  for (const date of dates) {
+    const override = await kvGet('daily_brief_user:' + session.username + ':' + date);
+    const cached = await kvGet('daily_brief:' + date);
+    const entry = (override && override.content) ? override : ((cached && cached.content) ? cached : null);
+    items.push({ date, available: !!entry, source: entry ? entry.source : '', model: entry ? entry.model : '' });
+  }
+  res.json({ success: true, days: DAILY_BRIEF_HISTORY_DAYS, items });
+});
+
 app.post('/api/daily-brief/regenerate', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const date = todayKey();
-  const key = `daily_brief_regen:${session.username}:${date}`;
+  const key = 'daily_brief_regen:' + session.username + ':' + date;
   const count = await kvIncr(key, 48 * 3600);
-  if (count > 10) return res.status(429).json({ error: '今天用 GLM 重新生成次数已达上限，明天再试' });
+  if (count > 10) return res.status(429).json({ error: '今天重新生成次数已达上限，明天再试' });
   try {
     const entry = await generateDailyBrief('glm', date);
-    await kvPut(`daily_brief_user:${session.username}:${date}`, entry, { expirationTtl: 3 * 24 * 3600 });
+    await kvPut('daily_brief_user:' + session.username + ':' + date, entry, { expirationTtl: DAILY_BRIEF_TTL });
     res.json({ success: true, ...entry });
   } catch (e) {
     res.status(502).json({ error: 'GLM 重新生成失败：' + (e && e.message ? e.message : '未知错误') });
@@ -10814,6 +10966,30 @@ const CLOUDFLARE_AI_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 function cloudflareAiConfigured() {
   return !!(String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim() && String(process.env.CLOUDFLARE_API_TOKEN || '').trim());
 }
+async function optimizeImagePromptWithGlm(input) {
+  const spec = AI_MODELS.find(m => m.id === 'glm-4.7-flash' && modelAvailable(m)) || AI_MODELS.find(m => m.id === 'glm-4-flash' && modelAvailable(m));
+  const original = String(input || '').trim();
+  if (!spec || !original) return original;
+  const call = (async function () {
+    try {
+      const attempt = await fetchChatProvider(spec, [
+        { role: 'system', content: '你是图像提示词编辑。把用户的描述改写为清晰、具体的中文图像提示词，保留主体、动作、风格、构图、光线和所有关键约束；可以补充合理细节，但不要改变用户意图。只输出最终中文提示词，不要解释、不要引号、不要 Markdown。' },
+        { role: 'user', content: original },
+      ], { temperature: 0.35 }, 700, { stream: false });
+      if (!attempt || !attempt.response || !attempt.response.ok) return original;
+      const json = await attempt.response.json();
+      const msg = (json && json.choices && json.choices[0] && json.choices[0].message) || {};
+      let out = msg.content;
+      if (Array.isArray(out)) out = out.map(x => (x && (x.text || x.content)) || '').join('');
+      out = String(out || '').trim();
+      if (!out || out.length < 2) return original;
+      return out.slice(0, 1200);
+    } catch (e) { return original; }
+  })();
+  const timeout = new Promise(function (resolve) { setTimeout(function () { resolve(original); }, 12000); });
+  try { return await Promise.race([call, timeout]); } catch (e) { return original; }
+}
+
 async function generateCloudflareImage(prompt) {
   const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
   const token = String(process.env.CLOUDFLARE_API_TOKEN || '').trim();
@@ -10975,8 +11151,9 @@ app.get('/api/ai/media/info', async (req, res) => {
 app.post('/api/ai/image', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-  const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 1200);
-  if (prompt.length < 2) return res.status(400).json({ error: '请输入图像描述' });
+  const originalPrompt = String((req.body && req.body.prompt) || '').trim().slice(0, 1200);
+  if (originalPrompt.length < 2) return res.status(400).json({ error: '请输入图像描述' });
+  const prompt = await optimizeImagePromptWithGlm(originalPrompt);
   const requestedModel = String((req.body && req.body.model) || 'auto').trim();
   if (!['auto', AGNES_MEDIA_IMAGE_MODEL, CLOUDFLARE_AI_IMAGE_MODEL].includes(requestedModel)) {
     return res.status(400).json({ error: '不支持的图像模型' });

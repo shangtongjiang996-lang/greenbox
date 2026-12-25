@@ -130,7 +130,7 @@
       '<a href="' + shareDM + '">分享到私聊</a>' +
       '<button type="button" id="rdCopy">复制详情链接</button>' +
       (TEXT_EXTS.indexOf(String(r.ext || '').toLowerCase()) >= 0 ? '<button type="button" id="rdPreviewText">预览文本</button>' : '') +
-      '<a href="/report.html?type=tool&id=' + encodeURIComponent(r.id) + '">举报</a>' +
+      '<a href="/report.html?type=resource&id=' + encodeURIComponent(r.id) + '&user=' + encodeURIComponent(r.uploader || '') + '">举报</a>' +
       '</div>' +
       '<div class="rd-text-preview" id="rdTextPreview"><pre id="rdTextContent"></pre></div>' +
       '<div class="rd-note">资源详情页链接固定为 /resource.html?id=' + esc(r.id) + '，分享到论坛或私聊会显示资源卡片。</div>' +
