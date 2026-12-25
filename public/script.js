@@ -315,42 +315,60 @@ const THEME_ICON = {
   }
 
   // ===== 首次访问提示：箭头 + 小窗 =====
+  window.gbGuideDone = async function (kind) {
+    try {
+      var token = localStorage.getItem('greenbox_token') || '';
+      if (!token) return true;
+      var res = await fetch('/api/user/guides', { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) return false;
+      var data = await res.json();
+      return !!data[kind];
+    } catch (e) { return false; }
+  };
+  window.gbMarkGuideDone = function (kind) {
+    try {
+      var token = localStorage.getItem('greenbox_token') || '';
+      if (!token) return;
+      fetch('/api/user/guides', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ [kind]: true }) }).catch(function () {});
+    } catch (e) {}
+  };
+
   function setupTour() {
     var KEY = 'gb_tour_v1';
+    if (!localStorage.getItem('greenbox_token')) return;
     var seen = null;
     try { seen = localStorage.getItem(KEY); } catch (e) {}
     if (seen) return;
-    // 新用户先完成侧边栏引导，避免两个引导弹窗同时出现
     try { if (!localStorage.getItem('gb_sidebar_tour_seen_v1')) return; } catch (e) {}
-
     var target = document.getElementById('aiChatBtn');
     if (!target) return;
-
-    setTimeout(function showTour() {
-      // 首页首次访问可能同时弹出 AI 更新提示，等它关掉再显示引导
-      var modal = document.getElementById('aiUpdateModal');
-      if (modal && getComputedStyle(modal).display !== 'none') {
-        setTimeout(showTour, 1200);
-        return;
-      }
+    function startTour() {
       var box = document.createElement('div');
       box.className = 'gb-tour';
       box.setAttribute('role', 'dialog');
       box.innerHTML =
-        '<button type="button" class="gb-tour-close" aria-label="关闭">\u00d7</button>' +
+        '<button type="button" class="gb-tour-close" aria-label="关闭">×</button>' +
         '<div class="gb-tour-title">第一次来？</div>' +
         '<div class="gb-tour-text">点右下角的 AI 助手，可以问工具怎么用，也能直接聊天。</div>' +
         '<div class="gb-tour-actions"><button type="button" class="gb-tour-ok">知道了</button></div>';
       document.body.appendChild(box);
-
       function close() {
         box.remove();
         try { localStorage.setItem(KEY, '1'); } catch (e) {}
+        if (window.gbMarkGuideDone) window.gbMarkGuideDone('tour');
       }
       box.querySelector('.gb-tour-close').addEventListener('click', close);
       box.querySelector('.gb-tour-ok').addEventListener('click', close);
       target.addEventListener('click', close, { once: true });
-    }, 900);
+    }
+    (window.gbGuideDone ? window.gbGuideDone('tour') : Promise.resolve(false)).then(function (done) {
+      if (done) { try { localStorage.setItem(KEY, '1'); } catch (e) {} return; }
+      setTimeout(function showTour() {
+        var modal = document.getElementById('aiUpdateModal');
+        if (modal && getComputedStyle(modal).display !== 'none') { setTimeout(showTour, 1200); return; }
+        startTour();
+      }, 900);
+    });
   }
 
   // ===== 重大通知 / 五子棋邀请弹窗 =====
@@ -1279,7 +1297,7 @@ const THEME_ICON = {
   function hideGuide(markSeen) {
     guide.classList.remove('show');
     sidebar.querySelectorAll('.gb-sidebar-link').forEach(function (a) { a.classList.remove('gb-tour-active'); });
-    if (markSeen) { try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {} }
+    if (markSeen) { try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {} if (window.gbMarkGuideDone) window.gbMarkGuideDone('sidebar'); }
   }
   function finishTour() {
     hideGuide(true);
@@ -1309,13 +1327,18 @@ const THEME_ICON = {
     }
   });
 
-  var seen = false;
-  var skipCreatorTour = /^\/(agent-create|create)\.html$/.test(location.pathname);
-  try { seen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
-  if (!seen && !skipCreatorTour) {
-    setTimeout(function () {
-      openSidebar();
-      showGuide(0);
-    }, 700);
-  }
+  (async function maybeStartSidebarGuide() {
+    if (!localStorage.getItem('greenbox_token')) return;
+    var skipCreatorTour = /^\/(agent-create|create)\.html$/.test(location.pathname);
+    var seen = false;
+    try { seen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
+    if (seen || skipCreatorTour) return;
+    try {
+      if (window.gbGuideDone) {
+        var done = await window.gbGuideDone('sidebar');
+        if (done) { localStorage.setItem(TOUR_KEY, '1'); return; }
+      }
+    } catch (e) {}
+    setTimeout(function () { openSidebar(); showGuide(0); }, 700);
+  })();
 })();

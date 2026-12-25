@@ -1467,6 +1467,24 @@ app.put('/api/assistant/prefs', async (req, res) => {
   res.json({ success: true, callUser, assistantName, agentMode });
 });
 
+// ===== 新手引导状态（云端保存） =====
+app.get('/api/user/guides', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const state = await kvGet('user_guides:' + session.username) || {};
+  res.json({ success: true, tour: !!state.tour, sidebar: !!state.sidebar });
+});
+app.put('/api/user/guides', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const current = await kvGet('user_guides:' + session.username) || {};
+  if (req.body && req.body.tour) current.tour = true;
+  if (req.body && req.body.sidebar) current.sidebar = true;
+  current.updatedAt = Date.now();
+  await kvPut('user_guides:' + session.username, current);
+  res.json({ success: true, tour: !!current.tour, sidebar: !!current.sidebar });
+});
+
 // ===== 云端工作区（按用户隔离，供 AI 工具读写文本文件） =====
 const WORKSPACE_FILE_LIMIT = 200000;
 const WORKSPACE_FILES_LIMIT = 80;
