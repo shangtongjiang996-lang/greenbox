@@ -1063,6 +1063,7 @@
           </div>
           <div class="dm-attach-bar"><div id="dmAttachBar"></div></div>
           <button type="button" class="dm-attach-resume" id="dmResumeUploadBtn" style="display:none;">继续上传</button>
+          <button type="button" class="dm-attach-resume" id="dmPauseUploadBtn" style="display:none;">暂停</button>
           <button type="button" class="dm-attach-remove" id="dmAttachRemove">移除</button>
         </div>
         <div class="dm-pending-resource" id="dmPendingResource" style="display:none;">
@@ -1215,6 +1216,9 @@
   const DM_MULTIPART_PART_SIZE = 8 * 1024 * 1024;
   const DM_MULTIPART_STORAGE = 'gb_dm_multipart_v1';
   let dmUploadState = null;
+  let dmActiveXhr = null;
+  let dmUploadPaused = false;
+  let dmRetainedFile = null;
   const attachmentUrls = new Map();
   let uploading = false;
   let pendingShareText = '';
@@ -1271,6 +1275,8 @@
   }
   function clearDmUploadState() {
     dmUploadState = null;
+    dmUploadPaused = false;
+    dmRetainedFile = null;
     try { localStorage.removeItem(DM_MULTIPART_STORAGE); } catch (e) {}
   }
   function restoreDmUploadState() {
@@ -1297,25 +1303,29 @@
   function showDmResumeState() {
     if (!dmUploadState) return;
     const s = dmUploadState;
-    setDmUploadProgress({ name: s.name || '文件', size: Number(s.size) || 0 }, dmUploadedBytes(s), '大文件上传中断');
+    setDmUploadProgress({ name: s.name || '文件', size: Number(s.size) || 0 }, dmUploadedBytes(s), dmUploadPaused ? '已暂停' : '大文件上传中断');
     const rb = document.getElementById('dmResumeUploadBtn');
     if (rb) rb.style.display = 'inline-block';
+    const pb = document.getElementById('dmPauseUploadBtn');
+    if (pb) { pb.style.display = 'none'; pb.disabled = false; }
     const rm = document.getElementById('dmAttachRemove');
     if (rm) rm.style.display = 'inline-block';
   }
   function uploadPartToB2(url, blob, onProgress) {
     return new Promise(function (resolve, reject) {
       const xhr = new XMLHttpRequest();
+      dmActiveXhr = xhr;
       xhr.open('PUT', url, true);
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable && onProgress) onProgress(e.loaded);
       };
       xhr.onload = function () {
+        if (dmActiveXhr === xhr) dmActiveXhr = null;
         if (xhr.status >= 200 && xhr.status < 300) resolve();
         else reject(new Error('上传失败（HTTP ' + xhr.status + '）'));
       };
-      xhr.onerror = function () { reject(new Error('网络中断')); };
-      xhr.onabort = function () { reject(new Error('上传已取消')); };
+      xhr.onerror = function () { if (dmActiveXhr === xhr) dmActiveXhr = null; reject(new Error('网络中断')); };
+      xhr.onabort = function () { if (dmActiveXhr === xhr) dmActiveXhr = null; reject(new Error(dmUploadPaused ? '上传已暂停' : '上传已取消')); };
       xhr.send(blob);
     });
   }
@@ -1332,6 +1342,8 @@
       showToast('存在未完成的大文件上传，请点击“继续上传”或移除', 'error');
       return;
     }
+    dmUploadPaused = false;
+    dmRetainedFile = file;
     if (!dmUploadState) {
       try {
         const info = await api('/api/dm/multipart/create', { method: 'POST', body: {
@@ -1355,17 +1367,21 @@
     pendingAttachment = null; replyTo = null;
     if (typeof clearPendingResource === 'function') clearPendingResource();
     uploading = true; sendBtn.disabled = true;
+    const pauseBtn = document.getElementById('dmPauseUploadBtn');
+    if (pauseBtn) { pauseBtn.disabled = false; pauseBtn.textContent = '暂停'; pauseBtn.style.display = 'inline-block'; }
     setDmUploadProgress(file, 0, '准备上传');
     try {
       const st = await api('/api/dm/multipart/status?key=' + encodeURIComponent(dmUploadState.key) + '&uploadId=' + encodeURIComponent(dmUploadState.uploadId));
       const done = new Set(st.parts || []);
       dmUploadState.uploaded = Array.from(done);
       saveDmUploadState();
+      if (dmUploadPaused) throw new Error('上传已暂停');
       const partSize = dmUploadState.partSize || DM_MULTIPART_PART_SIZE;
       const totalParts = Math.max(1, Math.ceil(file.size / partSize));
       let doneBytes = dmUploadedBytes(dmUploadState);
       setDmUploadProgress(file, doneBytes, '上传中');
       for (let i = 1; i <= totalParts; i++) {
+        if (dmUploadPaused) throw new Error('上传已暂停');
         if (done.has(i)) continue;
         let ok = false;
         let lastErr = null;
@@ -1374,6 +1390,7 @@
             const part = await api('/api/dm/multipart/part-url', { method: 'POST', body: {
               key: dmUploadState.key, uploadId: dmUploadState.uploadId, partNumber: i,
             }});
+            if (dmUploadPaused) throw new Error('上传已暂停');
             const blob = file.slice((i - 1) * partSize, Math.min(i * partSize, file.size));
             await uploadPartToB2(part.url, blob, function (loaded) {
               setDmUploadProgress(file, doneBytes + Math.min(Number(loaded) || 0, blob.size), '上传中');
@@ -1381,7 +1398,9 @@
             ok = true; break;
           } catch (e) {
             lastErr = e;
+            if (dmUploadPaused) throw new Error('上传已暂停');
             if (attempt < 4) await dmUploadSleep(800 * attempt);
+            if (dmUploadPaused) throw new Error('上传已暂停');
           }
         }
         if (!ok) throw lastErr || new Error('分片上传失败');
@@ -1391,6 +1410,8 @@
         doneBytes = dmUploadedBytes(dmUploadState);
         setDmUploadProgress(file, doneBytes, '上传中');
       }
+      if (dmUploadPaused) throw new Error('上传已暂停');
+      if (pauseBtn) pauseBtn.style.display = 'none';
       setDmUploadProgress(file, file.size, '正在发送');
       await api('/api/dm/multipart/complete', { method: 'POST', body: {
         key: dmUploadState.key, uploadId: dmUploadState.uploadId,
@@ -1413,10 +1434,14 @@
       refreshConvos();
       showToast('大文件上传完成', 'success');
     } catch (e) {
+      const wasPaused = dmUploadPaused && !!dmUploadState;
       if (dmUploadState) { saveDmUploadState(); showDmResumeState(); }
-      showToast('大文件上传中断：' + (e.message || '网络错误'), 'error');
+      if (wasPaused) showToast('上传已暂停，点击“继续上传”从停点继续', 'info');
+      else showToast('大文件上传中断：' + (e.message || '网络错误'), 'error');
     } finally {
-      uploading = false; sendBtn.disabled = false;
+      uploading = false; sendBtn.disabled = false; dmActiveXhr = null;
+      const pauseBtn = document.getElementById('dmPauseUploadBtn');
+      if (pauseBtn) { pauseBtn.style.display = 'none'; pauseBtn.disabled = false; }
     }
   }
 
@@ -3023,7 +3048,20 @@
     sendBtn.addEventListener('click', sendCurrentMessage);
     document.getElementById('dmAttachBtn').addEventListener('click', () => fileInput.click());
     document.getElementById('dmAttachRemove').addEventListener('click', removeDmLargeOrAttachment);
-    document.getElementById('dmResumeUploadBtn').addEventListener('click', () => fileInput.click());
+    document.getElementById('dmResumeUploadBtn').addEventListener('click', function () {
+      if (dmUploadState && dmRetainedFile && dmUploadState.name === dmRetainedFile.name && Number(dmUploadState.size) === Number(dmRetainedFile.size)) {
+        dmUploadPaused = false;
+        sendLargeDmAttachment(dmRetainedFile, dmUploadState.text || '');
+      } else {
+        fileInput.click();
+      }
+    });
+    document.getElementById('dmPauseUploadBtn').addEventListener('click', function () {
+      if (!uploading || dmUploadPaused) return;
+      dmUploadPaused = true;
+      this.disabled = true;
+      if (dmActiveXhr) { try { dmActiveXhr.abort(); } catch (e) {} }
+    });
     document.getElementById('dmPendingResourceRemove').addEventListener('click', clearPendingResource);
     fileInput.addEventListener('change', () => {
       const file = fileInput.files && fileInput.files[0];

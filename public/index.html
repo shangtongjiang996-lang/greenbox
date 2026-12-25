@@ -5250,6 +5250,7 @@
           <div style="margin-top:7px;font-size:12px;color:var(--forum-muted);">或者上传视频到我的私人存储（与 512MB 共用，最大 512MB）</div>
           <input type="file" id="newPostVideoFile" accept="video/*" style="margin-top:6px;font-size:12px;color:var(--forum-muted);">
           <div id="forumVideoResumeHint" style="display:none;margin-top:6px;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);font-size:12px;line-height:1.6;"></div>
+          <button id="forumVideoPauseBtn" type="button" style="display:none;margin-top:6px;margin-right:6px;padding:4px 9px;border:1px solid var(--primary);border-radius:7px;background:transparent;color:var(--primary);font-size:12px;cursor:pointer;">暂停</button>
           <button id="forumVideoAbortBtn" type="button" style="display:none;margin-top:6px;padding:4px 9px;border:1px solid var(--danger);border-radius:7px;background:transparent;color:var(--danger);font-size:12px;cursor:pointer;">放弃未完成上传</button>
           <div style="font-size:11px;color:var(--forum-muted);margin-top:4px;">外链视频只记录链接，不占用 512MB 存储空间。</div>
         </div>
@@ -6389,6 +6390,7 @@
     let forumVideoUploadState = null;
     let forumVideoUploading = false;
     let forumVideoXhr = null;
+    let forumVideoPaused = false;
 
     function saveForumVideoState() {
       try {
@@ -6398,6 +6400,8 @@
     }
     function clearForumVideoState() {
       forumVideoUploadState = null;
+      forumVideoPaused = false;
+      var pb = document.getElementById('forumVideoPauseBtn'); if (pb) pb.style.display = 'none';
       try { localStorage.removeItem(FORUM_VIDEO_MP_KEY); } catch (e) {}
     }
     function forumVideoUploadedBytes(state) {
@@ -6440,18 +6444,21 @@
         xhr.open('PUT', url, true);
         xhr.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded); };
         xhr.onload = function () {
-          forumVideoXhr = null;
+          if (forumVideoXhr === xhr) forumVideoXhr = null;
           if (xhr.status >= 200 && xhr.status < 300) resolve();
           else reject(new Error('视频分片上传失败（HTTP ' + xhr.status + '）'));
         };
-        xhr.onerror = function () { forumVideoXhr = null; reject(new Error('网络中断')); };
-        xhr.onabort = function () { forumVideoXhr = null; reject(new Error('上传已取消')); };
+        xhr.onerror = function () { if (forumVideoXhr === xhr) forumVideoXhr = null; reject(new Error('网络中断')); };
+        xhr.onabort = function () { if (forumVideoXhr === xhr) forumVideoXhr = null; reject(new Error(forumVideoPaused ? '上传已暂停' : '上传已取消')); };
         xhr.send(blob);
       });
     }
     async function uploadForumVideoLarge(file, title, category, storageId) {
       if (forumVideoUploading) throw new Error('视频正在上传，请稍候');
       forumVideoUploading = true;
+      forumVideoPaused = false;
+      var pauseBtn = document.getElementById('forumVideoPauseBtn');
+      if (pauseBtn) { pauseBtn.style.display = 'inline-block'; pauseBtn.disabled = false; pauseBtn.textContent = '暂停'; }
       try {
         let state = forumVideoUploadState;
         if (state && (state.name !== file.name || Number(state.size) !== Number(file.size))) {
@@ -6474,6 +6481,7 @@
         saveForumVideoState();
         showForumVideoHint('正在查询视频已上传分片…', false);
         const status = await api('/api/resource/multipart/status?key=' + encodeURIComponent(state.key) + '&uploadId=' + encodeURIComponent(state.uploadId) + '&storageId=' + encodeURIComponent(state.storageId));
+        if (forumVideoPaused) throw new Error('上传已暂停');
         const done = new Set(status.parts || []);
         state.uploaded = Array.from(done);
         saveForumVideoState();
@@ -6482,6 +6490,7 @@
         let doneBytes = forumVideoUploadedBytes(state);
         showForumVideoHint('视频上传中 ' + Math.round(doneBytes / file.size * 100) + '% · ' + fmtBytes(doneBytes) + ' / ' + fmtBytes(file.size), false);
         for (let i = 1; i <= totalParts; i++) {
+          if (forumVideoPaused) throw new Error('上传已暂停');
           if (done.has(i)) continue;
           let ok = false, lastErr = null;
           for (let attempt = 1; attempt <= 4; attempt++) {
@@ -6489,13 +6498,14 @@
               const part = await api('/api/resource/multipart/part-url', { method: 'POST', body: {
                 key: state.key, uploadId: state.uploadId, partNumber: i, storageId: state.storageId,
               }});
+              if (forumVideoPaused) throw new Error('上传已暂停');
               const blob = file.slice((i - 1) * partSize, Math.min(i * partSize, file.size));
               await uploadForumVideoPart(part.url, blob, function (loaded) {
                 const cur = doneBytes + Math.min(Number(loaded) || 0, blob.size);
                 showForumVideoHint('视频上传中 ' + Math.round(cur / file.size * 100) + '% · ' + fmtBytes(cur) + ' / ' + fmtBytes(file.size), false);
               });
               ok = true; break;
-            } catch (e) { lastErr = e; if (attempt < 4) await new Promise(r => setTimeout(r, 800 * attempt)); }
+            } catch (e) { lastErr = e; if (forumVideoPaused) throw new Error('上传已暂停'); if (attempt < 4) await new Promise(r => setTimeout(r, 800 * attempt)); if (forumVideoPaused) throw new Error('上传已暂停'); }
           }
           if (!ok) throw lastErr || new Error('视频分片上传失败');
           done.add(i);
@@ -6504,6 +6514,8 @@
           doneBytes = forumVideoUploadedBytes(state);
           showForumVideoHint('视频上传中 ' + Math.round(doneBytes / file.size * 100) + '% · ' + fmtBytes(doneBytes) + ' / ' + fmtBytes(file.size), false);
         }
+        if (forumVideoPaused) throw new Error('上传已暂停');
+        if (pauseBtn) pauseBtn.style.display = 'none';
         showForumVideoHint('正在合并视频…', false);
         const finished = await api('/api/resource/multipart/complete', { method: 'POST', body: {
           key: state.key, uploadId: state.uploadId, title: state.title, category: state.category, storageId: state.storageId,
@@ -6512,9 +6524,20 @@
         showForumVideoHint('', false);
         return finished;
       } catch (e) {
-        if (forumVideoUploadState) { saveForumVideoState(); updateForumVideoResumeHint(); }
+        if (forumVideoUploadState) {
+          saveForumVideoState();
+          if (forumVideoPaused) showForumVideoHint('视频上传已暂停，点击“继续上传”从断点继续。', true);
+          else updateForumVideoResumeHint();
+        }
         throw e;
-      } finally { forumVideoUploading = false; }
+      } finally {
+        forumVideoUploading = false;
+        var pb = document.getElementById('forumVideoPauseBtn');
+        if (pb) {
+          if (forumVideoPaused && forumVideoUploadState) { pb.style.display = 'inline-block'; pb.disabled = false; pb.textContent = '继续上传'; }
+          else pb.style.display = 'none';
+        }
+      }
     }
 
     async function submitNewPost() {
@@ -6614,7 +6637,8 @@
           showToast(data.error || '发布失败', 'error');
         }
       } catch (e) {
-        showToast(e.message || '网络错误', 'error');
+        const wasPaused = forumVideoPaused;
+        showToast(wasPaused ? '视频上传已暂停，点击“继续上传”继续' : (e.message || '网络错误'), wasPaused ? 'info' : 'error');
       } finally {
         btn.disabled = false;
         btn.textContent = '发布';
@@ -6649,6 +6673,8 @@
     });
     document.getElementById('forumVideoAbortBtn').addEventListener('click', async function () {
       if (!forumVideoUploadState || forumVideoUploading) return;
+      forumVideoPaused = false;
+      const pb = document.getElementById('forumVideoPauseBtn'); if (pb) pb.style.display = 'none';
       const s = forumVideoUploadState;
       try {
         await api('/api/resource/multipart/abort', { method: 'POST', body: { key: s.key, uploadId: s.uploadId, storageId: s.storageId || 'default' } });
@@ -6658,7 +6684,21 @@
       const fi = document.getElementById('newPostVideoFile');
       if (fi) fi.value = '';
       showToast('已放弃未完成上传', 'success');
-    });
+    })
+    document.getElementById('forumVideoPauseBtn').addEventListener('click', function () {
+      if (forumVideoUploading) {
+        if (forumVideoPaused) return;
+        forumVideoPaused = true;
+        this.disabled = true;
+        if (forumVideoXhr) { try { forumVideoXhr.abort(); } catch (e) {} }
+        return;
+      }
+      if (forumVideoPaused) {
+        this.disabled = true;
+        forumVideoPaused = false;
+        submitNewPost();
+      }
+    });;
 
     document.getElementById('newPostDraft').addEventListener('click', () => saveNewPostDraft(false));
     let draftSaveTimer = null;
@@ -7880,6 +7920,7 @@
           </div>
           <div class="dm-attach-bar"><div id="dmAttachBar"></div></div>
           <button type="button" class="dm-attach-resume" id="dmResumeUploadBtn" style="display:none;">继续上传</button>
+          <button type="button" class="dm-attach-resume" id="dmPauseUploadBtn" style="display:none;">暂停</button>
           <button type="button" class="dm-attach-remove" id="dmAttachRemove">移除</button>
         </div>
         <div class="dm-pending-resource" id="dmPendingResource" style="display:none;">
@@ -8036,6 +8077,9 @@
   const DM_MULTIPART_PART_SIZE = 8 * 1024 * 1024;
   const DM_MULTIPART_STORAGE = 'gb_dm_multipart_v1';
   let dmUploadState = null;
+  let dmActiveXhr = null;
+  let dmUploadPaused = false;
+  let dmRetainedFile = null;
   const attachmentUrls = new Map();
   let uploading = false;
   let pendingShareText = '';
@@ -8092,6 +8136,8 @@
   }
   function clearDmUploadState() {
     dmUploadState = null;
+    dmUploadPaused = false;
+    dmRetainedFile = null;
     try { localStorage.removeItem(DM_MULTIPART_STORAGE); } catch (e) {}
   }
   function restoreDmUploadState() {
@@ -8118,25 +8164,29 @@
   function showDmResumeState() {
     if (!dmUploadState) return;
     const s = dmUploadState;
-    setDmUploadProgress({ name: s.name || '文件', size: Number(s.size) || 0 }, dmUploadedBytes(s), '大文件上传中断');
+    setDmUploadProgress({ name: s.name || '文件', size: Number(s.size) || 0 }, dmUploadedBytes(s), dmUploadPaused ? '已暂停' : '大文件上传中断');
     const rb = document.getElementById('dmResumeUploadBtn');
     if (rb) rb.style.display = 'inline-block';
+    const pb = document.getElementById('dmPauseUploadBtn');
+    if (pb) { pb.style.display = 'none'; pb.disabled = false; }
     const rm = document.getElementById('dmAttachRemove');
     if (rm) rm.style.display = 'inline-block';
   }
   function uploadPartToB2(url, blob, onProgress) {
     return new Promise(function (resolve, reject) {
       const xhr = new XMLHttpRequest();
+      dmActiveXhr = xhr;
       xhr.open('PUT', url, true);
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable && onProgress) onProgress(e.loaded);
       };
       xhr.onload = function () {
+        if (dmActiveXhr === xhr) dmActiveXhr = null;
         if (xhr.status >= 200 && xhr.status < 300) resolve();
         else reject(new Error('上传失败（HTTP ' + xhr.status + '）'));
       };
-      xhr.onerror = function () { reject(new Error('网络中断')); };
-      xhr.onabort = function () { reject(new Error('上传已取消')); };
+      xhr.onerror = function () { if (dmActiveXhr === xhr) dmActiveXhr = null; reject(new Error('网络中断')); };
+      xhr.onabort = function () { if (dmActiveXhr === xhr) dmActiveXhr = null; reject(new Error(dmUploadPaused ? '上传已暂停' : '上传已取消')); };
       xhr.send(blob);
     });
   }
@@ -8153,6 +8203,8 @@
       showToast('存在未完成的大文件上传，请点击“继续上传”或移除', 'error');
       return;
     }
+    dmUploadPaused = false;
+    dmRetainedFile = file;
     if (!dmUploadState) {
       try {
         const info = await api('/api/dm/multipart/create', { method: 'POST', body: {
@@ -8176,17 +8228,21 @@
     pendingAttachment = null; replyTo = null;
     if (typeof clearPendingResource === 'function') clearPendingResource();
     uploading = true; sendBtn.disabled = true;
+    const pauseBtn = document.getElementById('dmPauseUploadBtn');
+    if (pauseBtn) { pauseBtn.disabled = false; pauseBtn.textContent = '暂停'; pauseBtn.style.display = 'inline-block'; }
     setDmUploadProgress(file, 0, '准备上传');
     try {
       const st = await api('/api/dm/multipart/status?key=' + encodeURIComponent(dmUploadState.key) + '&uploadId=' + encodeURIComponent(dmUploadState.uploadId));
       const done = new Set(st.parts || []);
       dmUploadState.uploaded = Array.from(done);
       saveDmUploadState();
+      if (dmUploadPaused) throw new Error('上传已暂停');
       const partSize = dmUploadState.partSize || DM_MULTIPART_PART_SIZE;
       const totalParts = Math.max(1, Math.ceil(file.size / partSize));
       let doneBytes = dmUploadedBytes(dmUploadState);
       setDmUploadProgress(file, doneBytes, '上传中');
       for (let i = 1; i <= totalParts; i++) {
+        if (dmUploadPaused) throw new Error('上传已暂停');
         if (done.has(i)) continue;
         let ok = false;
         let lastErr = null;
@@ -8195,6 +8251,7 @@
             const part = await api('/api/dm/multipart/part-url', { method: 'POST', body: {
               key: dmUploadState.key, uploadId: dmUploadState.uploadId, partNumber: i,
             }});
+            if (dmUploadPaused) throw new Error('上传已暂停');
             const blob = file.slice((i - 1) * partSize, Math.min(i * partSize, file.size));
             await uploadPartToB2(part.url, blob, function (loaded) {
               setDmUploadProgress(file, doneBytes + Math.min(Number(loaded) || 0, blob.size), '上传中');
@@ -8202,7 +8259,9 @@
             ok = true; break;
           } catch (e) {
             lastErr = e;
+            if (dmUploadPaused) throw new Error('上传已暂停');
             if (attempt < 4) await dmUploadSleep(800 * attempt);
+            if (dmUploadPaused) throw new Error('上传已暂停');
           }
         }
         if (!ok) throw lastErr || new Error('分片上传失败');
@@ -8212,6 +8271,8 @@
         doneBytes = dmUploadedBytes(dmUploadState);
         setDmUploadProgress(file, doneBytes, '上传中');
       }
+      if (dmUploadPaused) throw new Error('上传已暂停');
+      if (pauseBtn) pauseBtn.style.display = 'none';
       setDmUploadProgress(file, file.size, '正在发送');
       await api('/api/dm/multipart/complete', { method: 'POST', body: {
         key: dmUploadState.key, uploadId: dmUploadState.uploadId,
@@ -8234,10 +8295,14 @@
       refreshConvos();
       showToast('大文件上传完成', 'success');
     } catch (e) {
+      const wasPaused = dmUploadPaused && !!dmUploadState;
       if (dmUploadState) { saveDmUploadState(); showDmResumeState(); }
-      showToast('大文件上传中断：' + (e.message || '网络错误'), 'error');
+      if (wasPaused) showToast('上传已暂停，点击“继续上传”从停点继续', 'info');
+      else showToast('大文件上传中断：' + (e.message || '网络错误'), 'error');
     } finally {
-      uploading = false; sendBtn.disabled = false;
+      uploading = false; sendBtn.disabled = false; dmActiveXhr = null;
+      const pauseBtn = document.getElementById('dmPauseUploadBtn');
+      if (pauseBtn) { pauseBtn.style.display = 'none'; pauseBtn.disabled = false; }
     }
   }
 
@@ -9844,7 +9909,20 @@
     sendBtn.addEventListener('click', sendCurrentMessage);
     document.getElementById('dmAttachBtn').addEventListener('click', () => fileInput.click());
     document.getElementById('dmAttachRemove').addEventListener('click', removeDmLargeOrAttachment);
-    document.getElementById('dmResumeUploadBtn').addEventListener('click', () => fileInput.click());
+    document.getElementById('dmResumeUploadBtn').addEventListener('click', function () {
+      if (dmUploadState && dmRetainedFile && dmUploadState.name === dmRetainedFile.name && Number(dmUploadState.size) === Number(dmRetainedFile.size)) {
+        dmUploadPaused = false;
+        sendLargeDmAttachment(dmRetainedFile, dmUploadState.text || '');
+      } else {
+        fileInput.click();
+      }
+    });
+    document.getElementById('dmPauseUploadBtn').addEventListener('click', function () {
+      if (!uploading || dmUploadPaused) return;
+      dmUploadPaused = true;
+      this.disabled = true;
+      if (dmActiveXhr) { try { dmActiveXhr.abort(); } catch (e) {} }
+    });
     document.getElementById('dmPendingResourceRemove').addEventListener('click', clearPendingResource);
     fileInput.addEventListener('change', () => {
       const file = fileInput.files && fileInput.files[0];
