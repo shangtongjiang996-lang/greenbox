@@ -93,6 +93,19 @@
     btn.style.cssText = 'border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;margin:0 4px;';
     right.insertBefore(btn, right.firstChild);
     btn.addEventListener('click', function () { openPageEmbed('/settings.html', '主题与偏好设置'); });
+    var dock = document.createElement('div');
+    dock.id = 'gbHomeQuickDock';
+    dock.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px;padding:9px 12px;border:1px solid var(--border,#dbe7dc);border-radius:12px;background:var(--card-bg,#fff);font-size:.8rem;';
+    dock.innerHTML = '<span style="color:var(--muted,#64748b);font-weight:700;margin-right:2px;">快捷入口</span>';
+    [['/settings.html','主题设置'],['/notifications.html','通知中心'],['/feedback.html','意见反馈'],['/profile.html','个人中心'],['/ai-media.html','AI 创作'],['/mystorage.html','云存储']].forEach(function (entry) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = entry[1];
+      b.style.cssText = 'border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:999px;padding:5px 10px;font:inherit;cursor:pointer;';
+      b.addEventListener('click', function () { openPageEmbed(entry[0], entry[1]); });
+      dock.appendChild(b);
+    });
+    var hero = document.querySelector('main .hero');
+    if (hero && hero.parentNode) hero.parentNode.insertBefore(dock, hero.nextSibling); else document.querySelector('main')?.prepend(dock);
+    window.gbOpenPageEmbed = openPageEmbed;
     function openPageEmbed(url, title) {
       var overlay = document.createElement('div');
       overlay.className = 'gb-page-embed-overlay';
