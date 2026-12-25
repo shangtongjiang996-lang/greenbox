@@ -25,7 +25,11 @@
       return r.width > 0 && r.height > 0;
     }
     function sync() {
-      var open = Array.prototype.some.call(document.querySelectorAll(selectors), visible);
+      var roots = [document];
+      Array.prototype.forEach.call(document.querySelectorAll('.gb-view-host'), function (h) { if (h.shadowRoot) roots.push(h.shadowRoot); });
+      var open = roots.some(function (root) {
+        return Array.prototype.some.call(root.querySelectorAll(selectors), visible);
+      });
       if (open === lastOpen) return;
       lastOpen = open;
       document.documentElement.classList.toggle('gb-scroll-locked', open);
@@ -36,6 +40,7 @@
       if (raf) return;
       raf = requestAnimationFrame(function () { raf = 0; sync(); });
     }
+    window.gbRefreshScrollLock = schedule;
     new MutationObserver(schedule).observe(document.documentElement, {
       subtree: true, childList: true, attributes: true,
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'],
@@ -100,7 +105,10 @@
     [['/settings.html','主题设置'],['/notifications.html','通知中心'],['/feedback.html','意见反馈'],['/profile.html','个人中心'],['/ai-media.html','AI 创作'],['/mystorage.html','云存储']].forEach(function (entry) {
       var b = document.createElement('button'); b.type = 'button'; b.textContent = entry[1];
       b.style.cssText = 'border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:999px;padding:5px 10px;font:inherit;cursor:pointer;';
-      b.addEventListener('click', function () { openPageEmbed(entry[0], entry[1]); });
+      b.addEventListener('click', function () {
+        if (entry[0] === '/profile.html' && window.gbSpaNavigate) { window.gbSpaNavigate(entry[0]); return; }
+        openPageEmbed(entry[0], entry[1]);
+      });
       dock.appendChild(b);
     });
     var hero = document.querySelector('main .hero');
