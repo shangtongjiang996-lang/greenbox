@@ -2232,6 +2232,8 @@
     </div>`;
   }
 
+  function formatDmMentions(html) { return String(html).replace(/@([A-Za-z0-9_\u4e00-\u9fa5-]{2,30})/g, '<span class="dm-mention">@$1</span>'); }
+
   function renderMessageHtml(m) {
     const isSelf = m.from === me.username;
     const isGroup = !!(currentConvo && currentConvo.type === 'group');
@@ -2279,7 +2281,7 @@
             ${quoteHtml}
             ${attachHtml}
             ${resourceHtml}
-            ${m.content ? `<div class="msg-text">${linkify(m.content)}</div>` : ''}
+            ${m.content ? `<div class="msg-text">${isGroup ? formatDmMentions(linkify(m.content)) : linkify(m.content)}</div>` : ''}
             <div class="msg-time">${timeStr}${readTag}</div>
           </div>
           <div class="dm-msg-actions">
@@ -3123,6 +3125,53 @@
   // ============================================================
   //  启动
   // ============================================================
+  // 群聊 @ 提及
+  (function setupDmMentions() {
+    var input = document.getElementById('dmInput');
+    var row = input && input.closest('.dm-input-row');
+    if (!input || !row) return;
+    var style = document.createElement('style');
+    style.textContent = '.dm-mention{color:var(--primary-dark,#0f766e);font-weight:800;background:rgba(22,163,74,.08);border-radius:4px;padding:0 2px}#dmMentionMenu{position:absolute;bottom:100%;left:38px;z-index:60;display:none;max-height:230px;overflow:auto;min-width:170px;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--card,#fff);color:var(--text);box-shadow:0 12px 34px rgba(0,0,0,.18)}#dmMentionMenu button{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 10px;border-radius:8px;font:inherit;font-size:.85rem;cursor:pointer}#dmMentionMenu button:hover{background:var(--bg-alt)}';
+    document.head.appendChild(style);
+    var menu = document.createElement('div'); menu.id = 'dmMentionMenu'; row.style.position = 'relative'; row.appendChild(menu);
+    var tokenStart = -1;
+    function members() {
+      if (!currentConvo || currentConvo.type !== 'group') return [];
+      return (currentConvo.members || []).map(function(x){ return typeof x === 'string' ? x : (x && (x.username || x.name)) || ''; }).filter(Boolean).filter(function(u){ return u !== me.username; });
+    }
+    function close(){ menu.style.display = 'none'; tokenStart = -1; }
+    function update() {
+      if (!currentConvo || currentConvo.type !== 'group') { close(); return; }
+      var pos = input.selectionStart || 0;
+      var before = input.value.slice(0, pos);
+      var match = before.match(/@([A-Za-z0-9_\u4e00-\u9fa5-]*)$/);
+      if (!match) { close(); return; }
+      var q = match[1].toLowerCase();
+      var list = members().filter(function(u){ return !q || u.toLowerCase().indexOf(q) !== -1; }).slice(0, 8);
+      if (!list.length) { close(); return; }
+      tokenStart = pos - match[0].length;
+      menu.innerHTML = '';
+      list.forEach(function(u){
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = '@' + u;
+        b.addEventListener('mousedown', function(e){ e.preventDefault(); });
+        b.addEventListener('click', function(e){
+          e.preventDefault();
+          var start = tokenStart < 0 ? pos : tokenStart;
+          input.value = input.value.slice(0, start) + '@' + u + ' ' + input.value.slice(pos);
+          var np = start + u.length + 2;
+          input.focus(); input.setSelectionRange(np, np);
+          close(); input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        menu.appendChild(b);
+      });
+      menu.style.display = 'block';
+    }
+    input.addEventListener('input', update);
+    input.addEventListener('keyup', function(e){ if (['ArrowLeft','ArrowRight','Home','End'].indexOf(e.key) >= 0) update(); });
+    input.addEventListener('click', update);
+    input.addEventListener('blur', function(){ setTimeout(close, 160); });
+  })();
+
   (async function boot() {
     await init();
     const params = new URLSearchParams(location.search);

@@ -88,7 +88,11 @@
   .player-controls button:hover { color: var(--primary); }
   .progress-bar { flex: 1; height: 4px; background: rgba(255,255,255,0.3); border-radius: 2px; cursor: pointer; position: relative; display: flex; align-items: center; margin: 0 10px; }
   .progress-filled { height: 100%; background: var(--primary); border-radius: 2px; width: 0%; pointer-events: none; }
-  .progress-thumb { width: 12px; height: 12px; background: white; border-radius: 50%; position: absolute; left: 0%; transform: translateX(-50%); pointer-events: none; box-shadow: 0 0 4px rgba(0,0,0,0.5); }
+  .progress-buffered { height: 100%; background: rgba(255,255,255,0.28); border-radius: 999px; width: 0%; pointer-events: none; position: absolute; left: 0; top: 0; }
+.progress-filled { height: 100%; background: var(--primary); border-radius: 999px; width: 0%; pointer-events: none; position: relative; z-index: 1; }
+.progress-thumb { width: 9px; height: 9px; background: white; border-radius: 50%; position: absolute; left: 0%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 0 4px rgba(0,0,0,0.5); opacity: 0; transition: opacity .18s, width .18s, height .18s; z-index: 2; }
+.player-wrapper:hover .progress-thumb, .player-wrapper:focus-within .progress-thumb, .player-wrapper.is-seeking .progress-thumb { opacity: 1; width: 12px; height: 12px; }
+.player-wrapper .progress-bar { border-radius: 999px; height: 4px; margin: 0 8px; }
   .time-text { font-size: 12px; font-family: monospace; }
   .vol-slider { width: 60px; cursor: pointer; accent-color: var(--primary); }
   .speed-select { background: rgba(0,0,0,0.5); color: white; border: 1px solid #555; border-radius: 4px; padding: 2px 4px; font-size: 12px; cursor: pointer; outline: none; }
@@ -229,6 +233,8 @@
   <div class="res-section-head">
     <div><h2>资源分区</h2><p>按内容类型浏览，切换分区不会丢失搜索条件。</p></div>
   </div>
+
+  <div style="display:flex;justify-content:flex-end;margin:8px 0;"><button id="openTrashBtn" class="btn-upload" type="button">资源回收站</button></div>
 
   <div class="res-card" id="uploadPanel" style="display: none;">
     <h3 style="margin-bottom: 15px; font-size: 16px;">上传新资源</h3>
@@ -862,14 +868,42 @@
   };
 
   window.deleteResource = async function(id) {
-    if (!(await gbConfirm('确定要删除该资源吗？此操作不可恢复。', { title: '删除资源', danger: true, okText: '删除' }))) return;
+    if (!(await gbConfirm('将把该资源移入回收站，可在回收站中恢复或彻底删除。确定继续？', { title: '移入回收站', danger: true, okText: '移入回收站' }))) return;
     try {
       await api('/api/resource/' + id, { method: 'DELETE' });
-      alert('已删除');
+      showResToast('已移入资源回收站');
       loadResources(currentCategory);
       loadQuota();
-    } catch (e) { alert('删除失败: ' + e.message); }
+    } catch (e) { showResToast('删除失败: ' + e.message); }
   };
+
+  window.openResourceTrash = async function () {
+    var existing = document.getElementById('resourceTrashModal');
+    if (existing) existing.remove();
+    var modal = document.createElement('div');
+    modal.id = 'resourceTrashModal';
+    modal.className = 'modal-overlay show';
+    modal.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:18px;z-index:9999;';
+    modal.innerHTML = '<div style="width:min(620px,100%);max-height:80vh;overflow:auto;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:16px;padding:18px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;"><h3 style="margin:0;">资源回收站</h3><button type="button" id="resourceTrashClose" class="btn-upload" style="background:#6b7280;">关闭</button></div><div id="resourceTrashBody" style="color:var(--muted);font-size:.86rem;">加载中…</div></div>';
+    document.body.appendChild(modal);
+    function close(){ modal.remove(); }
+    modal.addEventListener('click', function(e){ if(e.target === modal) close(); });
+    document.getElementById('resourceTrashClose').addEventListener('click', close);
+    var body = document.getElementById('resourceTrashBody');
+    try {
+      var data = await api('/api/resource/trash/list');
+      var items = data.items || [];
+      if (!items.length) { body.textContent = '回收站是空的'; return; }
+      body.innerHTML = items.map(function(x){
+        return '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);"><div style="min-width:0;"><b style="color:var(--text);word-break:break-word;">' + esc(x.title || '未命名资源') + '</b><div style="font-size:.74rem;margin-top:3px;">' + esc(x.uploader || '') + ' · ' + fmtSize(x.fileSize || 0) + ' · 删除于 ' + new Date(x.deletedAt).toLocaleString('zh-CN') + '</div></div><div style="display:flex;gap:6px;flex:none;"><button type="button" class="btn-upload" data-trash-restore="' + esc(x.id) + '">恢复</button><button type="button" class="btn-upload" style="background:#dc2626;" data-trash-purge="' + esc(x.id) + '">彻底删除</button></div></div>';
+      }).join('');
+      body.querySelectorAll('[data-trash-restore]').forEach(function(btn){ btn.addEventListener('click', async function(){ try { await api('/api/resource/trash/' + encodeURIComponent(btn.dataset.trashRestore) + '/restore', {method:'POST'}); showResToast('资源已恢复'); close(); loadResources(currentCategory); loadQuota(); } catch(e){ showResToast(e.message || '恢复失败'); } }); });
+      body.querySelectorAll('[data-trash-purge]').forEach(function(btn){ btn.addEventListener('click', async function(){ if(!(await gbConfirm('彻底删除后会同步删除 B2 文件且无法恢复，确定继续？', {title:'彻底删除资源', danger:true, okText:'彻底删除'}))) return; try { await api('/api/resource/trash/' + encodeURIComponent(btn.dataset.trashPurge), {method:'DELETE'}); showResToast('已彻底删除并同步清理 B2'); close(); loadResources(currentCategory); loadQuota(); } catch(e){ showResToast(e.message || '彻底删除失败'); } }); });
+    } catch(e) { body.textContent = '加载失败：' + (e.message || '未知错误'); }
+  };
+  var openTrashBtn = document.getElementById('openTrashBtn');
+  if (openTrashBtn) openTrashBtn.addEventListener('click', window.openResourceTrash);
+
 
   // ===== 自定义播放器逻辑 =====
   function formatTime(s) {
@@ -887,6 +921,7 @@
       const playBtn = wrapper.querySelector('.play-btn');
       const progressBar = wrapper.querySelector('.progress-bar');
       const progressFill = wrapper.querySelector('.progress-filled');
+      const progressBuffered = wrapper.querySelector('.progress-buffered');
       const progressThumb = wrapper.querySelector('.progress-thumb');
       const timeCurrent = wrapper.querySelector('.time-current');
       const timeDuration = wrapper.querySelector('.time-duration');
@@ -920,7 +955,11 @@
         if (volSlider) volSlider.value = muted ? 0 : video.volume;
       };
 
-      video.onloadedmetadata = () => timeDuration.textContent = formatTime(video.duration);
+      const updateBuffered = () => { try { if (!video.buffered || !video.buffered.length || !video.duration) { if (progressBuffered) progressBuffered.style.width = '0%'; return; } var end = video.buffered.end(video.buffered.length - 1); if (progressBuffered) progressBuffered.style.width = Math.max(0, Math.min(100, end / video.duration * 100)) + '%'; } catch (e) {} };
+      video.addEventListener('progress', updateBuffered);
+      video.addEventListener('loadedmetadata', updateBuffered);
+      video.addEventListener('timeupdate', updateBuffered);
+      video.onloadedmetadata = () => { timeDuration.textContent = formatTime(video.duration); updateBuffered(); };
       video.ontimeupdate = () => {
         if (!wrapper.isSeeking) {
           const p = (video.currentTime / video.duration) * 100;
@@ -932,7 +971,7 @@
 
       progressBar.onpointerdown = (e) => {
         e.preventDefault();
-        wrapper.isSeeking = true;
+        wrapper.isSeeking = true; wrapper.classList.add('is-seeking');
         if (progressBar.setPointerCapture) { try { progressBar.setPointerCapture(e.pointerId); } catch (err) {} }
         const updateSeek = (ev) => {
           const rect = progressBar.getBoundingClientRect();
@@ -948,7 +987,7 @@
         const onPointerUp = (ev) => {
           const p = updateSeek(ev);
           if (Number.isFinite(video.duration)) video.currentTime = p * video.duration;
-          wrapper.isSeeking = false;
+          wrapper.isSeeking = false; wrapper.classList.remove('is-seeking');
           document.removeEventListener('pointermove', onPointerMove);
           document.removeEventListener('pointerup', onPointerUp);
           document.removeEventListener('pointercancel', onPointerUp);
@@ -1011,6 +1050,7 @@
             <button class="play-btn" type="button" aria-label="播放/暂停">${PLAYER_ICONS.play}</button>
             <span class="time-current time-text">00:00</span>
             <div class="progress-bar">
+              <div class="progress-buffered"></div>
               <div class="progress-filled"></div>
               <div class="progress-thumb"></div>
             </div>

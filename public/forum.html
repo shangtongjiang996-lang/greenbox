@@ -692,9 +692,23 @@
   .lightbox.show { display: flex; }
   body > .lightbox { z-index: 2147483647; }
   .lightbox img {
-    max-width: 100%; max-height: 100%;
+    max-width: 96vw; max-height: 92vh;
     object-fit: contain; border-radius: 4px;
+    transition: transform .16s ease; cursor: zoom-in; touch-action: none;
   }
+  .lightbox .lb-tools {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; align-items: center; padding: 6px 10px;
+    border-radius: 999px; background: rgba(255,255,255,.14);
+    backdrop-filter: blur(8px); cursor: default; z-index: 2;
+  }
+  .lightbox .lb-tools button {
+    border: 0; background: rgba(255,255,255,.16); color: #fff;
+    border-radius: 999px; min-width: 36px; height: 36px; padding: 0 12px;
+    font: inherit; font-size: 16px; font-weight: 700; cursor: pointer;
+  }
+  .lightbox .lb-tools button:hover { background: rgba(255,255,255,.3); }
+  .lightbox .lb-tools span { color: #fff; font-size: 12px; min-width: 48px; text-align: center; }
   .lightbox .lb-close {
     position: absolute; top: 20px; right: 20px;
     width: 40px; height: 40px; border-radius: 50%;
@@ -943,6 +957,12 @@
   <div class="lightbox" id="lightbox">
     <button class="lb-close" id="lightboxClose">✕</button>
     <img id="lightboxImg" src="" alt="">
+    <div class="lb-tools" id="lbTools">
+      <button type="button" id="lbZoomOut" aria-label="缩小">−</button>
+      <span id="lbZoomLabel">100%</span>
+      <button type="button" id="lbZoomIn" aria-label="放大">＋</button>
+      <button type="button" id="lbZoomReset" aria-label="重置缩放">复位</button>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -1102,12 +1122,27 @@
     // ============================================================
     //  图片灯箱
     // ============================================================
+    let lbZoom = 1;
+    function setLightboxZoom(value) {
+      lbZoom = Math.max(0.5, Math.min(4, Math.round(value * 100) / 100));
+      var img = document.getElementById('lightboxImg');
+      if (img) img.style.transform = 'scale(' + lbZoom + ')';
+      var label = document.getElementById('lbZoomLabel');
+      if (label) label.textContent = Math.round(lbZoom * 100) + '%';
+    }
     function openLightbox(src) {
       const box = document.getElementById('lightbox');
       document.body.appendChild(box);
       document.getElementById('lightboxImg').src = src;
+      setLightboxZoom(1);
       box.classList.add('show');
     }
+    document.getElementById('lbZoomIn').addEventListener('click', function (e) { e.stopPropagation(); setLightboxZoom(lbZoom * 1.25); });
+    document.getElementById('lbZoomOut').addEventListener('click', function (e) { e.stopPropagation(); setLightboxZoom(lbZoom / 1.25); });
+    document.getElementById('lbZoomReset').addEventListener('click', function (e) { e.stopPropagation(); setLightboxZoom(1); });
+    document.getElementById('lightboxImg').addEventListener('dblclick', function (e) { e.stopPropagation(); setLightboxZoom(lbZoom > 1 ? 1 : 2); });
+    document.getElementById('lightbox').addEventListener('wheel', function (e) { if (!document.getElementById('lightbox').classList.contains('show')) return; e.preventDefault(); setLightboxZoom(lbZoom * (e.deltaY < 0 ? 1.1 : 0.9)); }, { passive: false });
+    document.getElementById('lbTools').addEventListener('click', function (e) { e.stopPropagation(); });
     document.getElementById('lightboxClose').addEventListener('click', () => {
       document.getElementById('lightbox').classList.remove('show');
     });

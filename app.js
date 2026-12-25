@@ -3779,37 +3779,76 @@ app.post('/api/admin/resource/link', async (req, res) => {
 });
 
 // 删除资源（退空间，删B2文件）
+// 资源回收站：删除先移入回收站；彻底删除时才同步删除 B2 文件并释放配额
 app.delete('/api/resource/:id', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-
   const resourceId = req.params.id;
-  const record = await kvGet(`resource:${resourceId}`);
+  const record = await kvGet('resource:' + resourceId);
   if (!record) return res.status(404).json({ error: '资源不存在' });
-
   if (record.uploader !== session.username && session.role !== 'admin') return res.status(403).json({ error: '没有权限' });
+  let trash = await kvGet('resource_trash') || [];
+  if (!Array.isArray(trash)) trash = [];
+  trash = trash.filter(x => x && x.id !== resourceId);
+  trash.unshift(Object.assign({}, record, { deletedAt: Date.now(), deletedBy: session.username }));
+  await kvPut('resource_trash', trash.slice(0, 500));
+  await kvDelete('resource:' + resourceId);
+  const indexKey = 'resource_index:' + record.category;
+  const index = (await kvGet(indexKey)) || [];
+  await kvPut(indexKey, index.filter(id => id !== resourceId));
+  res.json({ success: true, recoverable: true });
+});
 
-  if (record.type === 'file' && record.objectKey) {
+app.get('/api/resource/trash/list', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const list = await kvGet('resource_trash') || [];
+  const items = (Array.isArray(list) ? list : []).filter(x => x && (session.role === 'admin' || x.uploader === session.username)).map(x => ({
+    id: x.id, title: x.title || '', type: x.type || '', ext: x.ext || '', kind: x.kind || '',
+    fileSize: Number(x.fileSize) || 0, uploader: x.uploader || '', category: x.category || '',
+    deletedAt: x.deletedAt || 0,
+  }));
+  res.json({ success: true, items });
+});
+
+app.post('/api/resource/trash/:id/restore', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  let trash = await kvGet('resource_trash') || [];
+  if (!Array.isArray(trash)) trash = [];
+  const item = trash.find(x => x && x.id === req.params.id);
+  if (!item) return res.status(404).json({ error: '回收站中没有该资源' });
+  if (item.uploader !== session.username && session.role !== 'admin') return res.status(403).json({ error: '没有权限' });
+  const record = Object.assign({}, item); delete record.deletedAt; delete record.deletedBy;
+  await kvPut('resource:' + req.params.id, record);
+  const indexKey = 'resource_index:' + (record.category || 'other');
+  const index = (await kvGet(indexKey)) || [];
+  if (!index.includes(req.params.id)) { index.unshift(req.params.id); await kvPut(indexKey, index.slice(0, 500)); }
+  await kvPut('resource_trash', trash.filter(x => x && x.id !== req.params.id));
+  res.json({ success: true, restored: true, id: req.params.id });
+});
+
+app.delete('/api/resource/trash/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  let trash = await kvGet('resource_trash') || [];
+  if (!Array.isArray(trash)) trash = [];
+  const record = trash.find(x => x && x.id === req.params.id);
+  if (!record) return res.status(404).json({ error: '回收站中没有该资源' });
+  if (record.uploader !== session.username && session.role !== 'admin') return res.status(403).json({ error: '没有权限' });
+  if (record.type === 'file' && record.objectKey && record.objectKey !== 'external') {
     try {
-      const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
       const storage = await getStorageForRecord(record);
       await storage.client.send(new DeleteObjectCommand({ Bucket: storage.account.bucket, Key: record.objectKey }));
-    } catch (e) { console.error('B2 删除失败:', e); }
-
-    // 退配额（仅普通用户）
-    if (session.role !== 'admin' && record.fileSize > 0) {
-      const quotaKey = `upload_quota:${record.uploader}`;
+    } catch (e) { console.error('回收站 B2 删除失败:', e); return res.status(502).json({ error: 'B2 文件删除失败，请稍后重试' }); }
+    if (session.role !== 'admin' && record.uploader !== 'admin' && record.fileSize > 0) {
+      const quotaKey = 'upload_quota:' + record.uploader;
       const used = parseInt(await kvGet(quotaKey) || '0', 10);
       await kvPut(quotaKey, Math.max(0, used - record.fileSize));
     }
   }
-
-  await kvDelete(`resource:${resourceId}`);
-  const indexKey = `resource_index:${record.category}`;
-  const index = (await kvGet(indexKey)) || [];
-  await kvPut(indexKey, index.filter(id => id !== resourceId));
-
-  res.json({ success: true });
+  await kvPut('resource_trash', trash.filter(x => x && x.id !== req.params.id));
+  res.json({ success: true, purged: true, b2Deleted: true });
 });
 
 function resourceSourcePath(item) {
