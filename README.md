@@ -12,7 +12,7 @@ GreenBox 是一个综合性的在线站点：工具箱、五子棋联机对战�
 | 工具箱 | 后台与用户投稿 HTML 工具；AI 初审 + 管理员审核；分类展示、收藏、搜索、沙箱运行 |
 | 五子棋 | 房间邀请、房间密码、悔棋、重开、认输、聊天、断线重连、刷新恢复；本地 AI 落子/支招与 GLM 局势聊天 |
 | 论坛 | 分类、搜索、排序、发帖（最多 3 图）、评论（最多 2 图）、点赞、收藏、转发、置顶；支持 AI 作品直接分享到论坛 |
-| 私信 / 好友 | 会话列表、撤回、置顶、免打扰、好友申请、拉黑、隐私设置、在线状态；支持文本、图片、视频、文件（单文件最大 200MB，附件 7 天后过期） |
+| 私信 / 好友 | 会话列表、撤回、置顶、免打扰、好友申请、拉黑、隐私设置、在线状态；支持文本、图片、视频、文件（单文件最大 200MB，附件 7 天后过期）；20MB 以上文件支持 B2 分片断点续传（功能分支，待合并） |
 | 资源中心 | B2 直传、分片上传、断点续传、暂停/继续、配额管理、音视频/图片在线播放、外链资源、管理员上传 |
 | AI 助手 | 智谱 GLM、Groq GPT-OSS、Cloudflare GPT-OSS、Agnes 3.0 Flash、Gemini 等模型可选；流式对话、深度思考、会话历史、每日额度、联网搜索、Agent 工具循环 |
 | Agent 创作中心 | 工作区读写、文件巡检、多步任务、工具过程时间线、Markdown 表格与加粗、输出文件卡片 |
@@ -200,6 +200,7 @@ TRUST_AUTO_BAN_HOURS=168
 | 资源 | `POST /api/resource/upload-url`、`POST /api/resource/confirm`、`GET /api/resource/list/:category`、`GET /api/resource/quota` |
 | 资源分片 | `POST /api/resource/multipart/create`、`POST /api/resource/multipart/part-url`、`GET /api/resource/multipart/status`、`POST /api/resource/multipart/complete`、`POST /api/resource/multipart/abort` |
 | 私信附件 | `POST /api/dm/upload-url`、`GET /api/dm/attachment/:convId/:msgId`、`POST /api/social/dm/messages` |
+| 私信分片 | `POST /api/dm/multipart/create`、`POST /api/dm/multipart/part-url`、`GET /api/dm/multipart/status`、`POST /api/dm/multipart/complete`、`POST /api/dm/multipart/abort` |
 | 通知 | `GET /api/notifications`、`POST /api/notifications/read`、`GET /api/notifications/unread-count` |
 | 反馈 | `POST /api/feedback`、`GET /api/feedback/mine`、`GET /api/admin/feedback`、`POST /api/admin/feedback/:id` |
 | 后台 | `/api/admin/*`，均需管理员会话 |
@@ -236,7 +237,7 @@ Redis 中按前缀保存业务数据：
 - `trust:*`：信誉分、恢复时间、自动处罚记录
 - `dm_*`、`friends:*`、`friend_requests*`：私信与好友
 
-资源文件与私信附件保存在 B2。私信附件当前通过预签名单次 PUT 直传，附件 7 天有效；资源中心大文件已有 S3 分片上传（每片 8MB）。
+资源文件与私信附件保存在 B2。私信附件 20MB 及以下通过预签名单次 PUT 直传；超过 20MB 走 `/api/dm/multipart/*` 分片上传，浏览器本地保存分片状态，断网或刷新后重新选择同一个文件即可续传。论坛视频超过 20MB 复用资源中心的 S3 分片接口，小视频保留直传。附件默认 7 天有效。
 
 ## 测试
 
@@ -267,7 +268,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 ## 待合并 / 计划中
 
 - **Agent 相关 patch**：正在制作，等待更新合并；合并前不要覆盖 `agent.js`、`agent-create.html` 或相关测试文件。
-- **私聊大文件断点续传**：尚未部署。计划小文件继续单次直传，较大文件（预计以 20MB 为分界）改为 B2 S3 Multipart + IndexedDB 记录上传状态，支持断网、刷新后续传；实现要等 Agent patch 合并后从最新 main 开始。
+- **私聊 / 论坛大文件断点续传**：已在独立功能副本 `feature/b2-resumable-upload` 中实现，**尚未合并或部署**。小文件（≤20MB）继续直传；较大文件（>20MB）使用 B2 S3 Multipart 分片上传，浏览器保存分片状态，断网或刷新后重新选择同一个文件即可续传。等 Agent patch 合并后，再从最新 main 合入此功能分支并部署。
 
 ## 许可
 

@@ -4176,6 +4176,169 @@ app.post('/api/dm/upload-url', async (req, res) => {
 });
 
 // 获取附件的临时访问链接（带登录与过期校验）
+// ===== 私信附件：大文件 B2 分片上传 / 断点续传 =====
+const DM_MULTIPART_PART_SIZE = 8 * 1024 * 1024;
+const DM_MULTIPART_THRESHOLD = 20 * 1024 * 1024;
+
+function isOwnDmAttachmentKey(key, username) {
+  return typeof key === 'string'
+    && key.startsWith('dm/' + username + '/')
+    && !key.includes('..')
+    && key.length < 300;
+}
+
+async function getDmMultipartState(key, username) {
+  const meta = await kvGet('dm_multipart:' + key);
+  if (!meta || meta.username !== username) return null;
+  return meta;
+}
+
+app.post('/api/dm/multipart/create', async (req, res) => {
+  try {
+    const session = await getSession(getBearerToken(req));
+    if (!session) return res.status(401).json({ error: '请先登录' });
+    const { filename, contentType, size } = req.body || {};
+    const fileSize = Number(size);
+    if (!filename || !contentType || !Number.isFinite(fileSize) || fileSize <= 0) {
+      return res.status(400).json({ error: '缺少文件信息' });
+    }
+    if (fileSize > DM_FILE_LIMIT) return res.status(413).json({ error: '文件不能超过 200MB' });
+    if (fileSize <= DM_MULTIPART_THRESHOLD) return res.status(400).json({ error: '小文件请使用普通直传' });
+    if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+    const ext = String(filename).split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'bin';
+    if (DM_BLOCKED_EXT.has(ext)) return res.status(400).json({ error: '出于安全考虑，不支持发送该类型的文件' });
+    const key = 'dm/' + session.username + '/' + crypto.randomUUID() + '.' + ext;
+    const created = await b2Client.send(new CreateMultipartUploadCommand({
+      Bucket: process.env.B2_BUCKET_NAME,
+      Key: key,
+      ContentType: String(contentType).slice(0, 120),
+    }));
+    if (!created.UploadId) throw new Error('没有返回 UploadId');
+    await kvPut('dm_multipart:' + key, {
+      username: session.username, uploadId: created.UploadId, fileSize,
+      contentType: String(contentType).slice(0, 120), filename: String(filename).slice(0, 200),
+      partSize: DM_MULTIPART_PART_SIZE, createdAt: Date.now(),
+    }, { expirationTtl: 24 * 3600 });
+    res.json({
+      key,
+      uploadId: created.UploadId,
+      partSize: DM_MULTIPART_PART_SIZE,
+      fileSize,
+      threshold: DM_MULTIPART_THRESHOLD,
+      maxSize: DM_FILE_LIMIT,
+    });
+  } catch (err) {
+    console.error('私信分片上传初始化失败:', err);
+    res.status(500).json({ error: '上传初始化失败' });
+  }
+});
+
+app.post('/api/dm/multipart/part-url', async (req, res) => {
+  try {
+    const session = await getSession(getBearerToken(req));
+    if (!session) return res.status(401).json({ error: '请先登录' });
+    const { key, uploadId, partNumber } = req.body || {};
+    if (!isOwnDmAttachmentKey(key, session.username)) return res.status(403).json({ error: '无权访问' });
+    if (!uploadId || typeof uploadId !== 'string') return res.status(400).json({ error: 'UploadId 无效' });
+    const meta = await getDmMultipartState(key, session.username);
+    if (!meta || meta.uploadId !== uploadId) return res.status(404).json({ error: '上传任务不存在或已过期' });
+    const n = Number(partNumber);
+    if (!Number.isInteger(n) || n < 1 || n > 10000) return res.status(400).json({ error: '分片编号无效' });
+    if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+    const cmd = new UploadPartCommand({
+      Bucket: process.env.B2_BUCKET_NAME,
+      Key: key,
+      UploadId: uploadId,
+      PartNumber: n,
+    });
+    const url = await getSignedUrl(b2Client, cmd, { expiresIn: 3600 });
+    res.json({ url });
+  } catch (err) {
+    console.error('私信分片签名失败:', err);
+    res.status(500).json({ error: '分片上传地址获取失败' });
+  }
+});
+
+app.get('/api/dm/multipart/status', async (req, res) => {
+  try {
+    const session = await getSession(getBearerToken(req));
+    if (!session) return res.status(401).json({ error: '请先登录' });
+    const key = req.query.key;
+    const uploadId = req.query.uploadId;
+    if (!isOwnDmAttachmentKey(key, session.username)) return res.status(403).json({ error: '无权访问' });
+    if (!uploadId || typeof uploadId !== 'string') return res.status(400).json({ error: 'UploadId 无效' });
+    const meta = await getDmMultipartState(key, session.username);
+    if (!meta || meta.uploadId !== uploadId) return res.status(404).json({ error: '上传任务不存在或已过期' });
+    if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+    const parts = await listAllParts(key, uploadId, b2Client, process.env.B2_BUCKET_NAME);
+    res.json({ parts: parts.map(p => p.PartNumber), uploadedBytes: parts.reduce((sum, p) => sum + (Number(p.Size) || 0), 0) });
+  } catch (err) {
+    if (err && (err.name === 'NoSuchUpload' || /NoSuchUpload/i.test(err.message || ''))) {
+      return res.status(409).json({ error: '上传任务已结束或已过期，请重新选择文件上传' });
+    }
+    console.error('私信分片状态查询失败:', err);
+    res.status(500).json({ error: '无法查询上传进度' });
+  }
+});
+
+app.post('/api/dm/multipart/complete', async (req, res) => {
+  try {
+    const session = await getSession(getBearerToken(req));
+    if (!session) return res.status(401).json({ error: '请先登录' });
+    const { key, uploadId } = req.body || {};
+    if (!isOwnDmAttachmentKey(key, session.username)) return res.status(403).json({ error: '无权访问' });
+    if (!uploadId || typeof uploadId !== 'string') return res.status(400).json({ error: 'UploadId 无效' });
+    const meta = await getDmMultipartState(key, session.username);
+    if (!meta || meta.uploadId !== uploadId) return res.status(404).json({ error: '上传任务不存在或已过期' });
+    if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+    const parts = await listAllParts(key, uploadId, b2Client, process.env.B2_BUCKET_NAME);
+    if (!parts.length) return res.status(400).json({ error: '没有已上传的分片' });
+    const expectedParts = Math.ceil(Number(meta.fileSize) / Number(meta.partSize || DM_MULTIPART_PART_SIZE));
+    const total = parts.reduce((sum, p) => sum + (Number(p.Size) || 0), 0);
+    if (parts.length !== expectedParts || total !== Number(meta.fileSize)) return res.status(400).json({ error: '已上传分片不完整，请继续上传' });
+    if (total > DM_FILE_LIMIT) {
+      try { await b2Client.send(new AbortMultipartUploadCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: key, UploadId: uploadId })); } catch (e) {}
+      return res.status(413).json({ error: '文件不能超过 200MB' });
+    }
+    try {
+      await b2Client.send(new CompleteMultipartUploadCommand({
+        Bucket: process.env.B2_BUCKET_NAME,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: { Parts: parts.map(p => ({ ETag: p.ETag, PartNumber: p.PartNumber })) },
+      }));
+    } catch (err) {
+      if (err && (err.name === 'NoSuchUpload' || /NoSuchUpload/i.test(err.message || ''))) {
+        return res.status(409).json({ error: '上传已经完成或已取消，请重新开始' });
+      }
+      throw err;
+    }
+    await kvDelete('dm_multipart:' + key);
+    res.json({ success: true, key, size: total });
+  } catch (err) {
+    console.error('私信分片上传完成失败:', err);
+    res.status(500).json({ error: '合并文件失败，可稍后继续' });
+  }
+});
+
+app.post('/api/dm/multipart/abort', async (req, res) => {
+  try {
+    const session = await getSession(getBearerToken(req));
+    if (!session) return res.status(401).json({ error: '请先登录' });
+    const { key, uploadId } = req.body || {};
+    if (!isOwnDmAttachmentKey(key, session.username)) return res.status(403).json({ error: '无权访问' });
+    if (!uploadId || typeof uploadId !== 'string') return res.status(400).json({ error: 'UploadId 无效' });
+    if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+    try {
+      await b2Client.send(new AbortMultipartUploadCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: key, UploadId: uploadId }));
+    } catch (e) { /* 已完成或已取消 */ }
+    try { await kvDelete('dm_multipart:' + key); } catch (e) {}
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: '取消失败' });
+  }
+});
+
 app.get('/api/dm/attachment/:convId/:msgId', async (req, res) => {
   try {
     const session = await getSession(getBearerToken(req));

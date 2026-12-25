@@ -817,6 +817,8 @@
           <select id="newPostSyncStorage" style="margin-top:6px;padding:8px;border:1px solid var(--forum-border);border-radius:8px;background:var(--forum-bg);color:var(--forum-text);"><option value="default">默认存储分区</option></select>
           <div style="margin-top:7px;font-size:12px;color:var(--forum-muted);">或者上传视频到我的私人存储（与 512MB 共用，最大 512MB）</div>
           <input type="file" id="newPostVideoFile" accept="video/*" style="margin-top:6px;font-size:12px;color:var(--forum-muted);">
+          <div id="forumVideoResumeHint" style="display:none;margin-top:6px;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);font-size:12px;line-height:1.6;"></div>
+          <button id="forumVideoAbortBtn" type="button" style="display:none;margin-top:6px;padding:4px 9px;border:1px solid var(--danger);border-radius:7px;background:transparent;color:var(--danger);font-size:12px;cursor:pointer;">放弃未完成上传</button>
           <div style="font-size:11px;color:var(--forum-muted);margin-top:4px;">外链视频只记录链接，不占用 512MB 存储空间。</div>
         </div>
         <div class="form-field">
@@ -1924,6 +1926,140 @@
         reader.readAsDataURL(file);
       }
     });
+    const FORUM_VIDEO_MP_KEY = 'gb_forum_video_multipart_v1';
+    const FORUM_VIDEO_MP_THRESHOLD = 20 * 1024 * 1024;
+    const FORUM_VIDEO_MP_PART_SIZE = 8 * 1024 * 1024;
+    let forumVideoUploadState = null;
+    let forumVideoUploading = false;
+    let forumVideoXhr = null;
+
+    function saveForumVideoState() {
+      try {
+        if (forumVideoUploadState) localStorage.setItem(FORUM_VIDEO_MP_KEY, JSON.stringify(forumVideoUploadState));
+        else localStorage.removeItem(FORUM_VIDEO_MP_KEY);
+      } catch (e) {}
+    }
+    function clearForumVideoState() {
+      forumVideoUploadState = null;
+      try { localStorage.removeItem(FORUM_VIDEO_MP_KEY); } catch (e) {}
+    }
+    function forumVideoUploadedBytes(state) {
+      const partSize = state.partSize || FORUM_VIDEO_MP_PART_SIZE;
+      const size = Number(state.size) || 0;
+      return (state.uploaded || []).reduce(function (sum, n) {
+        const start = (n - 1) * partSize;
+        return sum + Math.max(0, Math.min(partSize, size - start));
+      }, 0);
+    }
+    function showForumVideoHint(text, canAbort) {
+      const el = document.getElementById('forumVideoResumeHint');
+      const btn = document.getElementById('forumVideoAbortBtn');
+      if (!el) return;
+      el.textContent = text || '';
+      el.style.display = text ? 'block' : 'none';
+      if (btn) btn.style.display = (text && canAbort) ? 'inline-block' : 'none';
+    }
+    function updateForumVideoResumeHint() {
+      if (!forumVideoUploadState) { showForumVideoHint('', false); return; }
+      const s = forumVideoUploadState;
+      const pct = s.size ? Math.round(forumVideoUploadedBytes(s) / s.size * 100) : 0;
+      showForumVideoHint('大视频上传未完成：' + s.name + '，已上传 ' + pct + '%。请重新选择同一个视频后点击“发布”继续上传。', true);
+    }
+    function restoreForumVideoUploadState() {
+      try {
+        const raw = localStorage.getItem(FORUM_VIDEO_MP_KEY);
+        if (!raw) return;
+        const s = JSON.parse(raw);
+        if (!s || !s.key || !s.uploadId) return;
+        if (currentUser && s.username && s.username !== currentUser.username) return;
+        forumVideoUploadState = s;
+        updateForumVideoResumeHint();
+      } catch (e) { forumVideoUploadState = null; }
+    }
+    function uploadForumVideoPart(url, blob, onProgress) {
+      return new Promise(function (resolve, reject) {
+        const xhr = new XMLHttpRequest();
+        forumVideoXhr = xhr;
+        xhr.open('PUT', url, true);
+        xhr.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded); };
+        xhr.onload = function () {
+          forumVideoXhr = null;
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error('视频分片上传失败（HTTP ' + xhr.status + '）'));
+        };
+        xhr.onerror = function () { forumVideoXhr = null; reject(new Error('网络中断')); };
+        xhr.onabort = function () { forumVideoXhr = null; reject(new Error('上传已取消')); };
+        xhr.send(blob);
+      });
+    }
+    async function uploadForumVideoLarge(file, title, category, storageId) {
+      if (forumVideoUploading) throw new Error('视频正在上传，请稍候');
+      forumVideoUploading = true;
+      try {
+        let state = forumVideoUploadState;
+        if (state && (state.name !== file.name || Number(state.size) !== Number(file.size))) {
+          throw new Error('请选择上次未完成上传的同一个视频文件');
+        }
+        if (!state) {
+          const info = await api('/api/resource/multipart/create', { method: 'POST', body: {
+            filename: file.name || 'video.mp4', contentType: file.type || 'video/mp4', fileSize: file.size, storageId: storageId || 'default',
+          }});
+          state = {
+            username: currentUser && currentUser.username, key: info.key, uploadId: info.uploadId,
+            partSize: info.partSize || FORUM_VIDEO_MP_PART_SIZE, name: file.name || 'video.mp4',
+            size: file.size, storageId: storageId || info.storageId || 'default', uploaded: [], createdAt: Date.now(),
+          };
+        }
+        state.title = title || state.title || '';
+        state.category = category || state.category || 'movie';
+        state.storageId = storageId || state.storageId || 'default';
+        forumVideoUploadState = state;
+        saveForumVideoState();
+        showForumVideoHint('正在查询视频已上传分片…', false);
+        const status = await api('/api/resource/multipart/status?key=' + encodeURIComponent(state.key) + '&uploadId=' + encodeURIComponent(state.uploadId) + '&storageId=' + encodeURIComponent(state.storageId));
+        const done = new Set(status.parts || []);
+        state.uploaded = Array.from(done);
+        saveForumVideoState();
+        const partSize = state.partSize || FORUM_VIDEO_MP_PART_SIZE;
+        const totalParts = Math.max(1, Math.ceil(file.size / partSize));
+        let doneBytes = forumVideoUploadedBytes(state);
+        showForumVideoHint('视频上传中 ' + Math.round(doneBytes / file.size * 100) + '% · ' + fmtBytes(doneBytes) + ' / ' + fmtBytes(file.size), false);
+        for (let i = 1; i <= totalParts; i++) {
+          if (done.has(i)) continue;
+          let ok = false, lastErr = null;
+          for (let attempt = 1; attempt <= 4; attempt++) {
+            try {
+              const part = await api('/api/resource/multipart/part-url', { method: 'POST', body: {
+                key: state.key, uploadId: state.uploadId, partNumber: i, storageId: state.storageId,
+              }});
+              const blob = file.slice((i - 1) * partSize, Math.min(i * partSize, file.size));
+              await uploadForumVideoPart(part.url, blob, function (loaded) {
+                const cur = doneBytes + Math.min(Number(loaded) || 0, blob.size);
+                showForumVideoHint('视频上传中 ' + Math.round(cur / file.size * 100) + '% · ' + fmtBytes(cur) + ' / ' + fmtBytes(file.size), false);
+              });
+              ok = true; break;
+            } catch (e) { lastErr = e; if (attempt < 4) await new Promise(r => setTimeout(r, 800 * attempt)); }
+          }
+          if (!ok) throw lastErr || new Error('视频分片上传失败');
+          done.add(i);
+          state.uploaded = Array.from(done);
+          saveForumVideoState();
+          doneBytes = forumVideoUploadedBytes(state);
+          showForumVideoHint('视频上传中 ' + Math.round(doneBytes / file.size * 100) + '% · ' + fmtBytes(doneBytes) + ' / ' + fmtBytes(file.size), false);
+        }
+        showForumVideoHint('正在合并视频…', false);
+        const finished = await api('/api/resource/multipart/complete', { method: 'POST', body: {
+          key: state.key, uploadId: state.uploadId, title: state.title, category: state.category, storageId: state.storageId,
+        }});
+        clearForumVideoState();
+        showForumVideoHint('', false);
+        return finished;
+      } catch (e) {
+        if (forumVideoUploadState) { saveForumVideoState(); updateForumVideoResumeHint(); }
+        throw e;
+      } finally { forumVideoUploading = false; }
+    }
+
     async function submitNewPost() {
       const title = document.getElementById('newPostTitle').value.trim();
       const content = document.getElementById('newPostContent').value.trim();
@@ -1945,6 +2081,11 @@
           const storageId = (document.getElementById('newPostSyncStorage') || {}).value || 'default';
           const category = (document.getElementById('newPostSyncCategory') || {}).value || 'movie';
           let directOk = false;
+          if (videoFile.size > FORUM_VIDEO_MP_THRESHOLD) {
+            const mp = await uploadForumVideoLarge(videoFile, title, category, storageId);
+            uploadedVideoResourceId = mp.resourceId;
+            directOk = true;
+          } else {
           try {
             const presignRes = await fetch('/api/resource/upload-url', {
               method: 'POST',
@@ -1981,6 +2122,7 @@
             uploadedVideoResourceId = uploadData.resourceId;
             directOk = true;
           }
+          }
           if (!directOk) throw new Error('视频上传失败');
         }
         const fd = new FormData();
@@ -2015,7 +2157,7 @@
           showToast(data.error || '发布失败', 'error');
         }
       } catch (e) {
-        showToast('网络错误', 'error');
+        showToast(e.message || '网络错误', 'error');
       } finally {
         btn.disabled = false;
         btn.textContent = '发布';
@@ -2039,6 +2181,28 @@
       }
     });
     document.getElementById('newPostSubmit').addEventListener('click', submitNewPost);
+    document.getElementById('newPostVideoFile').addEventListener('change', function () {
+      const file = this.files && this.files[0];
+      if (!file) return;
+      if (forumVideoUploadState) {
+        const same = forumVideoUploadState.name === file.name && Number(forumVideoUploadState.size) === Number(file.size);
+        if (same) showForumVideoHint('已匹配上次未完成的视频，点击“发布”继续上传。', true);
+        else showForumVideoHint('选择的视频与上次未完成上传不一致，请重新选择同一个视频，或放弃未完成上传。', true);
+      }
+    });
+    document.getElementById('forumVideoAbortBtn').addEventListener('click', async function () {
+      if (!forumVideoUploadState || forumVideoUploading) return;
+      const s = forumVideoUploadState;
+      try {
+        await api('/api/resource/multipart/abort', { method: 'POST', body: { key: s.key, uploadId: s.uploadId, storageId: s.storageId || 'default' } });
+      } catch (e) {}
+      clearForumVideoState();
+      showForumVideoHint('', false);
+      const fi = document.getElementById('newPostVideoFile');
+      if (fi) fi.value = '';
+      showToast('已放弃未完成上传', 'success');
+    });
+
     document.getElementById('newPostDraft').addEventListener('click', () => saveNewPostDraft(false));
     let draftSaveTimer = null;
     ['newPostTitle', 'newPostContent', 'newPostTags'].forEach(id => {
@@ -2176,6 +2340,7 @@
     // ============================================================
     (async function init() {
       await renderUserArea();
+      restoreForumVideoUploadState();
       await loadCategories();
       await loadMyFavorites();
       await loadPosts();
