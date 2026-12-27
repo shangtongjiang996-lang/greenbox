@@ -889,20 +889,24 @@ function registerSocialRoutes(app, deps) {
     const s = await auth(req);
     if (!s) return res.status(401).json({ error: '请先登录' });
     const convos = await getConvos(s.username);
+    const myFriends = await getFriends(s.username);
     const out = [];
     for (const c of convos) {
       if (c.type === 'group') {
-        out.push({ ...c, peerName: c.name || '群聊', peerAvatar: false, peerRole: 'group', online: true });
+        out.push({ ...c, peerName: c.name || '群聊', peerAvatar: false, peerRole: 'group', online: true, isTemporary: false });
         continue;
       }
       const prof = await publicProfile(c.peer);
       const st = await getUserSettings(c.peer);
+      const isFriend = myFriends.some(f => f.username === c.peer && !f.blocked);
       out.push({
         ...c,
         peerName: prof.displayName,
         peerAvatar: prof.hasAvatar,
         peerRole: prof.role,
         online: st.showOnline ? await isOnline(c.peer) : false,
+        isFriend: isFriend,
+        isTemporary: !isFriend,
       });
     }
     out.sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || ((b.lastTime || 0) - (a.lastTime || 0)));

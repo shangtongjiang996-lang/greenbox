@@ -253,6 +253,16 @@
     font-weight: 700;
     flex-shrink: 0;
   }
+  .dm-convo-name .tag-temp {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: #e0f2fe;
+    color: #075985;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  [data-theme="dark"] .dm-convo-name .tag-temp { background: #0c4a6e; color: #bae6fd; }
   .dm-convo-preview {
     font-size: 12.5px;
     color: var(--muted);
@@ -1778,6 +1788,10 @@
     try {
       convos = await api('/api/social/dm/convos');
     } catch (e) { convos = []; }
+    if (currentConvo) {
+      const fresh = convos.find(c => c.id === currentConvo.id);
+      if (fresh) { currentConvo = fresh; updateChatHeader(); }
+    }
     if (!silent) renderList();
   }
 
@@ -1858,7 +1872,7 @@
           <div class="dm-convo-body">
             <div class="dm-convo-name">
               <span style="overflow:hidden;text-overflow:ellipsis;">${esc(c.peerName || c.name || c.peer)}</span>
-              ${c.type === 'group' ? '<span class="tag-admin">群聊</span>' : (c.peerRole === 'admin' ? '<span class="tag-admin">管理员</span>' : '')}
+              ${c.type === 'group' ? '<span class="tag-admin">群聊</span>' : ''}${c.type !== 'group' && c.isTemporary ? '<span class="tag-temp">临时会话</span>' : ''}${c.type !== 'group' && c.peerRole === 'admin' ? '<span class="tag-admin">管理员</span>' : ''}
             </div>
             <div class="dm-convo-preview">${esc(c.lastMsg || '（暂无消息）')}</div>
           </div>
@@ -2089,7 +2103,7 @@
     if (!conv) {
       conv = {
         id: convIdOf(me.username, peer), peer, peerName: peer, peerAvatar: false,
-        lastMsg: '', lastTime: 0, unread: 0, pinned: false, muted: false, online: false,
+        lastMsg: '', lastTime: 0, unread: 0, pinned: false, muted: false, online: false, isTemporary: true,
       };
     }
     currentConvo = conv;
@@ -2215,11 +2229,12 @@
       : (c.peer === 'admin' ? '管' : initial);
     document.getElementById('dmChatName').textContent = c.peerName || c.peer;
     const subEl = document.getElementById('dmChatSub');
+    const tempPrefix = c.isTemporary ? '临时会话 · ' : '';
     if (c.online) {
-      subEl.textContent = '在线';
+      subEl.textContent = tempPrefix + '在线';
       subEl.className = 'sub online';
     } else {
-      subEl.textContent = '离线';
+      subEl.textContent = tempPrefix + '离线';
       subEl.className = 'sub';
     }
     document.getElementById('dmPinBtn').classList.toggle('active', !!c.pinned);
@@ -2942,14 +2957,15 @@
         <button class="dm-btn dm-btn-cancel" data-action="delete" style="text-align:left;color:#dc2626;">删除会话</button>
       `;
     } else {
+      const isTemp = currentConvo.isTemporary === true;
       body.innerHTML = `
         <button class="dm-btn dm-btn-cancel" data-action="pin" style="text-align:left;">${currentConvo.pinned ? '取消置顶' : '置顶会话'}</button>
         <button class="dm-btn dm-btn-cancel" data-action="mute" style="text-align:left;">${currentConvo.muted ? '取消免打扰' : '免打扰'}</button>
         <button class="dm-btn dm-btn-cancel" data-action="profile" style="text-align:left;">查看对方主页</button>
-        <button class="dm-btn dm-btn-cancel" data-action="remark" style="text-align:left;">设置备注</button>
+        ${isTemp ? '<button class="dm-btn dm-btn-cancel" data-action="add-friend" style="text-align:left;color:var(--primary);">加为好友</button>' : '<button class="dm-btn dm-btn-cancel" data-action="remark" style="text-align:left;">设置备注</button>'}
         <button class="dm-btn dm-btn-cancel" data-action="block" style="text-align:left;color:#dc2626;">拉黑对方</button>
         <button class="dm-btn dm-btn-cancel" data-action="delete" style="text-align:left;color:#dc2626;">删除会话</button>
-        <button class="dm-btn dm-btn-cancel" data-action="unfriend" style="text-align:left;color:#dc2626;">解除好友关系</button>
+        ${isTemp ? '' : '<button class="dm-btn dm-btn-cancel" data-action="unfriend" style="text-align:left;color:#dc2626;">解除好友关系</button>'}
       `;
     }
     body.querySelectorAll('[data-action]').forEach(b => {
@@ -2961,6 +2977,12 @@
         if (act === 'members') return openGroupInfo();
         if (act === 'profile') {
           location.href = '/user.html?u=' + encodeURIComponent(currentConvo.peer);
+          return;
+        }
+        if (act === 'add-friend') {
+          openAddFriendModal();
+          const ai = document.getElementById('addFriendUsername');
+          if (ai) { ai.value = currentConvo.peer; ai.dispatchEvent(new Event('input', { bubbles: true })); }
           return;
         }
         if (act === 'remark') return promptRemark();
