@@ -10537,7 +10537,8 @@
     <div><h2>资源分区</h2><p>按内容类型浏览，切换分区不会丢失搜索条件。</p></div>
   </div>
 
-  <div style="display:flex;justify-content:flex-end;margin:8px 0;"><button id="openTrashBtn" class="btn-upload" type="button">资源回收站</button></div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:8px 0;"><button id="bulkManageBtn" class="btn-upload" type="button" style="display:none;">批量管理</button><button id="openTrashBtn" class="btn-upload" type="button">资源回收站</button></div>
+  <div id="resBulkBar" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--card-bg);font-size:.8rem;"><span>已选择 <b id="resBulkCount">0</b> 项</span><button id="resBulkDelete" class="btn-upload" type="button" style="background:#dc2626;">批量移入回收站</button><button id="resBulkClear" class="btn-upload" type="button" style="background:#6b7280;">取消选择</button></div>
 
   <div class="res-card" id="uploadPanel" style="display: none;">
     <h3 style="margin-bottom: 15px; font-size: 16px;">上传新资源</h3>
@@ -10665,6 +10666,8 @@
     pip: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="6" height="4" rx="1"/></svg>'
   };
   let selectedFile = null;
+  let bulkManageMode = false;
+  let bulkSelected = new Set();
   let currentCategory = 'movie';
   let currentUser = null;
   let storageAccounts = [];
@@ -10721,6 +10724,7 @@
       if (user.valid) {
         currentUser = user;
         document.getElementById('uploadPanel').style.display = 'block';
+        const bulkBtn = document.getElementById('bulkManageBtn'); if (bulkBtn) bulkBtn.style.display = 'inline-block';
         const pn = document.getElementById('profile-nav');
         if (pn) pn.style.display = 'list-item';
         
@@ -11243,6 +11247,7 @@
     modal.addEventListener('click', function(e){ if(e.target === modal) close(); });
     document.getElementById('resourceTrashClose').addEventListener('click', close);
     var body = document.getElementById('resourceTrashBody');
+    var trashNote = document.createElement('div'); trashNote.style.cssText = 'color:var(--muted);font-size:.78rem;margin-bottom:10px;line-height:1.6;'; trashNote.textContent = '回收站中的资源保留 30 天，到期后会自动彻底删除并释放存储空间，请及时恢复。'; body.parentNode.insertBefore(trashNote, body);
     try {
       var data = await api('/api/resource/trash/list');
       var items = data.items || [];
@@ -11254,6 +11259,54 @@
       body.querySelectorAll('[data-trash-purge]').forEach(function(btn){ btn.addEventListener('click', async function(){ if(!(await gbConfirm('彻底删除后会同步删除 B2 文件且无法恢复，确定继续？', {title:'彻底删除资源', danger:true, okText:'彻底删除'}))) return; try { await api('/api/resource/trash/' + encodeURIComponent(btn.dataset.trashPurge), {method:'DELETE'}); showResToast('已彻底删除并同步清理 B2'); close(); loadResources(currentCategory); loadQuota(); } catch(e){ showResToast(e.message || '彻底删除失败'); } }); });
     } catch(e) { body.textContent = '加载失败：' + (e.message || '未知错误'); }
   };
+  function updateBulkBar() {
+    var bar = document.getElementById('resBulkBar');
+    var count = document.getElementById('resBulkCount');
+    var del = document.getElementById('resBulkDelete');
+    var manage = document.getElementById('bulkManageBtn');
+    if (!bar) return;
+    if (count) count.textContent = String(bulkSelected.size);
+    if (del) del.disabled = bulkSelected.size === 0;
+    bar.style.display = bulkManageMode ? 'flex' : 'none';
+    if (manage) manage.textContent = bulkManageMode ? '退出批量管理' : '批量管理';
+  }
+  var bulkManageBtn = document.getElementById('bulkManageBtn');
+  if (bulkManageBtn) bulkManageBtn.addEventListener('click', function () {
+    bulkManageMode = !bulkManageMode;
+    if (!bulkManageMode) bulkSelected.clear();
+    loadResources(currentCategory);
+  });
+  var bulkList = document.getElementById('resList');
+  if (bulkList) bulkList.addEventListener('change', function (e) {
+    var cb = e.target.closest('input[data-bulk-id]');
+    if (!cb) return;
+    var id = cb.getAttribute('data-bulk-id');
+    if (cb.checked) bulkSelected.add(id); else bulkSelected.delete(id);
+    updateBulkBar();
+  });
+  var bulkDeleteBtn = document.getElementById('resBulkDelete');
+  if (bulkDeleteBtn) bulkDeleteBtn.addEventListener('click', async function () {
+    if (!bulkSelected.size || bulkDeleteBtn.disabled) return;
+    if (!(await gbConfirm('确定将已选 ' + bulkSelected.size + ' 个资源移入回收站吗？可在回收站恢复。', { title: '批量移入回收站', danger: true, okText: '移入回收站' }))) return;
+    bulkDeleteBtn.disabled = true;
+    var ok = 0, failed = 0;
+    for (var id of Array.from(bulkSelected)) {
+      try { await api('/api/resource/' + encodeURIComponent(id), { method: 'DELETE' }); ok++; } catch (e) { failed++; }
+    }
+    bulkSelected.clear();
+    bulkManageMode = false;
+    showResToast('已移入回收站 ' + ok + ' 项' + (failed ? '，失败 ' + failed + ' 项' : ''));
+    loadResources(currentCategory);
+    loadQuota();
+    updateBulkBar();
+  });
+  var bulkClearBtn = document.getElementById('resBulkClear');
+  if (bulkClearBtn) bulkClearBtn.addEventListener('click', function () {
+    bulkSelected.clear();
+    document.querySelectorAll('input[data-bulk-id]').forEach(function (cb) { cb.checked = false; });
+    updateBulkBar();
+  });
+
   var openTrashBtn = document.getElementById('openTrashBtn');
   if (openTrashBtn) openTrashBtn.addEventListener('click', window.openResourceTrash);
 
@@ -11432,6 +11485,7 @@
 
     return `
       <div class="res-item">
+        ${bulkManageMode && canDelete ? `<label style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--bg-alt);font-size:.8rem;cursor:pointer;"><input type="checkbox" data-bulk-id="${rid}" ${bulkSelected.has(item.id) ? 'checked' : ''}> 选择此项</label>` : ''}
         ${canDelete ? `<button class="del-btn" onclick="deleteResource('${rid}')">删除</button>` : ''}
         ${previewHtml}
         <div class="res-info">
@@ -11527,6 +11581,8 @@
       listEl.innerHTML = '<p style="text-align:center;width:100%;color:var(--muted);">加载中...</p>';
       moreWrap.style.display = 'none';
       resItemMap.clear();
+      bulkSelected.clear();
+      updateBulkBar();
     } else {
       document.getElementById('resMoreBtn').disabled = true;
       document.getElementById('resMoreBtn').textContent = '加载中...';
@@ -11562,6 +11618,7 @@
       document.getElementById('resMoreBtn').disabled = false;
       document.getElementById('resMoreBtn').textContent = '加载更多';
       initPlayers();
+      updateBulkBar();
     } catch (e) {
       if (requestId !== resRequestId) return;
       if (!append) listEl.innerHTML = '<p style="text-align:center;width:100%;color:#ef4444;">加载失败</p>';

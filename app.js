@@ -3830,9 +3830,42 @@ app.delete('/api/resource/:id', async (req, res) => {
   res.json({ success: true, recoverable: true });
 });
 
+const RESOURCE_TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+async function cleanupExpiredResourceTrash() {
+  let trash = await kvGet('resource_trash') || [];
+  if (!Array.isArray(trash)) return 0;
+  const now = Date.now();
+  const kept = [];
+  let purged = 0;
+  for (const record of trash) {
+    if (!record) continue;
+    const deletedAt = Number(record.deletedAt) || 0;
+    if (!deletedAt || now - deletedAt <= RESOURCE_TRASH_TTL_MS) { kept.push(record); continue; }
+    try {
+      if (record.type === 'file' && record.objectKey && record.objectKey !== 'external') {
+        const storage = await getStorageForRecord(record);
+        await storage.client.send(new DeleteObjectCommand({ Bucket: storage.account.bucket, Key: record.objectKey }));
+        if (record.uploader && record.uploader !== 'admin' && Number(record.fileSize) > 0) {
+          const quotaKey = 'upload_quota:' + record.uploader;
+          const used = parseInt(await kvGet(quotaKey) || '0', 10);
+          await kvPut(quotaKey, Math.max(0, used - Number(record.fileSize)));
+        }
+      }
+      purged++;
+    } catch (e) {
+      console.error('自动清理资源回收站失败:', record.id, e && e.message);
+      kept.push(record);
+    }
+  }
+  if (purged > 0) await kvPut('resource_trash', kept.slice(0, 500));
+  return purged;
+}
+
 app.get('/api/resource/trash/list', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
+  try { await cleanupExpiredResourceTrash(); } catch (e) { console.error('回收站过期清理失败:', e && e.message); }
   const list = await kvGet('resource_trash') || [];
   const items = (Array.isArray(list) ? list : []).filter(x => x && (session.role === 'admin' || x.uploader === session.username)).map(x => ({
     id: x.id, title: x.title || '', type: x.type || '', ext: x.ext || '', kind: x.kind || '',
@@ -11613,6 +11646,8 @@ const PORT = process.env.PORT || 3000;
 setTimeout(function () { migrateLegacyAvatars(); }, 5000);
 setTimeout(function () { migrateForumMedia(); }, 6500);
 setTimeout(function () { migrateForumImageOptimization(); }, 8500);
+setTimeout(function () { cleanupExpiredResourceTrash().catch(function (e) { console.error('启动清理资源回收站失败:', e && e.message); }); }, 12000);
+setInterval(function () { cleanupExpiredResourceTrash().catch(function (e) { console.error('定时清理资源回收站失败:', e && e.message); }); }, 6 * 60 * 60 * 1000);
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: '请求体过大' });
