@@ -51,13 +51,25 @@
   </div>
 </nav>
 
+<style>
+  .search-tools { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0.5rem 0 0.9rem; }
+  .search-recent { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 0.78rem; color: var(--muted); }
+  .search-chip { border: 1px solid var(--border); background: var(--card-bg); color: var(--text); border-radius: 999px; padding: 4px 9px; font: inherit; cursor: pointer; }
+  .search-sort { border: 1px solid var(--border); background: var(--card-bg); color: var(--text); border-radius: 9px; padding: 6px 9px; font: inherit; font-size: 0.78rem; }
+  .search-summary { color: var(--muted); font-size: 0.78rem; margin-bottom: 0.6rem; min-height: 1.2em; }
+  .search-result mark { background: #fef08a; color: #713f12; border-radius: 3px; padding: 0 2px; }
+  .search-clear { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 0.78rem; padding: 0.4rem 0.55rem; display: none; cursor: pointer; }
+  .search-clear:hover { color: var(--text); }
+</style>
+
 <main class="search-wrap">
   <div class="search-head">
     <h1>全站搜索</h1>
-    <p>搜索工具、论坛帖子、资源和更新日志。</p>
+    <p>搜索工具、论坛帖子、资源、用户和更新日志，支持相关度排序与关键词高亮。</p>
   </div>
   <div class="search-box">
-    <input id="searchInput" type="search" placeholder="输入关键词..." autocomplete="off" maxlength="80">
+    <input id="searchInput" type="search" placeholder="输入关键词，例如：图片、JSON、Python..." autocomplete="off" maxlength="80">
+    <button id="searchClear" class="search-clear" type="button" title="清空搜索">清空</button>
     <button id="searchBtn" type="button">搜索</button>
   </div>
   <div class="search-filters" id="searchFilters">
@@ -65,67 +77,140 @@
     <button class="search-filter" data-type="tool">工具</button>
     <button class="search-filter" data-type="forum">论坛</button>
     <button class="search-filter" data-type="resource">资源</button>
+    <button class="search-filter" data-type="user">用户</button>
     <button class="search-filter" data-type="changelog">更新日志</button>
   </div>
+  <div class="search-tools">
+    <div class="search-recent" id="searchRecent"></div>
+    <select class="search-sort" id="searchSort" aria-label="排序方式">
+      <option value="relevance">相关度优先</option>
+      <option value="new">最新发布优先</option>
+    </select>
+  </div>
+  <div class="search-summary" id="searchSummary"></div>
   <div id="searchResults"><div class="search-empty">输入关键词开始搜索</div></div>
 </main>
 
+
 <script src="/script.js"></script>
 <script>
-(function(){
+(function () {
   const input = document.getElementById('searchInput');
   const btn = document.getElementById('searchBtn');
+  const clearBtn = document.getElementById('searchClear');
   const box = document.getElementById('searchResults');
   const filters = document.getElementById('searchFilters');
+  const summary = document.getElementById('searchSummary');
+  const recentBox = document.getElementById('searchRecent');
+  const sortEl = document.getElementById('searchSort');
+  const RECENT_KEY = 'gb_search_recent_v1';
+  const LABELS = { all: '全部', tool: '工具', forum: '论坛', resource: '资源', user: '用户', changelog: '更新日志' };
   let currentType = 'all';
   let allResults = [];
   let timer = null;
+  let sortMode = 'relevance';
 
   function escapeHtml(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+  }
+  function highlight(text, q) {
+    const safe = escapeHtml(text || '');
+    if (!q) return safe;
+    const hq = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!hq) return safe;
+    try { return safe.replace(new RegExp('(' + hq + ')', 'gi'), '<mark>$1</mark>'); } catch (e) { return safe; }
+  }
+  function readRecent() {
+    try { const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(list) ? list.filter(function (x) { return typeof x === 'string' && x.trim(); }).slice(0, 8) : []; } catch (e) { return []; }
+  }
+  function addRecent(q) {
+    try {
+      const list = readRecent().filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); });
+      list.unshift(q);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 8)));
+    } catch (e) {}
+  }
+  function renderRecent() {
+    const list = readRecent();
+    if (!list.length) { recentBox.innerHTML = ''; recentBox.style.display = 'none'; return; }
+    recentBox.style.display = 'flex';
+    recentBox.innerHTML = '<span style="color:var(--muted);">最近搜索</span>' + list.map(function (q) {
+      return '<button type="button" class="search-chip" data-recent-query="' + escapeHtml(q) + '">' + escapeHtml(q) + '</button>';
+    }).join('') + '<button type="button" class="search-chip" id="searchRecentClear" style="color:var(--muted);">清除</button>';
+    recentBox.querySelectorAll('[data-recent-query]').forEach(function (b) {
+      b.addEventListener('click', function () { input.value = b.getAttribute('data-recent-query'); clearBtn.style.display = 'inline-block'; search(); });
+    });
+    const clearAll = document.getElementById('searchRecentClear');
+    if (clearAll) clearAll.addEventListener('click', function () { try { localStorage.removeItem(RECENT_KEY); } catch (e) {} renderRecent(); });
+  }
+  function updateFilters() {
+    const counts = { all: allResults.length, tool: 0, forum: 0, resource: 0, user: 0, changelog: 0 };
+    allResults.forEach(function (x) { if (counts[x.type] !== undefined) counts[x.type]++; });
+    filters.querySelectorAll('[data-type]').forEach(function (b) {
+      const t = b.getAttribute('data-type');
+      b.textContent = LABELS[t] + (allResults.length ? ' ' + counts[t] : '');
+    });
   }
   function render() {
-    const list = currentType === 'all' ? allResults : allResults.filter(x => x.type === currentType);
-    if (!list.length) {
-      box.innerHTML = '<div class="search-empty">' + (input.value.trim() ? '没有找到匹配结果' : '输入关键词开始搜索') + '</div>';
-      return;
-    }
-    box.innerHTML = list.map(x => '<a class="search-result" href="' + escapeHtml(x.url) + '">'
-      + '<span class="type">' + escapeHtml(x.label) + '</span><h3>' + escapeHtml(x.title) + '</h3>'
-      + (x.description ? '<p>' + escapeHtml(x.description) + '</p>' : '') + '</a>').join('');
+    const q = input.value.trim();
+    clearBtn.style.display = q ? 'inline-block' : 'none';
+    updateFilters();
+    if (!q) { box.innerHTML = '<div class="search-empty">输入关键词开始搜索</div>'; summary.textContent = ''; return; }
+    let list = currentType === 'all' ? allResults.slice() : allResults.filter(function (x) { return x.type === currentType; });
+    if (sortMode === 'new') list.sort(function (a, b) { return (Number(b.sortAt) || 0) - (Number(a.sortAt) || 0) || (Number(b.score) || 0) - (Number(a.score) || 0); });
+    summary.textContent = '找到 ' + list.length + ' 条结果' + (currentType === 'all' ? '' : '（' + LABELS[currentType] + '）');
+    if (!list.length) { box.innerHTML = '<div class="search-empty">没有找到匹配结果，试试更短的关键词。</div>'; return; }
+    box.innerHTML = list.map(function (x) {
+      const label = x.label || LABELS[x.type] || '结果';
+      return '<a class="search-result" href="' + escapeHtml(x.url || '/tools.html') + '">'
+        + '<span class="type">' + escapeHtml(label) + '</span><h3>' + highlight(x.title, q) + '</h3>'
+        + (x.description ? '<p>' + highlight(x.description, q) + '</p>' : '') + '</a>';
+    }).join('');
   }
-  async function search() {
+  async function search(remember) {
     const q = input.value.trim();
     if (!q) { allResults = []; render(); return; }
     box.innerHTML = '<div class="search-empty">搜索中...</div>';
+    summary.textContent = '';
     try {
-      const res = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const headers = {};
+      const token = localStorage.getItem('greenbox_token');
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch('/api/search?q=' + encodeURIComponent(q), { headers: headers });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       allResults = Array.isArray(data.results) ? data.results : [];
+      if (remember) { addRecent(q); renderRecent(); }
       render();
+      try { history.replaceState(null, '', location.pathname + '?q=' + encodeURIComponent(q)); } catch (e) {}
     } catch (e) {
       box.innerHTML = '<div class="search-empty">搜索失败，请稍后再试</div>';
     }
   }
-  btn.addEventListener('click', search);
+  btn.addEventListener('click', function () { clearTimeout(timer); search(true); });
+  clearBtn.addEventListener('click', function () { input.value = ''; allResults = []; input.focus(); try { history.replaceState(null, '', location.pathname); } catch (e) {} render(); });
   input.addEventListener('input', function () {
+    clearBtn.style.display = input.value.trim() ? 'inline-block' : 'none';
     clearTimeout(timer);
-    timer = setTimeout(search, 280);
+    timer = setTimeout(function () { search(false); }, 300);
   });
   input.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); search(); }
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); search(true); }
   });
   filters.addEventListener('click', function (e) {
     const b = e.target.closest('[data-type]');
     if (!b) return;
-    currentType = b.dataset.type;
-    filters.querySelectorAll('.search-filter').forEach(x => x.classList.toggle('active', x === b));
+    currentType = b.getAttribute('data-type');
+    filters.querySelectorAll('.search-filter').forEach(function (x) { x.classList.toggle('active', x === b); });
     render();
   });
+  sortEl.addEventListener('change', function () { sortMode = sortEl.value; render(); });
+  renderRecent();
   const initial = new URLSearchParams(location.search).get('q') || '';
-  if (initial) { input.value = initial; search(); }
+  if (initial) { input.value = initial; search(true); } else { render(); }
 })();
 </script>
+
 <script src="/ui-enhance.js"></script>
 </body>
 </html>

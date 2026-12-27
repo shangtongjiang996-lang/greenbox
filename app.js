@@ -2269,64 +2269,95 @@ app.get('/api/health', async (req, res) => {
 // 全站搜索：工具、论坛、资源、更新日志
 app.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 80);
-  if (q.length < 1) return res.json({ query: q, results: [] });
+  if (q.length < 1) return res.json({ query: q, results: [], total: 0 });
   const needle = q.toLowerCase();
   const results = [];
-  const hit = (value) => String(value || '').toLowerCase().includes(needle);
-  const snippet = (value) => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const norm = (value) => String(value || '').toLowerCase();
+  const scoreField = (value) => {
+    const s = norm(value);
+    if (!s || !s.includes(needle)) return 0;
+    if (s === needle) return 100;
+    if (s.startsWith(needle)) return 72;
+    return 46;
+  };
+  const sc = (value, weight) => scoreField(value) * (weight || 1);
+  const snippet = (value) => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const unix = (value) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? n : (Date.parse(String(value || '')) || 0); };
 
   try {
     const site = (await kvGet('site_data')) || { tools: [], changelogs: [] };
     for (const tool of (site.tools || [])) {
-      if (results.length >= 30) break;
-      if (hit(tool.name) || hit(tool.description) || hit(tool.category)) {
+      const score = Math.max(sc(tool.name, 1.3), sc(tool.description, 0.85), sc(tool.category, 0.75), sc((tool.tags || []).join(' '), 0.8));
+      if (score > 0) {
         results.push({
           type: 'tool', label: '工具', title: tool.name || '未命名工具',
-          description: snippet(tool.description), url: tool.url || '/tools.html',
+          description: snippet(tool.description) || '工具箱中的公开工具',
+          url: tool.url || '/tools.html', score: score,
+          sortAt: unix(tool.updatedAt || tool.createdAt),
         });
       }
     }
     for (const log of (site.changelogs || [])) {
-      if (results.length >= 30) break;
-      if (hit(log.version) || hit(log.date) || (log.changes || []).some(hit)) {
+      const changes = (log.changes || []).join(' · ');
+      const score = Math.max(sc(log.version, 1.2), sc(changes, 1), sc(log.date, 0.4));
+      if (score > 0) {
         results.push({
           type: 'changelog', label: '更新日志', title: log.version || log.date || '更新日志',
-          description: snippet((log.changes || []).join(' · ')), url: '/changelog.html',
+          description: snippet(changes), url: '/changelog.html', score: score,
+          sortAt: unix(log.date),
         });
       }
     }
     const forum = await getForumIndex();
     for (const post of forum) {
-      if (results.length >= 30) break;
-      if (hit(post.title) || hit(post.excerpt) || hit(post.author)) {
+      const score = Math.max(sc(post.title, 1.35), sc(post.excerpt, 1), sc((post.tags || []).join(' '), 0.8), sc(post.authorDisplay, 0.7), sc(post.author, 0.7), sc(post.category, 0.5));
+      if (score > 0) {
         results.push({
           type: 'forum', label: '论坛', title: post.title || '论坛帖子',
-          description: snippet(post.excerpt), url: '/forum.html?post=' + encodeURIComponent(post.id),
+          description: snippet(post.excerpt || post.content), score: score, sortAt: unix(post.createdAt),
+          url: '/forum.html?post=' + encodeURIComponent(post.id),
         });
       }
     }
     const resourceKeys = await kvList({ prefix: 'resource_index:' });
     for (const key of (resourceKeys.keys || [])) {
       const ids = (await kvGet(key.name)) || [];
-      for (const id of ids.slice(0, 100)) {
-        if (results.length >= 30) break;
+      for (const id of ids.slice(0, 150)) {
         const record = await kvGet(`resource:${id}`);
         if (!record) continue;
-        if (hit(record.title) || hit(record.description) || hit(record.uploader)) {
+        const score = Math.max(sc(record.title, 1.35), sc(record.description, 0.9), sc(record.fileName, 0.9), sc(record.category, 0.6), sc(record.uploader, 0.5));
+        if (score > 0) {
           results.push({
             type: 'resource', label: '资源', title: record.title || '未命名资源',
-            description: snippet(record.description), url: '/resource.html?id=' + encodeURIComponent(id),
+            description: snippet(record.description) || [record.category, record.uploader].filter(Boolean).join(' · '),
+            url: '/resource.html?id=' + encodeURIComponent(id), score: score, sortAt: unix(record.createdAt),
           });
         }
+      }
+    }
+    const users = (await kvGet('users')) || {};
+    for (const username of Object.keys(users).slice(0, 500)) {
+      const profile = (await kvGet(`user_profile:${username}`)) || {};
+      const displayName = profile.displayName || username;
+      const score = Math.max(sc(username, 1.25), sc(displayName, 1.25), sc(profile.bio, 0.8));
+      if (score > 0) {
+        results.push({
+          type: 'user', label: '用户', title: displayName,
+          description: '@' + username + (profile.bio ? ' · ' + snippet(profile.bio) : ''),
+          url: '/user.html?u=' + encodeURIComponent(username), score: score,
+          sortAt: unix(users[username].createdAt),
+        });
       }
     }
   } catch (e) {
     console.error('/api/search error:', e.message);
   }
-  res.json({ query: q, results });
+  results.sort((a, b) => (b.score - a.score) || ((b.sortAt || 0) - (a.sortAt || 0)) || String(a.title).localeCompare(String(b.title)));
+  const total = results.length;
+  res.json({ query: q, results: results.slice(0, 80), total });
 });
 
-// 运行状态：本站自建全天候监控。数据写入 Redis，页面不再依赖夜间停机的 Worker。
+
 const UPTIME_TARGET = process.env.UPTIME_TARGET_URL || 'https://greenboxhweb.com/api/health';
 const UPTIME_INTERVAL_MS = 5 * 60 * 1000;
 const UPTIME_MAX_PER_DAY = 288;
