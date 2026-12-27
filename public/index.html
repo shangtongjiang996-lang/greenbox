@@ -10042,7 +10042,7 @@
     var row = input && input.closest('.dm-input-row');
     if (!input || !row) return;
     var style = document.createElement('style');
-    style.textContent = '.dm-mention{color:var(--primary-dark,#0f766e);font-weight:800;background:rgba(22,163,74,.08);border-radius:4px;padding:0 2px}#dmMentionMenu{position:absolute;bottom:100%;left:38px;z-index:60;display:none;max-height:230px;overflow:auto;min-width:170px;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--card,#fff);color:var(--text);box-shadow:0 12px 34px rgba(0,0,0,.18)}#dmMentionMenu button{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 10px;border-radius:8px;font:inherit;font-size:.85rem;cursor:pointer}#dmMentionMenu button:hover{background:var(--bg-alt)}';
+    style.textContent = '.dm-mention{color:var(--primary-dark,#0f766e);font-weight:800;background:rgba(22,163,74,.08);border-radius:4px;padding:0 2px}.dm-msg-row.dm-mention-focus .dm-bubble{box-shadow:0 0 0 3px rgba(22,163,74,.55)}#dmMentionMenu{position:absolute;bottom:100%;left:38px;z-index:60;display:none;max-height:230px;overflow:auto;min-width:170px;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--card,#fff);color:var(--text);box-shadow:0 12px 34px rgba(0,0,0,.18)}#dmMentionMenu button{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 10px;border-radius:8px;font:inherit;font-size:.85rem;cursor:pointer}#dmMentionMenu button:hover{background:var(--bg-alt)}';
     document.head.appendChild(style);
     var menu = document.createElement('div'); menu.id = 'dmMentionMenu'; row.style.position = 'relative'; row.appendChild(menu);
     var tokenStart = -1;
@@ -10083,11 +10083,22 @@
     input.addEventListener('blur', function(){ setTimeout(close, 160); });
   })();
 
+  function focusMentionMessage(msgId) {
+    if (!msgId) return;
+    const rows = Array.from(document.querySelectorAll('.dm-msg-row'));
+    const row = rows.find(function (r) { return r.getAttribute('data-mid') === msgId; });
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.add('dm-mention-focus');
+    setTimeout(function () { row.classList.remove('dm-mention-focus'); }, 2600);
+  }
+
   (async function boot() {
     await init();
     const params = new URLSearchParams(location.search);
     const peerParam = params.get('c') || params.get('peer');
     const groupParam = params.get('group');
+    const msgParam = params.get('msg');
     const shareResource = params.get('shareResource');
     if (shareResource) {
       const shareTitle = params.get('shareTitle') || '资源分享';
@@ -10097,8 +10108,9 @@
       setTimeout(function () { showToast('选择一个会话，资源卡片已准备好', 'info'); }, 550);
     }
     if (groupParam) {
-      setTimeout(() => {
-        openGroupConvo(groupParam);
+      setTimeout(async () => {
+        await openGroupConvo(groupParam);
+        if (msgParam) setTimeout(() => focusMentionMessage(msgParam), 250);
         history.replaceState(null, '', location.pathname);
       }, 400);
     } else if (peerParam) {

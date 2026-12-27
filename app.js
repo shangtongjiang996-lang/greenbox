@@ -11370,7 +11370,7 @@ app.get('/api/ai/video/:id', async (req, res) => {
   }
 });
 
-const socialApi = registerSocialRoutes(app, { checkAdmin, getSession, io });
+const socialApi = registerSocialRoutes(app, { checkAdmin, getSession, io, notifyMention: pushSystemNotification });
 
 // ===== 将 AI 生成作品分享到论坛 / 私聊 =====
 async function fetchAiShareMedia(url) {

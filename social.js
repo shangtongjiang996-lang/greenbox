@@ -2,7 +2,8 @@
  * social.js — 私聊 / 好友 / 用户主页 / 论坛收藏转发
  * 由 app.js 挂载
  */
-const { kvGet, kvPut, kvDelete, kvScan } = require('./redis');
+const { kvGet, kvPut, kvDelete, kvScan, kvIncr } = require('./redis');
+let mentionNotifier = null;
 const { checkModeration } = require('./moderation');
 
 // 私信附件限制
@@ -351,6 +352,18 @@ async function removeGroupConvo(username, groupId) {
   await saveConvos(username, convos.filter(c => c.id !== groupId));
 }
 
+function extractGroupMentionNames(content, from, group) {
+  const names = [];
+  const re = /@([a-zA-Z0-9_\u4e00-\u9fa5-]{3,20})/g;
+  let m;
+  while ((m = re.exec(String(content || '')))) {
+    const name = m[1];
+    if (name !== from && Array.isArray(group.members) && group.members.includes(name) && !names.includes(name)) names.push(name);
+    if (names.length >= 5) break;
+  }
+  return names;
+}
+
 async function deliverGroupMessage(from, groupId, content, replyTo, io, attachment, resourceId) {
   const group = await getDmGroup(groupId);
   if (!group) return { error: '群聊不存在', code: 404 };
@@ -394,12 +407,26 @@ async function deliverGroupMessage(from, groupId, content, replyTo, io, attachme
     }
     if (io) emitToUser(io, member, 'dm:message', msg);
   }
+  if (mentionNotifier) {
+    const mentioned = extractGroupMentionNames(msg.content, from, group);
+    for (const name of mentioned) {
+      try {
+        const coolKey = 'group_mention_cd:' + groupId + ':' + from + ':' + name;
+        const seen = await kvIncr(coolKey, 60);
+        if (seen > 1) continue;
+        const preview = String(msg.content || '').replace(/\s+/g, ' ').slice(0, 180);
+        const link = '/messages.html?group=' + encodeURIComponent(groupId) + '&msg=' + encodeURIComponent(msg.id);
+        await mentionNotifier(name, '群聊有人提到了你', group.name + ' 中，' + from + ' 提到了你：' + preview, 'info', 'social', link);
+      } catch (e) {}
+    }
+  }
   return { message: msg };
 }
 // ============================================================
 //  REST 路由
 // ============================================================
 function registerSocialRoutes(app, deps) {
+  mentionNotifier = deps && typeof deps.notifyMention === 'function' ? deps.notifyMention : null;
   const { getSession, io } = deps;
   const auth = async (req) => getSession(await getBearerToken(req));
 
