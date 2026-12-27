@@ -271,6 +271,7 @@
       renderQuietPrefs();
       var digestFreqEl = document.getElementById('ntDigestFreq');
       if (digestFreqEl) digestFreqEl.value = prefs.digestFrequency === 'weekly' ? 'weekly' : 'daily';
+      loadDigest();
     } catch (e) {
       prefsStatusEl.textContent = '偏好加载失败：' + e.message;
     }
