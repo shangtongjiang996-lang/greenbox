@@ -382,14 +382,15 @@
       overlay.style.cssText = 'position:fixed;inset:0;z-index:10016;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);';
       overlay.innerHTML = '<div style="width:min(760px,100%);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;background:var(--card-bg,#fff);color:var(--text,#1b2b22);border:1px solid var(--border,#dbe7dc);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:15px 16px 8px;"><h3 style="margin:0;font-size:1.08rem;">我的收藏</h3><button type="button" id="gbFavoritesClose" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;">关闭</button></div>' +
-        '<div style="padding:0 16px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><input id="gbFavoritesSearch" type="search" placeholder="搜索标题或简介" autocomplete="off" style="flex:1 1 220px;min-width:160px;border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 10px;font:inherit;font-size:.82rem;"><select id="gbFavoritesSort" style="border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.8rem;"><option value="new">最近收藏优先</option><option value="old">最早收藏优先</option></select></div>' +
+        '<div style="padding:0 16px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><input id="gbFavoritesSearch" type="search" placeholder="搜索标题或简介" autocomplete="off" style="flex:1 1 220px;min-width:160px;border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 10px;font:inherit;font-size:.82rem;"><select id="gbFavoritesSort" style="border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.8rem;"><option value="new">最近收藏优先</option><option value="old">最早收藏优先</option></select><select id="gbFavoritesFolder" aria-label="按分组筛选" style="border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.8rem;"><option value="all">全部分组</option></select></div>' +
         '<div id="gbFavoritesTabs" style="display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 10px;"></div>' +
         '<div id="gbFavoritesStatus" style="padding:0 16px;color:var(--muted,#64748b);font-size:.78rem;"></div>' +
         '<div id="gbFavoritesList" style="padding:0 16px 16px;overflow:auto;"></div></div>';
       document.body.appendChild(overlay);
-      var state = { items: [], tab: 'all', query: '', sort: 'new', loading: true, error: '' };
+      var state = { items: [], tab: 'all', query: '', sort: 'new', folder: 'all', loading: true, error: '' };
       var searchEl = overlay.querySelector('#gbFavoritesSearch');
       var sortEl = overlay.querySelector('#gbFavoritesSort');
+      var folderEl = overlay.querySelector('#gbFavoritesFolder');
       var tabsEl = overlay.querySelector('#gbFavoritesTabs');
       var statusEl = overlay.querySelector('#gbFavoritesStatus');
       var listEl = overlay.querySelector('#gbFavoritesList');
@@ -407,14 +408,25 @@
         var q = state.query.trim().toLowerCase();
         var list = state.items.filter(function (it) {
           if (state.tab !== 'all' && it.module !== state.tab) return false;
+          if (state.folder !== 'all' && (it.folder || '') !== state.folder) return false;
           if (!q) return true;
-          return (it.title + ' ' + it.description + ' ' + it.searchText).toLowerCase().indexOf(q) !== -1;
+          return (it.title + ' ' + it.description + ' ' + it.searchText + ' ' + (it.folder || '') + ' ' + ((it.tags || []).join(' ')) + ' ' + (it.note || '')).toLowerCase().indexOf(q) !== -1;
         });
         list.sort(function (a, b) {
           if (state.sort === 'old') return (a.favAt || Number.MAX_SAFE_INTEGER) - (b.favAt || Number.MAX_SAFE_INTEGER);
           return (b.favAt || 0) - (a.favAt || 0);
         });
         return list;
+      }
+
+      function renderFolderOptions() {
+        if (!folderEl) return;
+        var folders = [];
+        state.items.forEach(function (it) { if (it.folder && folders.indexOf(it.folder) === -1) folders.push(it.folder); });
+        folders.sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
+        if (state.folder !== 'all' && folders.indexOf(state.folder) === -1) state.folder = 'all';
+        folderEl.innerHTML = '<option value="all">全部分组</option>' + folders.map(function (f) { return '<option value="' + esc(f) + '">' + esc(f) + '</option>'; }).join('');
+        folderEl.value = state.folder;
       }
 
       function renderTabs() {
@@ -431,6 +443,7 @@
       }
 
       function renderList() {
+        renderFolderOptions();
         if (state.loading) {
           statusEl.textContent = '正在加载收藏…';
           listEl.innerHTML = '';
@@ -453,10 +466,15 @@
         }
         var html = '';
         list.forEach(function (it, idx) {
+          var extras = '';
+          if (it.folder) extras += '<span style="display:inline-block;margin-right:8px;font-size:.72rem;color:#075985;background:#e0f2fe;border-radius:999px;padding:2px 7px;">分组：' + esc(it.folder) + '</span>';
+          if (it.tags && it.tags.length) extras += '<span style="display:inline-block;margin-right:8px;font-size:.72rem;color:#64748b;">标签：' + esc(it.tags.join('、')) + '</span>';
+          if (it.note) extras += '<div style="margin:5px 0 0;color:var(--muted,#64748b);font-size:.76rem;line-height:1.5;word-break:break-word;">备注：' + esc(it.note) + '</div>';
           html += '<div style="padding:12px;border:1px solid var(--border,#dbe7dc);border-radius:12px;margin:0 0 10px;">' +
             '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;"><div style="min-width:0;"><span style="display:inline-block;font-size:.69rem;font-weight:700;color:#166534;background:#dcfce7;border-radius:999px;padding:2px 7px;margin-right:6px;vertical-align:middle;">' + moduleLabel(it.module) + '</span><b style="word-break:break-word;font-size:.92rem;">' + esc(it.title) + '</b></div><button type="button" data-fav-remove="' + idx + '" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--muted,#64748b);border-radius:8px;padding:4px 8px;font:inherit;font-size:.73rem;cursor:pointer;white-space:nowrap;">取消收藏</button></div>' +
             (it.description ? '<div style="margin:5px 0 0;color:var(--muted,#64748b);font-size:.79rem;line-height:1.55;word-break:break-word;">' + esc(it.description) + '</div>' : '') +
-            '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;"><span style="color:var(--muted,#64748b);font-size:.73rem;">' + esc(favoriteTime(it.favAt)) + '</span><button type="button" data-fav-open="' + idx + '" style="border:1px solid var(--border,#dbe7dc);background:var(--bg,#f6faf5);color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.76rem;font-weight:700;cursor:pointer;">打开</button></div></div>';
+            extras +
+            '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;"><span style="color:var(--muted,#64748b);font-size:.73rem;">' + esc(favoriteTime(it.favAt)) + '</span><button type="button" data-fav-edit="' + idx + '" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.76rem;cursor:pointer;">整理</button><button type="button" data-fav-open="' + idx + '" style="border:1px solid var(--border,#dbe7dc);background:var(--bg,#f6faf5);color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.76rem;font-weight:700;cursor:pointer;">打开</button></div></div>';
         });
         listEl.innerHTML = html;
         listEl.querySelectorAll('[data-fav-open]').forEach(function (b) {
@@ -486,6 +504,67 @@
         });
       }
 
+        listEl.querySelectorAll('[data-fav-edit]').forEach(function (b) {
+          b.addEventListener('click', function () { openFavEdit(list[Number(b.getAttribute('data-fav-edit'))]); });
+        });
+
+      function openFavEdit(it) {
+        if (!it) return;
+        var old = overlay.querySelector('#gbFavEditOverlay');
+        if (old) old.remove();
+        var edit = document.createElement('div');
+        edit.id = 'gbFavEditOverlay';
+        edit.style.cssText = 'position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.45);';
+        var folderSuggest = [];
+        state.items.forEach(function (x) { if (x.folder && folderSuggest.indexOf(x.folder) === -1) folderSuggest.push(x.folder); });
+        edit.innerHTML = '<div style="width:min(460px,100%);background:var(--card-bg,#fff);color:var(--text,#1b2b22);border:1px solid var(--border,#dbe7dc);border-radius:14px;padding:16px;box-shadow:0 18px 50px rgba(0,0,0,.25);">' +
+          '<h4 style="margin:0 0 10px;font-size:.96rem;">整理收藏</h4>' +
+          '<div style="font-size:.78rem;color:var(--muted,#64748b);margin-bottom:10px;word-break:break-word;">' + esc(it.title) + '</div>' +
+          '<label style="display:block;font-size:.78rem;font-weight:700;margin-bottom:4px;">分组</label>' +
+          '<input id="gbFavEditFolder" list="gbFavFolderList" maxlength="30" placeholder="例如：常用、学习资料、稍后再看" style="width:100%;box-sizing:border-box;border:1px solid var(--border,#dbe7dc);border-radius:8px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.82rem;">' +
+          '<datalist id="gbFavFolderList">' + folderSuggest.map(function (f) { return '<option value="' + esc(f) + '"></option>'; }).join('') + '</datalist>' +
+          '<label style="display:block;font-size:.78rem;font-weight:700;margin:10px 0 4px;">标签</label>' +
+          '<input id="gbFavEditTags" maxlength="160" placeholder="多个标签用逗号或空格分隔" style="width:100%;box-sizing:border-box;border:1px solid var(--border,#dbe7dc);border-radius:8px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.82rem;">' +
+          '<label style="display:block;font-size:.78rem;font-weight:700;margin:10px 0 4px;">备注</label>' +
+          '<textarea id="gbFavEditNote" rows="3" maxlength="300" placeholder="给这条收藏写点说明" style="width:100%;box-sizing:border-box;border:1px solid var(--border,#dbe7dc);border-radius:8px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.82rem;resize:vertical;"></textarea>' +
+          '<div id="gbFavEditStatus" style="min-height:18px;color:#dc2626;font-size:.76rem;margin-top:7px;"></div>' +
+          '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;"><button type="button" id="gbFavEditCancel" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:6px 12px;font:inherit;font-size:.8rem;cursor:pointer;">取消</button><button type="button" id="gbFavEditSave" style="border:0;background:var(--primary,#16a34a);color:#fff;border-radius:8px;padding:6px 14px;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer;">保存</button></div></div>';
+        overlay.appendChild(edit);
+        var folderInput = edit.querySelector('#gbFavEditFolder');
+        var tagsInput = edit.querySelector('#gbFavEditTags');
+        var noteInput = edit.querySelector('#gbFavEditNote');
+        var status = edit.querySelector('#gbFavEditStatus');
+        folderInput.value = it.folder || '';
+        tagsInput.value = (it.tags || []).join(', ');
+        noteInput.value = it.note || '';
+        function closeEdit() { edit.remove(); }
+        edit.querySelector('#gbFavEditCancel').addEventListener('click', closeEdit);
+        edit.addEventListener('click', function (e) { if (e.target === edit) closeEdit(); });
+        edit.querySelector('#gbFavEditSave').addEventListener('click', async function () {
+          var saveBtn = this;
+          if (saveBtn.disabled) return;
+          saveBtn.disabled = true;
+          status.textContent = '';
+          try {
+            var saved = await requestJson('/api/user/favorite-meta', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+              body: JSON.stringify({ key: it.module + ':' + it.id, folder: folderInput.value, tags: tagsInput.value, note: noteInput.value })
+            });
+            var m = saved.meta || {};
+            it.folder = m.folder || '';
+            it.tags = Array.isArray(m.tags) ? m.tags : [];
+            it.note = m.note || '';
+            closeEdit();
+            renderTabs();
+            renderList();
+          } catch (e) {
+            status.textContent = e.message || '保存失败';
+            saveBtn.disabled = false;
+          }
+        });
+      }
+
       function openItem(it) {
         if (!it) return;
         close();
@@ -504,7 +583,8 @@
           var results = await Promise.all([
             requestJson('/api/user/tool-favorites').catch(function () { return { items: [] }; }),
             requestJson('/api/forum/favorites').catch(function () { return []; }),
-            requestJson('/api/user/favorites').catch(function () { return { items: [] }; })
+            requestJson('/api/user/favorites').catch(function () { return { items: [] }; }),
+            requestJson('/api/user/favorite-meta').catch(function () { return { items: {} }; })
           ]);
           var items = [];
           (results[0].items || []).forEach(function (t) {
@@ -521,6 +601,13 @@
             var desc = [r.category || '资源', r.uploader || '', r.fileSize ? formatFavBytes(r.fileSize) : ''].filter(Boolean).join(' · ');
             items.push({ module: 'resource', id: r.id, title: r.title || '未命名资源', description: desc, favAt: Number(r.favoritedAt || 0), searchText: (r.title || '') + ' ' + desc });
           });
+          var metaMap = (results[3] && results[3].items) || {};
+          items.forEach(function (it) {
+            var m = metaMap[it.module + ':' + it.id] || {};
+            it.folder = String(m.folder || '');
+            it.tags = Array.isArray(m.tags) ? m.tags : [];
+            it.note = String(m.note || '');
+          });
           state.items = items;
         } catch (e) { state.error = e.message || '加载失败'; }
         state.loading = false;
@@ -536,6 +623,7 @@
       }
       searchEl.addEventListener('input', function () { state.query = searchEl.value; renderList(); });
       sortEl.addEventListener('change', function () { state.sort = sortEl.value; renderList(); });
+      folderEl.addEventListener('change', function () { state.folder = folderEl.value; renderList(); });
       renderTabs();
       renderList();
       loadFavorites();

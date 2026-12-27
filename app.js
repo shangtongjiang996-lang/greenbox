@@ -4046,6 +4046,47 @@ app.post('/api/user/tool-favorites', async (req, res) => {
   res.json({ success: true, favorited: favorited, count: list.length });
 });
 
+function normalizeFavoriteMetaEntry(raw) {
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const folder = String(input.folder || '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 30);
+  let tags = Array.isArray(input.tags) ? input.tags : String(input.tags || '').split(/[,，\s]+/);
+  tags = Array.from(new Set(tags.map(function (x) { return String(x || '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 20); }).filter(Boolean))).slice(0, 10);
+  const note = String(input.note || '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 300);
+  return { folder, tags, note };
+}
+
+app.get('/api/user/favorite-meta', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  let meta = (await kvGet('favorite_meta:' + session.username)) || {};
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
+  res.json({ items: meta });
+});
+
+app.put('/api/user/favorite-meta', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const key = String((req.body && req.body.key) || '').slice(0, 220);
+  if (!/^(tool|forum|resource):/.test(key)) return res.status(400).json({ error: '收藏标识无效' });
+  const entry = normalizeFavoriteMetaEntry(req.body || {});
+  let meta = (await kvGet('favorite_meta:' + session.username)) || {};
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
+  if (entry.folder || entry.tags.length || entry.note) {
+    meta[key] = Object.assign({}, entry, { updatedAt: Date.now() });
+  } else {
+    delete meta[key];
+  }
+  const keys = Object.keys(meta);
+  if (keys.length > 500) {
+    keys.sort(function (a, b) { return (Number(meta[b] && meta[b].updatedAt) || 0) - (Number(meta[a] && meta[a].updatedAt) || 0); });
+    const trimmed = {};
+    keys.slice(0, 500).forEach(function (k) { trimmed[k] = meta[k]; });
+    meta = trimmed;
+  }
+  await kvPut('favorite_meta:' + session.username, meta);
+  res.json({ success: true, key: key, meta: meta[key] || null });
+});
+
 app.get('/api/user/resources', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
