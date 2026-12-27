@@ -502,11 +502,10 @@
             }
           });
         });
-      }
-
         listEl.querySelectorAll('[data-fav-edit]').forEach(function (b) {
           b.addEventListener('click', function () { openFavEdit(list[Number(b.getAttribute('data-fav-edit'))]); });
         });
+      }
 
       function openFavEdit(it) {
         if (!it) return;
