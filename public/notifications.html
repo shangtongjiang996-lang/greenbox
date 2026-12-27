@@ -121,7 +121,18 @@
       <div class="nt-status" id="ntPrefsStatus"></div>
     </div>
 
-    <div class="nt-card">
+        <div class="nt-card">
+      <h2>免打扰时段</h2>
+      <p class="nt-note">开启后，在该时段内只保留站内通知和未读，不会发送浏览器推送；站内提示仍会正常更新。时间按北京时间计算。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:.6rem;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:.84rem;cursor:pointer;"><input type="checkbox" id="ntQuietEnabled" style="width:18px;height:18px;accent-color:var(--primary);"> 开启免打扰</label>
+        <label style="font-size:.82rem;color:var(--muted);">开始 <input type="time" id="ntQuietStart" style="margin-left:4px;border:1px solid var(--border);border-radius:7px;padding:4px;background:var(--card-bg);color:var(--text);"></label>
+        <label style="font-size:.82rem;color:var(--muted);">结束 <input type="time" id="ntQuietEnd" style="margin-left:4px;border:1px solid var(--border);border-radius:7px;padding:4px;background:var(--card-bg);color:var(--text);"></label>
+      </div>
+      <div class="nt-status" id="ntQuietStatus"></div>
+    </div>
+
+<div class="nt-card">
       <h2>浏览器推送</h2>
       <p class="nt-note">开启后，即使没有打开 GreenBox，也能收到工具审核、五子棋邀请和反馈结果。需要浏览器允许通知。</p>
       <div class="nt-push-status" id="ntPushStatus">正在检测...</div>
@@ -153,7 +164,7 @@
   var prefsStatusEl = document.getElementById('ntPrefsStatus');
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.nt-tab'));
   var currentCategory = 'all';
-  var prefs = { system: true, social: true, game: true, review: true, feedback: true, push: true };
+  var prefs = { system: true, social: true, game: true, review: true, feedback: true, push: true, quietEnabled: false, quietStart: '22:00', quietEnd: '08:00' };
   var categoryLabels = { system: '系统', social: '好友与私信', game: '五子棋', review: '工具审核', feedback: '反馈' };
 
   if (!token) {
@@ -219,11 +230,35 @@
     });
   }
 
+  function renderQuietStatus() {
+    var el = document.getElementById('ntQuietStatus');
+    if (!el) return;
+    if (prefs.quietEnabled === true) {
+      el.textContent = '已开启：每日 ' + (prefs.quietStart || '22:00') + ' 至 ' + (prefs.quietEnd || '08:00') + '（北京时间）只保留站内通知，不发送浏览器推送。' + (window.__gbQuietNow ? ' 当前正处于免打扰时段。' : '');
+    } else {
+      el.textContent = '免打扰未开启。';
+    }
+  }
+  function renderQuietPrefs() {
+    var en = document.getElementById('ntQuietEnabled');
+    var st = document.getElementById('ntQuietStart');
+    var ed = document.getElementById('ntQuietEnd');
+    if (!en || !st || !ed) return;
+    en.checked = prefs.quietEnabled === true;
+    st.value = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(prefs.quietStart || '')) ? prefs.quietStart : '22:00';
+    ed.value = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(prefs.quietEnd || '')) ? prefs.quietEnd : '08:00';
+    st.disabled = !en.checked;
+    ed.disabled = !en.checked;
+    renderQuietStatus();
+  }
+
   async function loadPrefs() {
     try {
       var data = await api('/api/notifications/preferences');
       prefs = Object.assign(prefs, data.preferences || {});
+      window.__gbQuietNow = !!data.quietNow;
       renderPrefs();
+      renderQuietPrefs();
     } catch (e) {
       prefsStatusEl.textContent = '偏好加载失败：' + e.message;
     }
@@ -234,11 +269,14 @@
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(async function () {
       try {
-        await api('/api/notifications/preferences', {
+        var saved = await api('/api/notifications/preferences', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ preferences: prefs })
         });
+        prefs = Object.assign(prefs, saved.preferences || {});
+        window.__gbQuietNow = !!saved.quietNow;
+        renderQuietPrefs();
         prefsStatusEl.textContent = '偏好已保存';
       } catch (e) {
         prefsStatusEl.textContent = '保存失败：' + e.message;
@@ -511,6 +549,22 @@
       setPushResult('发送失败：' + e.message);
     }
   });
+
+  (function bindQuietEvents() {
+    var en = document.getElementById('ntQuietEnabled');
+    var st = document.getElementById('ntQuietStart');
+    var ed = document.getElementById('ntQuietEnd');
+    if (!en || !st || !ed) return;
+    en.addEventListener('change', function () {
+      prefs.quietEnabled = en.checked;
+      st.disabled = !en.checked;
+      ed.disabled = !en.checked;
+      renderQuietStatus();
+      savePrefs();
+    });
+    st.addEventListener('change', function () { if (!st.value) return; prefs.quietStart = st.value; renderQuietStatus(); savePrefs(); });
+    ed.addEventListener('change', function () { if (!ed.value) return; prefs.quietEnd = ed.value; renderQuietStatus(); savePrefs(); });
+  })();
 
   loadPrefs();
   loadList();

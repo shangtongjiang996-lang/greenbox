@@ -7088,6 +7088,9 @@ const DEFAULT_NOTIF_PREFS = {
   review: true,
   feedback: true,
   push: true,
+  quietEnabled: false,
+  quietStart: '22:00',
+  quietEnd: '08:00',
 };
 
 function notifCategory(n) {
@@ -7107,6 +7110,9 @@ function normalizeNotifPrefs(raw) {
       if (typeof raw[key] === 'boolean') out[key] = raw[key];
     }
     if (typeof raw.push === 'boolean') out.push = raw.push;
+    if (typeof raw.quietEnabled === 'boolean') out.quietEnabled = raw.quietEnabled;
+    if (typeof raw.quietStart === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.quietStart)) out.quietStart = raw.quietStart;
+    if (typeof raw.quietEnd === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.quietEnd)) out.quietEnd = raw.quietEnd;
   }
   return out;
 }
@@ -7119,6 +7125,21 @@ async function saveNotifPrefs(username, prefs) {
   const normalized = normalizeNotifPrefs(prefs);
   await kvPut(`notif_prefs:${username}`, normalized);
   return normalized;
+}
+
+function quietMinutes(value, fallback) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : fallback;
+}
+function isQuietNow(prefs, now) {
+  if (!prefs || prefs.quietEnabled !== true) return false;
+  const current = now instanceof Date ? now : new Date();
+  const cn = new Date(current.getTime() + 8 * 3600 * 1000);
+  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+  const start = quietMinutes(prefs.quietStart, 22 * 60);
+  const end = quietMinutes(prefs.quietEnd, 8 * 60);
+  if (start === end) return false;
+  return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end);
 }
 
 function notifCategoryEnabled(prefs, category) {
@@ -7209,6 +7230,7 @@ async function sendPushToUser(username, notif, options) {
   if (!force) {
     const prefs = await getNotifPrefs(username);
     if (prefs.push === false || !notifCategoryEnabled(prefs, category)) return 0;
+    if (isQuietNow(prefs)) return 0;
   }
   const keys = await getVapidKeys();
   if (!keys) return 0;
@@ -7292,7 +7314,8 @@ app.get('/api/notifications/major', async (req, res) => {
 app.get('/api/notifications/preferences', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-  res.json({ preferences: await getNotifPrefs(session.username) });
+  const prefs = await getNotifPrefs(session.username);
+  res.json({ preferences: prefs, quietNow: isQuietNow(prefs) });
 });
 
 app.put('/api/notifications/preferences', async (req, res) => {
@@ -7301,7 +7324,7 @@ app.put('/api/notifications/preferences', async (req, res) => {
   const body = req.body || {};
   const raw = body.preferences && typeof body.preferences === 'object' ? body.preferences : body;
   const prefs = await saveNotifPrefs(session.username, raw);
-  res.json({ success: true, preferences: prefs });
+  res.json({ success: true, preferences: prefs, quietNow: isQuietNow(prefs) });
 });
 
 function validPushSubscription(sub) {
