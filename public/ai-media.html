@@ -139,6 +139,10 @@
       <section class="media-card" id="imageTab">
         <label for="imagePrompt">图像描述</label>
         <textarea id="imagePrompt" maxlength="1200" placeholder="例如：清晨薄雾中的绿色山谷，电影级写实风格，柔和金色光线，高清细节。上传图片后可填写修改要求，如“把背景改成海边日落”"></textarea>
+        <div class="media-prompt-tools" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:7px 0 2px;">
+          <select id="imageTemplate" aria-label="图像提示词模板" style="border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);padding:5px 8px;font:inherit;font-size:.78rem;"><option value="">提示词模板</option></select>
+          <span id="imagePromptHistory" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.74rem;color:var(--muted);"></span>
+        </div>
         <div class="media-upload-row">
           <label class="media-upload-btn" for="imageFile">上传参考图（图生图）</label>
           <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" style="display:none;">
@@ -163,6 +167,10 @@
       <section class="media-card" id="videoTab" style="display:none;">
         <label for="videoPrompt">视频描述</label>
         <textarea id="videoPrompt" maxlength="1200" placeholder="例如：雨后的未来城市街道，霓虹灯倒映在地面，一辆银色跑车缓慢驶过，电影级运镜。上传图片后会作为首帧生成图生视频"></textarea>
+        <div class="media-prompt-tools" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:7px 0 2px;">
+          <select id="videoTemplate" aria-label="视频提示词模板" style="border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--text);padding:5px 8px;font:inherit;font-size:.78rem;"><option value="">提示词模板</option></select>
+          <span id="videoPromptHistory" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.74rem;color:var(--muted);"></span>
+        </div>
         <div class="media-upload-row">
           <label class="media-upload-btn" for="videoFile">上传首帧图（图生视频）</label>
           <input type="file" id="videoFile" accept="image/png,image/jpeg,image/webp" style="display:none;">
@@ -605,6 +613,76 @@
       poll(d.videoId, d.model, 0);
     } catch (e) { wait.stop(); result.innerHTML = '<div class="media-status error">' + esc(e.message || '视频任务创建失败') + '</div>'; setStatus(status, '', true); btn.disabled = false; }
   });
+
+  function setupAiPromptTools() {
+    var STORE = 'gb_ai_prompt_history_v1';
+    var TEMPLATES = {
+      image: [
+        '清晨薄雾中的绿色山谷，电影级写实风格，柔和金色光线，高清细节。',
+        '产品摄影：一瓶绿色环保饮料放在苔藓石面上，干净的浅景深，自然光。',
+        '扁平插画：一只戴耳机的小猫在桌前写代码，简洁几何色块，柔和配色。',
+        '赛博朋克雨夜街道，霓虹灯倒影，电影级广角镜头，高对比度。'
+      ],
+      video: [
+        '雨后未来城市街道，霓虹倒影，银色跑车缓慢驶过，电影级运镜。',
+        '海边日出，金色阳光穿过云层，海浪缓慢拍岸，航拍缓慢推进。',
+        '森林小径，镜头跟随一只小鹿缓慢行走，柔和晨雾，自然光。',
+        '太空站窗外地球缓缓旋转，宇航员漂浮，缓慢推镜，电影质感。'
+      ]
+    };
+    function escPrompt(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+    }
+    function readHistory() {
+      try {
+        var v = JSON.parse(localStorage.getItem(STORE) || '{}');
+        if (!v || typeof v !== 'object' || Array.isArray(v)) v = {};
+        return { image: Array.isArray(v.image) ? v.image : [], video: Array.isArray(v.video) ? v.video : [] };
+      } catch (e) { return { image: [], video: [] }; }
+    }
+    function writeHistory(h) {
+      try { localStorage.setItem(STORE, JSON.stringify(h)); } catch (e) {}
+    }
+    function renderHistory(kind) {
+      var box = document.getElementById(kind + 'PromptHistory');
+      if (!box) return;
+      var list = readHistory()[kind] || [];
+      if (!list.length) { box.innerHTML = ''; return; }
+      box.innerHTML = '<span>最近提示词</span>' + list.slice(0, 5).map(function (p, i) {
+        return '<button type="button" data-prompt-history="' + i + '" title="' + escPrompt(p) + '" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--border);border-radius:999px;background:var(--card-bg);color:var(--muted);padding:3px 8px;font:inherit;font-size:.71rem;cursor:pointer;">' + escPrompt(p.slice(0, 24)) + '</button>';
+      }).join('') + '<button type="button" data-prompt-clear="1" style="border:0;background:transparent;color:var(--muted);font:inherit;font-size:.7rem;cursor:pointer;text-decoration:underline;">清除</button>';
+      box.querySelectorAll('[data-prompt-history]').forEach(function (b) {
+        b.addEventListener('click', function () { var input = document.getElementById(kind + 'Prompt'); if (input) { input.value = list[Number(b.getAttribute('data-prompt-history'))]; input.focus(); } });
+      });
+      var clear = box.querySelector('[data-prompt-clear]');
+      if (clear) clear.addEventListener('click', function () { var h = readHistory(); h[kind] = []; writeHistory(h); renderHistory(kind); });
+    }
+    function rememberPrompt(kind, prompt) {
+      prompt = String(prompt || '').trim();
+      if (prompt.length < 2) return;
+      var h = readHistory();
+      h[kind] = [prompt].concat((h[kind] || []).filter(function (x) { return x !== prompt; })).slice(0, 12);
+      writeHistory(h);
+      renderHistory(kind);
+    }
+    ['image', 'video'].forEach(function (kind) {
+      var sel = document.getElementById(kind + 'Template');
+      var input = document.getElementById(kind + 'Prompt');
+      if (sel && input) {
+        sel.innerHTML = '<option value="">提示词模板</option>' + TEMPLATES[kind].map(function (p, i) { return '<option value="' + i + '">' + escPrompt(p.slice(0, 46) + (p.length > 46 ? '…' : '')) + '</option>'; }).join('');
+        sel.addEventListener('change', function () {
+          if (sel.value === '') return;
+          input.value = TEMPLATES[kind][Number(sel.value)] || '';
+          input.focus();
+        });
+      }
+      renderHistory(kind);
+      var btn = document.getElementById(kind === 'image' ? 'imageBtn' : 'videoBtn');
+      if (btn && input) btn.addEventListener('click', function () { rememberPrompt(kind, input.value); });
+    });
+  }
+  setupAiPromptTools();
+
 
   loadInfo();
 })();
