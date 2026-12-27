@@ -407,7 +407,7 @@
         if (shareBtn.disabled) return;
         shareBtn.disabled = true;
         try {
-          var shared = await requestJson('/api/user/favorites/share', { method: 'POST' });
+          var shared = await requestJson('/api/user/favorite-share', { method: 'POST' });
           var shareUrl = location.origin + shared.url;
           var copied = false;
           try { await navigator.clipboard.writeText(shareUrl); copied = true; } catch (e) {}
@@ -419,7 +419,7 @@
       if (unshareBtn) unshareBtn.addEventListener('click', async function () {
         if (unshareBtn.disabled) return;
         unshareBtn.disabled = true;
-        try { await requestJson('/api/user/favorites/share', { method: 'DELETE' }); statusEl.textContent = '已取消分享，旧分享链接已失效。'; }
+        try { await requestJson('/api/user/favorite-share', { method: 'DELETE' }); statusEl.textContent = '已取消分享，旧分享链接已失效。'; }
         catch (e) { statusEl.textContent = '取消分享失败：' + (e.message || '请稍后重试'); }
         finally { unshareBtn.disabled = false; }
       });

@@ -4126,7 +4126,7 @@ async function buildFavoriteShareSnapshot(username) {
   return items.slice(0, 500);
 }
 
-app.get('/api/user/favorites/share', async (req, res) => {
+app.get('/api/user/favorite-share', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const token = await kvGet('favorite_share_owner:' + session.username);
@@ -4136,7 +4136,7 @@ app.get('/api/user/favorites/share', async (req, res) => {
   res.json({ shared: true, token: token, url: '/favorites-share.html?t=' + encodeURIComponent(token), count: Array.isArray(share.items) ? share.items.length : 0, createdAt: share.createdAt || 0 });
 });
 
-app.post('/api/user/favorites/share', async (req, res) => {
+app.post('/api/user/favorite-share', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const old = await kvGet('favorite_share_owner:' + session.username);
@@ -4149,7 +4149,7 @@ app.post('/api/user/favorites/share', async (req, res) => {
   res.json({ success: true, token: token, url: '/favorites-share.html?t=' + encodeURIComponent(token), count: items.length, createdAt: share.createdAt });
 });
 
-app.delete('/api/user/favorites/share', async (req, res) => {
+app.delete('/api/user/favorite-share', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const token = await kvGet('favorite_share_owner:' + session.username);
