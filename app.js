@@ -7244,6 +7244,7 @@ const DEFAULT_NOTIF_PREFS = {
   quietEnabled: false,
   quietStart: '22:00',
   quietEnd: '08:00',
+  digestFrequency: 'daily',
 };
 
 function notifCategory(n) {
@@ -7266,6 +7267,7 @@ function normalizeNotifPrefs(raw) {
     if (typeof raw.quietEnabled === 'boolean') out.quietEnabled = raw.quietEnabled;
     if (typeof raw.quietStart === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.quietStart)) out.quietStart = raw.quietStart;
     if (typeof raw.quietEnd === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.quietEnd)) out.quietEnd = raw.quietEnd;
+    if (raw.digestFrequency === 'daily' || raw.digestFrequency === 'weekly') out.digestFrequency = raw.digestFrequency;
   }
   return out;
 }
@@ -7462,6 +7464,33 @@ app.get('/api/notifications/major', async (req, res) => {
     n.createdAt > cutoff &&
     notifCategoryEnabled(prefs, n.category)
   ).slice(0, 20));
+});
+
+app.get('/api/notifications/digest', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const prefs = await getNotifPrefs(session.username);
+  const wanted = String(req.query.frequency || '');
+  const frequency = (wanted === 'daily' || wanted === 'weekly') ? wanted : (prefs.digestFrequency === 'weekly' ? 'weekly' : 'daily');
+  const days = frequency === 'weekly' ? 7 : 1;
+  const until = Date.now();
+  const since = until - days * 24 * 3600 * 1000;
+  const all = await getUserNotifications(session.username);
+  const recent = all.filter(function (n) { return Number(n.createdAt || 0) >= since; });
+  const unread = recent.filter(function (n) { return !n.read; });
+  const byCategory = {};
+  const unreadByCategory = {};
+  recent.forEach(function (n) {
+    const cat = n.category || 'system';
+    byCategory[cat] = (byCategory[cat] || 0) + 1;
+    if (!n.read) unreadByCategory[cat] = (unreadByCategory[cat] || 0) + 1;
+  });
+  res.json({
+    frequency: frequency, days: days, since: since, until: until,
+    total: recent.length, unread: unread.length, totalAll: all.length,
+    byCategory: byCategory, unreadByCategory: unreadByCategory,
+    top: unread.slice(0, 5).map(function (n) { return { id: n.id, title: n.title, content: n.content, category: n.category, createdAt: n.createdAt, link: n.link || '' }; }),
+  });
 });
 
 app.get('/api/notifications/preferences', async (req, res) => {

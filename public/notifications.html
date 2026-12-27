@@ -121,7 +121,17 @@
       <div class="nt-status" id="ntPrefsStatus"></div>
     </div>
 
-        <div class="nt-card">
+            <div class="nt-card" id="ntDigestCard">
+      <h2>通知摘要</h2>
+      <p class="nt-note">按日或按周汇总近期站内通知，只做统计，不会修改通知的已读状态。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <select id="ntDigestFreq" aria-label="摘要周期" style="border:1px solid var(--border);border-radius:8px;background:var(--card-bg);color:var(--text);padding:6px 9px;font:inherit;font-size:.82rem;"><option value="daily">每日摘要（最近 24 小时）</option><option value="weekly">每周摘要（最近 7 天）</option></select>
+        <button type="button" id="ntDigestRefresh" style="border:1px solid var(--border);background:transparent;color:var(--text);border-radius:8px;padding:6px 12px;font:inherit;font-size:.82rem;cursor:pointer;">刷新摘要</button>
+      </div>
+      <div id="ntDigestBox" style="margin-top:10px;font-size:.84rem;line-height:1.7;color:var(--muted);">正在加载摘要...</div>
+    </div>
+
+<div class="nt-card">
       <h2>免打扰时段</h2>
       <p class="nt-note">开启后，在该时段内只保留站内通知和未读，不会发送浏览器推送；站内提示仍会正常更新。时间按北京时间计算。</p>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:.6rem;">
@@ -164,7 +174,7 @@
   var prefsStatusEl = document.getElementById('ntPrefsStatus');
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.nt-tab'));
   var currentCategory = 'all';
-  var prefs = { system: true, social: true, game: true, review: true, feedback: true, push: true, quietEnabled: false, quietStart: '22:00', quietEnd: '08:00' };
+  var prefs = { system: true, social: true, game: true, review: true, feedback: true, push: true, quietEnabled: false, quietStart: '22:00', quietEnd: '08:00', digestFrequency: 'daily' };
   var categoryLabels = { system: '系统', social: '好友与私信', game: '五子棋', review: '工具审核', feedback: '反馈' };
 
   if (!token) {
@@ -259,6 +269,8 @@
       window.__gbQuietNow = !!data.quietNow;
       renderPrefs();
       renderQuietPrefs();
+      var digestFreqEl = document.getElementById('ntDigestFreq');
+      if (digestFreqEl) digestFreqEl.value = prefs.digestFrequency === 'weekly' ? 'weekly' : 'daily';
     } catch (e) {
       prefsStatusEl.textContent = '偏好加载失败：' + e.message;
     }
@@ -566,9 +578,45 @@
     ed.addEventListener('change', function () { if (!ed.value) return; prefs.quietEnd = ed.value; renderQuietStatus(); savePrefs(); });
   })();
 
+  function escapeDigestHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+  }
+  function renderDigest(d) {
+    var box = document.getElementById('ntDigestBox');
+    if (!box) return;
+    var labels = categoryLabels;
+    var parts = Object.keys(d.byCategory || {}).filter(function (k) { return d.byCategory[k] > 0; }).map(function (k) {
+      var unread = (d.unreadByCategory || {})[k] || 0;
+      return (labels[k] || k) + ' ' + d.byCategory[k] + ' 条' + (unread ? '（未读 ' + unread + '）' : '');
+    });
+    var html = '<div style="color:var(--text);font-weight:700;">' + (d.frequency === 'weekly' ? '最近 7 天' : '最近 24 小时') + '：共 ' + d.total + ' 条，未读 ' + d.unread + ' 条</div>';
+    html += '<div style="margin-top:4px;">' + (parts.length ? parts.join(' · ') : '这段时间没有新通知') + '</div>';
+    if (d.top && d.top.length) html += '<div style="margin-top:6px;color:var(--text);">未读提醒：' + d.top.map(function (n) { return escapeDigestHtml(n.title); }).join('、') + '</div>';
+    box.innerHTML = html;
+  }
+  async function loadDigest() {
+    var box = document.getElementById('ntDigestBox');
+    var sel = document.getElementById('ntDigestFreq');
+    if (!box) return;
+    box.textContent = '正在加载摘要...';
+    try {
+      var frequency = sel && sel.value ? sel.value : (prefs.digestFrequency === 'weekly' ? 'weekly' : 'daily');
+      var data = await api('/api/notifications/digest?frequency=' + encodeURIComponent(frequency));
+      renderDigest(data);
+    } catch (e) { box.textContent = '摘要加载失败：' + (e.message || '请稍后重试'); }
+  }
+  function bindDigestControls() {
+    var sel = document.getElementById('ntDigestFreq');
+    var refresh = document.getElementById('ntDigestRefresh');
+    if (sel) sel.addEventListener('change', function () { prefs.digestFrequency = sel.value === 'weekly' ? 'weekly' : 'daily'; savePrefs(); loadDigest(); });
+    if (refresh) refresh.addEventListener('click', loadDigest);
+  }
+  bindDigestControls();
+  loadDigest();
   loadPrefs();
   loadList();
   refreshPushState();
+  loadDigest();
 })();
 </script>
 <script src="/ui-enhance.js"></script>
