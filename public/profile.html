@@ -529,6 +529,17 @@
           </div>
         </div>
 
+        <div class="profile-section" id="loginSessionsSection">
+          <div class="profile-section-title">登录设备</div>
+          <div class="hint" style="text-align:left;margin-bottom:0.5rem;">查看当前账号的登录会话。如发现陌生设备，可立即下线。</div>
+          <div id="loginSessionsList" style="font-size:0.84rem;color:var(--muted);">加载中...</div>
+          <div class="btn-row" style="margin-top:0.6rem;">
+            <button class="pbtn pbtn-outline" id="revokeOtherSessionsBtn" type="button" style="display:none;">退出其他设备</button>
+            <button class="pbtn pbtn-outline" id="refreshSessionsBtn" type="button">刷新设备列表</button>
+          </div>
+          <div id="loginSessionsStatus" class="hint" style="text-align:left;"></div>
+        </div>
+
         <div class="profile-section" id="user2faSection">
           <div class="profile-section-title">二次验证（2FA）</div>
           <div id="user2faStatus" class="hint" style="text-align:left;">检查中...</div>
@@ -1373,9 +1384,95 @@
       if (typeof window.gbOpenFavoritesPanel === 'function') window.gbOpenFavoritesPanel();
     });
 
+    var sessionList = [];
+    function escapeSessionHtml(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
+    }
+    function describeSessionUA(ua) {
+      const s = String(ua || '');
+      const browser = /Edg\//.test(s) ? 'Edge' : /Chrome\//.test(s) ? 'Chrome' : /Firefox\//.test(s) ? 'Firefox' : /Safari\//.test(s) ? 'Safari' : '浏览器';
+      const os = /Windows/.test(s) ? 'Windows' : /Android/.test(s) ? 'Android' : /iPhone|iPad|iPod/.test(s) ? 'iOS' : /Mac OS X/.test(s) ? 'macOS' : /Linux/.test(s) ? 'Linux' : '未知系统';
+      return browser + ' · ' + os;
+    }
+    function formatSessionTime(ts) {
+      if (!ts) return '未知';
+      const d = new Date(Number(ts));
+      return isNaN(d.getTime()) ? '未知' : d.toLocaleString('zh-CN', { hour12: false });
+    }
+    function renderLoginSessions(list) {
+      const box = document.getElementById('loginSessionsList');
+      const button = document.getElementById('revokeOtherSessionsBtn');
+      if (!box) return;
+      const otherCount = (list || []).filter(function (s) { return !s.current && s.sid; }).length;
+      if (!list || !list.length) {
+        box.textContent = '暂无可查看的登录会话';
+        if (button) button.style.display = 'none';
+        return;
+      }
+      box.innerHTML = list.map(function (s) {
+        const current = !!s.current;
+        return '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border);">' +
+          '<div style="min-width:0;flex:1;"><b style="color:var(--text);">' + escapeSessionHtml(describeSessionUA(s.ua)) + (current ? ' <span style="font-size:.68rem;color:var(--primary);background:var(--primary-light);border-radius:999px;padding:1px 6px;">当前设备</span>' : '') + '</b>' +
+          '<div style="font-size:.74rem;margin-top:3px;color:var(--muted);word-break:break-word;">IP：' + escapeSessionHtml(s.ip || '未知') + ' · 最近活动：' + escapeSessionHtml(formatSessionTime(s.lastSeenAt)) + ' · 登录时间：' + escapeSessionHtml(formatSessionTime(s.createdAt)) + '</div></div>' +
+          (!current && s.sid ? '<button class="pbtn pbtn-outline" type="button" data-session-revoke="' + escapeSessionHtml(s.sid) + '" style="padding:.35rem .7rem;font-size:.76rem;">下线</button>' : '') + '</div>';
+      }).join('');
+      box.querySelectorAll('[data-session-revoke]').forEach(function (b) {
+        b.addEventListener('click', async function () {
+          if (b.disabled) return;
+          if (!(await gbConfirm('确定让这个设备下线吗？该设备上的登录状态会立即失效。', { title: '下线设备', danger: true, okText: '下线' }))) return;
+          b.disabled = true;
+          try {
+            const r = await fetch('/api/sessions/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify({ sid: b.getAttribute('data-session-revoke') }) });
+            const d = await r.json().catch(function () { return {}; });
+            if (!r.ok) throw new Error(d.error || '下线失败');
+            showToast('设备已下线', 'success');
+            await loadLoginSessions();
+          } catch (e) { showToast(e.message || '下线失败', 'error'); b.disabled = false; }
+        });
+      });
+      if (button) { button.style.display = otherCount ? 'inline-flex' : 'none'; button.disabled = !otherCount; }
+    }
+    async function loadLoginSessions() {
+      const box = document.getElementById('loginSessionsList');
+      const status = document.getElementById('loginSessionsStatus');
+      if (!token) return;
+      if (box) box.textContent = '正在加载登录设备…';
+      if (status) status.textContent = '';
+      try {
+        const r = await fetch('/api/sessions', { headers: { 'Authorization': 'Bearer ' + token } });
+        const d = await r.json().catch(function () { return null; });
+        if (!r.ok) throw new Error((d && d.error) || '加载失败');
+        sessionList = Array.isArray(d) ? d : [];
+        renderLoginSessions(sessionList);
+      } catch (e) {
+        if (box) box.textContent = '登录设备加载失败：' + (e.message || '请稍后重试');
+      }
+    }
+    const revokeOtherBtn = document.getElementById('revokeOtherSessionsBtn');
+    if (revokeOtherBtn) revokeOtherBtn.addEventListener('click', async function () {
+      const others = sessionList.filter(function (s) { return !s.current && s.sid; });
+      if (!others.length) return;
+      if (!(await gbConfirm('确定退出其他 ' + others.length + ' 个登录设备吗？当前设备不会被下线。', { title: '退出其他设备', danger: true, okText: '全部下线' }))) return;
+      revokeOtherBtn.disabled = true;
+      let ok = 0, failed = 0;
+      for (const s of others) {
+        try {
+          const r = await fetch('/api/sessions/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify({ sid: s.sid }) });
+          if (r.ok) ok++; else failed++;
+        } catch (e) { failed++; }
+      }
+      const status = document.getElementById('loginSessionsStatus');
+      if (status) status.textContent = '已下线 ' + ok + ' 个设备' + (failed ? '，失败 ' + failed + ' 个' : '');
+      showToast('已下线 ' + ok + ' 个设备', ok ? 'success' : 'error');
+      await loadLoginSessions();
+    });
+    const refreshSessionsBtn = document.getElementById('refreshSessionsBtn');
+    if (refreshSessionsBtn) refreshSessionsBtn.addEventListener('click', loadLoginSessions);
+
     loadProfile().then(renderUserArea);
     loadUser2fa();
     loadAssistantPrefs();
+    loadLoginSessions();
   </script>
 <script src="/dialog.js"></script>
 <script src="/ui-enhance.js"></script>
