@@ -3255,6 +3255,13 @@
         <a href="/feedback.html" style="padding:0.45rem 1rem;border:1px solid var(--border);border-radius:8px;text-decoration:none;color:var(--text);">意见反馈</a>
       </div>
     </div>
+    <div id="toolsControls" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 1rem;">
+      <input id="toolsSearch" type="search" maxlength="80" placeholder="搜索工具名称或简介" style="flex:1 1 220px;min-width:170px;border:1px solid var(--border);border-radius:9px;background:var(--card-bg);color:var(--text);padding:8px 10px;font:inherit;font-size:.85rem;">
+      <select id="toolsType" aria-label="工具类型" style="border:1px solid var(--border);border-radius:9px;background:var(--card-bg);color:var(--text);padding:8px 9px;font:inherit;font-size:.82rem;"><option value="all">全部类型</option><option value="tool">工具</option><option value="game">游戏</option></select>
+      <select id="toolsSort" aria-label="工具排序" style="border:1px solid var(--border);border-radius:9px;background:var(--card-bg);color:var(--text);padding:8px 9px;font:inherit;font-size:.82rem;"><option value="default">默认排序</option><option value="recent">最近使用</option><option value="updated">最近更新</option><option value="name">按名称</option></select>
+      <span id="toolsCount" style="color:var(--muted);font-size:.78rem;"></span>
+    </div>
+    <div id="toolsEmpty" style="display:none;text-align:center;padding:2rem 0;color:var(--muted);">没有匹配的工具</div>
     <div id="all-tools" class="tool-grid"></div>
   </div>
 
@@ -3301,7 +3308,7 @@
         const data = await res.json();
         const container = document.getElementById('all-tools');
         const builtinTool = `
-          <a href="/function-plotter.html" class="tool-card">
+          <a href="/function-plotter.html" class="tool-card" data-tool-name="函数图像工具" data-tool-game="0" data-tool-url="/function-plotter.html" data-tool-updated="0">
             <span class="tool-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#spark"/></svg></span>
             <h3>函数图像工具</h3>
             <p>输入解析式绘制函数图像，支持多函数、求导、积分、散点拟合反推解析式。</p>
@@ -3309,7 +3316,7 @@
           </a>`;
         if (data.tools && data.tools.length > 0) {
           container.innerHTML = builtinTool + data.tools.map(t => `
-            <a href="${t.url}" class="tool-card" target="_blank" rel="noopener">
+            <a href="${t.url}" class="tool-card" target="_blank" rel="noopener" data-tool-name="${String(t.name || '').replace(/"/g, '&quot;')}" data-tool-game="${t.isGame ? '1' : '0'}" data-tool-url="${t.url}" data-tool-updated="${Number(t.updatedAt) || 0}">
               <span class="tool-icon">${t.icon || '<svg class="ico" aria-hidden="true"><use href="/icons.svg#tool"/></svg>'}</span>
               <h3>${t.name}${t.isGame ? ' <span class="game-label">游戏</span>' : ''}${t.version ? ` <span style="font-size:0.7rem;font-weight:500;color:#94a3b8;">v${t.version}</span>` : ''}</h3>
               <p>${t.description}</p>
@@ -3317,9 +3324,11 @@
             </a>
           `).join('');
           loadToolFavorites();
+          initToolControls();
         } else {
           container.innerHTML = builtinTool;
           loadToolFavorites();
+          initToolControls();
         }
       } catch (err) {
         console.error('加载数据失败:', err);
@@ -3628,6 +3637,76 @@
         btn.disabled = false;
       }
     });
+
+    let toolFilterReady = false;
+    function readRecentTools() {
+      try { var l = JSON.parse(localStorage.getItem('gb_recent_tools_v1') || '[]'); return Array.isArray(l) ? l.filter(function (x) { return x && x.url; }) : []; } catch (e) { return []; }
+    }
+    function rememberToolUse(card) {
+      if (!card) return;
+      var url = card.getAttribute('data-tool-url');
+      var name = card.getAttribute('data-tool-name') || url;
+      if (!url) return;
+      try {
+        var l = readRecentTools().filter(function (x) { return x.url !== url; });
+        l.unshift({ url: url, name: name, at: Date.now() });
+        localStorage.setItem('gb_recent_tools_v1', JSON.stringify(l.slice(0, 20)));
+      } catch (e) {}
+    }
+    function applyToolFilters() {
+      var grid = document.getElementById('all-tools');
+      var search = document.getElementById('toolsSearch');
+      var typeEl = document.getElementById('toolsType');
+      var sortEl = document.getElementById('toolsSort');
+      var empty = document.getElementById('toolsEmpty');
+      var count = document.getElementById('toolsCount');
+      if (!grid || !search || !typeEl || !sortEl) return;
+      var cards = Array.prototype.slice.call(grid.querySelectorAll('.tool-card'));
+      cards.forEach(function (c, i) { if (c.dataset.toolOrder == null) c.dataset.toolOrder = String(i); });
+      var q = search.value.trim().toLowerCase();
+      var type = typeEl.value;
+      var sort = sortEl.value;
+      var recent = readRecentTools();
+      var recentMap = {};
+      recent.forEach(function (x) { recentMap[x.url] = Number(x.at) || 0; });
+      var visible = 0;
+      cards.forEach(function (c) {
+        var name = String(c.getAttribute('data-tool-name') || c.textContent || '').toLowerCase();
+        var desc = String((c.querySelector('p') || {}).textContent || '').toLowerCase();
+        var game = c.getAttribute('data-tool-game') === '1';
+        var ok = (!q || name.indexOf(q) !== -1 || desc.indexOf(q) !== -1) && (type === 'all' || (type === 'game' ? game : !game));
+        c.style.display = ok ? '' : 'none';
+        if (ok) visible++;
+      });
+      cards.sort(function (a, b) {
+        if (sort === 'recent') return (recentMap[b.getAttribute('data-tool-url')] || 0) - (recentMap[a.getAttribute('data-tool-url')] || 0);
+        if (sort === 'updated') return (Number(b.getAttribute('data-tool-updated')) || 0) - (Number(a.getAttribute('data-tool-updated')) || 0);
+        if (sort === 'name') return String(a.getAttribute('data-tool-name') || '').localeCompare(String(b.getAttribute('data-tool-name') || ''), 'zh-CN');
+        return (Number(a.getAttribute('data-tool-order')) || 0) - (Number(b.getAttribute('data-tool-order')) || 0);
+      });
+      cards.forEach(function (c) { grid.appendChild(c); });
+      if (empty) empty.style.display = visible ? 'none' : 'block';
+      if (count) count.textContent = '显示 ' + visible + ' 个工具';
+    }
+    function initToolControls() {
+      if (toolFilterReady) return;
+      var grid = document.getElementById('all-tools');
+      var search = document.getElementById('toolsSearch');
+      var typeEl = document.getElementById('toolsType');
+      var sortEl = document.getElementById('toolsSort');
+      if (!grid || !search || !typeEl || !sortEl) return;
+      toolFilterReady = true;
+      var timer = null;
+      search.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(applyToolFilters, 160); });
+      typeEl.addEventListener('change', applyToolFilters);
+      sortEl.addEventListener('change', applyToolFilters);
+      grid.addEventListener('click', function (e) {
+        if (e.target.closest('.favorite-btn')) return;
+        var card = e.target.closest('.tool-card');
+        if (card) rememberToolUse(card);
+      });
+      applyToolFilters();
+    }
 
     renderUserArea();
   </script>
