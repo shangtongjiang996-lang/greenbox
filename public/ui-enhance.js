@@ -178,7 +178,10 @@
           out.push({
             module: mod, state: s, name: s.name || s.filename || '未命名文件', size: size, done: done,
             pct: size > 0 ? Math.max(0, Math.min(100, Math.round(done / size * 100))) : 0,
-            createdAt: created
+            createdAt: created,
+            updatedAt: Number(s.updatedAt || 0),
+            speed: Number(s.transferSpeed) || 0,
+            eta: Number(s.etaSeconds) || 0
           });
         } catch (e) {}
       });
@@ -191,6 +194,13 @@
       var count = readTasks(false).length;
       el.textContent = count > 99 ? '99+' : String(count);
       el.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+    function formatTaskBytes(n) {
+      n = Number(n) || 0;
+      if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+      if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+      if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+      return Math.round(n) + ' B';
     }
     function timeLabel(ts) {
       if (!ts) return '保存时间未知';
@@ -228,10 +238,10 @@
         html += '<div style="padding:12px;border:1px solid var(--border,#dbe7dc);border-radius:12px;margin-bottom:10px;">' +
           '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">' +
           '<div style="min-width:0;"><b style="word-break:break-word;color:var(--text,#1b2b22);">' + esc(t.name) + '</b> <span style="font-size:.72rem;color:var(--muted,#64748b);white-space:nowrap;">' + esc(t.module.label) + '</span></div>' +
-          '<div style="font-size:.74rem;color:var(--muted,#64748b);white-space:nowrap;">' + t.pct + '%</div>' +
+          '<div style="font-size:.74rem;color:var(--muted,#64748b);white-space:nowrap;">' + esc(formatTaskBytes(t.done) + ' / ' + formatTaskBytes(t.size) + ' · ' + t.pct + '%') + '</div>' +
           '</div>' +
           '<div style="height:5px;background:var(--bg-alt,#eef3ef);border-radius:999px;overflow:hidden;margin:8px 0 6px;"><div style="height:100%;width:' + t.pct + '%;background:var(--primary,#16a34a);border-radius:999px;"></div></div>' +
-          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:.75rem;color:var(--muted,#64748b);"><span>' + esc(timeLabel(t.createdAt)) + '</span><div style="display:flex;gap:6px;">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:.75rem;color:var(--muted,#64748b);"><span>' + esc(timeLabel(t.createdAt)) + (t.speed > 0 ? ' · 上次 ' + esc(formatTaskBytes(t.speed) + '/s') : '') + (t.eta > 0 ? ' · 剩余约 ' + t.eta + ' 秒' : '') + '</span><div style="display:flex;gap:6px;">' +
           '<button type="button" data-task-continue="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;">继续上传</button>' +
           '<button type="button" data-task-cancel="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;background:#dc2626;">取消并清理</button>' +
           '</div></div></div>';

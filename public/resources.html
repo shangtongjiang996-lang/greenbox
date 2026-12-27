@@ -376,7 +376,9 @@
   let uploadState = null;
   let uploading = false;
   let paused = false;
-  let currentXhr = null;
+  let currentXhrs = new Set();
+  let resourcePartProgress = new Map();
+  let resourceUploadRun = { startedAt: 0, startBytes: 0 };
   let resumePick = false;
 
   function formatSize(bytes) {
@@ -558,25 +560,40 @@
     if (selectedFile) document.getElementById('startUploadBtn').style.display = 'block';
   }
 
-  function uploadPart(url, partNumber, partSize, baseBytes) {
+  function uploadPart(url, partNumber, partSize) {
     return new Promise((resolve, reject) => {
       const start = (partNumber - 1) * partSize;
       const blob = selectedFile.slice(start, Math.min(start + partSize, selectedFile.size));
       const xhr = new XMLHttpRequest();
-      currentXhr = xhr;
+      currentXhrs.add(xhr);
       xhr.open('PUT', url, true);
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) updateProgress(baseBytes + e.loaded);
+        if (e.lengthComputable) {
+          resourcePartProgress.set(partNumber, Math.min(Number(e.loaded) || 0, blob.size));
+          let active = 0; resourcePartProgress.forEach(function (v) { active += v; });
+          updateProgress(bytesOfParts(uploadState.uploaded, partSize, selectedFile.size) + active);
+        }
       };
       xhr.onload = () => {
-        currentXhr = null;
+        currentXhrs.delete(xhr); resourcePartProgress.delete(partNumber);
         if (xhr.status >= 200 && xhr.status < 300) resolve();
         else reject(new Error('HTTP ' + xhr.status));
       };
-      xhr.onerror = () => { currentXhr = null; reject(new Error('网络中断')); };
-      xhr.onabort = () => { currentXhr = null; reject(new Error('已暂停')); };
+      xhr.onerror = () => { currentXhrs.delete(xhr); resourcePartProgress.delete(partNumber); reject(new Error('网络中断')); };
+      xhr.onabort = () => { currentXhrs.delete(xhr); resourcePartProgress.delete(partNumber); reject(new Error('已暂停')); };
       xhr.send(blob);
     });
+  }
+
+  function resourceSpeedNote(doneBytes) {
+    const elapsed = (Date.now() - resourceUploadRun.startedAt) / 1000;
+    const delta = doneBytes - resourceUploadRun.startBytes;
+    if (elapsed < 0.7 || delta <= 0) return '';
+    const speed = delta / elapsed;
+    const remain = Math.max(0, selectedFile.size - doneBytes);
+    const eta = speed > 0 ? Math.ceil(remain / speed) : 0;
+    if (uploadState) { uploadState.transferSpeed = Math.round(speed); uploadState.etaSeconds = eta; }
+    return ' · ' + formatSize(speed) + '/s' + (eta > 0 ? ' · 剩余约 ' + eta + ' 秒' : '');
   }
 
   async function runUpload() {
@@ -602,44 +619,63 @@
       uploadState.uploaded = Array.from(done);
       saveUploadState();
       let doneBytes = bytesOfParts(uploadState.uploaded, partSize, selectedFile.size);
+      resourceUploadRun.startedAt = Date.now();
+      resourceUploadRun.startBytes = doneBytes;
+      resourcePartProgress.clear();
       updateProgress(doneBytes);
-
-      for (let i = 1; i <= totalParts; i++) {
-        if (paused) { setUploadStatus('已暂停，可点“继续”恢复'); return; }
-        if (done.has(i)) continue;
-
-        let ok = false;
-        let lastErr = null;
-        for (let attempt = 1; attempt <= 4; attempt++) {
-          if (paused) break;
-          try {
-            setUploadStatus(`上传第 ${i}/${totalParts} 片（第 ${attempt} 次尝试）`);
-            const { url } = await api('/api/resource/multipart/part-url', {
-              method: 'POST',
-              body: { key: uploadState.key, uploadId: uploadState.uploadId, partNumber: i, storageId: uploadState.storageId || 'default' },
-            });
-            await uploadPart(url, i, partSize, doneBytes);
-            ok = true;
-            break;
-          } catch (e) {
-            lastErr = e;
-            if (paused) break;
-            setUploadStatus(`第 ${i} 片失败：${e.message}，${attempt < 4 ? '正在重试...' : '已暂停'}`);
-            if (attempt < 4) await sleep(700 * attempt);
-          }
-        }
-        if (!ok) {
+      const missingParts = [];
+      for (let i = 1; i <= totalParts; i++) if (!done.has(i)) missingParts.push(i);
+      let nextPart = 0;
+      let partError = null;
+      const resourceWorker = async function () {
+        while (true) {
           if (paused) { setUploadStatus('已暂停，可点“继续”恢复'); return; }
-          throw lastErr || new Error('分片上传失败');
+          if (partError) throw partError;
+          const idx = nextPart++;
+          if (idx >= missingParts.length) return;
+          const i = missingParts[idx];
+          let ok = false;
+          let lastErr = null;
+          for (let attempt = 1; attempt <= 4; attempt++) {
+            if (paused) break;
+            try {
+              setUploadStatus('上传中 · 已完成 ' + done.size + '/' + totalParts + ' 片 · ' + formatSize(bytesOfParts(uploadState.uploaded, partSize, selectedFile.size)) + ' / ' + formatSize(selectedFile.size));
+              const { url } = await api('/api/resource/multipart/part-url', {
+                method: 'POST',
+                body: { key: uploadState.key, uploadId: uploadState.uploadId, partNumber: i, storageId: uploadState.storageId || 'default' },
+              });
+              if (paused) throw new Error('已暂停');
+              await uploadPart(url, i, partSize);
+              ok = true; break;
+            } catch (e) {
+              lastErr = e;
+              if (paused) break;
+              setUploadStatus('第 ' + i + ' 片失败：' + e.message + (attempt < 4 ? '，正在重试...' : '，已暂停'));
+              if (attempt < 4) await sleep(700 * attempt);
+            }
+          }
+          if (!ok) {
+            if (paused) { setUploadStatus('已暂停，可点“继续”恢复'); return; }
+            throw lastErr || new Error('分片上传失败');
+          }
+          resourcePartProgress.delete(i);
+          done.add(i);
+          uploadState.uploaded = Array.from(done).sort(function (a, b) { return a - b; });
+          uploadState.updatedAt = Date.now();
+          doneBytes = bytesOfParts(uploadState.uploaded, partSize, selectedFile.size);
+          const note = resourceSpeedNote(doneBytes);
+          saveUploadState();
+          updateProgress(doneBytes);
+          setUploadStatus('上传中' + note + ' · ' + formatSize(doneBytes) + ' / ' + formatSize(selectedFile.size));
         }
-
-        done.add(i);
-        doneBytes += Math.max(0, Math.min(partSize, selectedFile.size - (i - 1) * partSize));
-        uploadState.uploaded = Array.from(done);
-        saveUploadState();
-        updateProgress(doneBytes);
+      };
+      try {
+        await Promise.all(Array.from({ length: Math.min(3, missingParts.length || 1) }, resourceWorker));
+      } catch (e) {
+        if (paused) throw e;
+        currentXhrs.forEach(function (xhr) { try { xhr.abort(); } catch (err) {} });
+        throw partError || e;
       }
-
       if (paused) { setUploadStatus('已暂停'); return; }
       setUploadStatus('正在合并文件...');
       const finishedCategory = uploadState.category;
@@ -814,7 +850,7 @@
     if (uploading) {
       if (paused) return;
       paused = true;
-      if (currentXhr) { try { currentXhr.abort(); } catch (e) {} }
+      currentXhrs.forEach(function (xhr) { try { xhr.abort(); } catch (e) {} });
       btn.textContent = '继续';
       setUploadStatus('正在暂停...');
     } else if (paused) {
