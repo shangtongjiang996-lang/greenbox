@@ -6867,6 +6867,12 @@
           history.replaceState(null, '', location.pathname);
         }, 450);
       }
+      if (!postParam && !shareResource && params.get('resumeUpload') === 'forum') {
+        setTimeout(function () {
+          openNewPost();
+          history.replaceState(null, '', location.pathname);
+        }, 450);
+      }
     })();
   })();
   </script>
@@ -10525,6 +10531,13 @@
         loadQuota();
         loadStorages();
         restoreUploadState();
+        if (new URLSearchParams(location.search).get('resumeUpload') === 'resources') {
+          setTimeout(function () {
+            const panel = document.getElementById('uploadPanel');
+            if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            history.replaceState(null, '', location.pathname);
+          }, 350);
+        }
       }
     } catch (e) {}
   }
@@ -10878,6 +10891,7 @@
           title: title,
           category: category,
           uploaded: [],
+          createdAt: Date.now(),
         };
         saveUploadState();
       } catch (e) {

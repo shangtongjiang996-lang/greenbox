@@ -2446,6 +2446,12 @@
           history.replaceState(null, '', location.pathname);
         }, 450);
       }
+      if (!postParam && !shareResource && params.get('resumeUpload') === 'forum') {
+        setTimeout(function () {
+          openNewPost();
+          history.replaceState(null, '', location.pathname);
+        }, 450);
+      }
     })();
   })();
   </script>
