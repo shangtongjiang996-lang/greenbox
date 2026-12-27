@@ -8053,6 +8053,7 @@
     <h3>添加好友</h3>
     <label>对方用户名（ID）</label>
     <input type="text" id="addFriendUsername" placeholder="输入对方的用户名" autocomplete="off">
+        <div id="addFriendSuggestions" style="display:none;margin-top:6px;max-height:230px;overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--card-bg);"></div>
     <label>验证消息 <span class="hint">可选</span></label>
     <input type="text" id="addFriendMessage" placeholder="你好，我是…" maxlength="100">
     <div class="modal-actions">
@@ -8892,7 +8893,7 @@
   function renderFinder(el) {
     el.innerHTML = `
       <div class="dm-finder-search">
-        <input class="dm-search" id="finderInput" placeholder="输入用户名精确查找…" style="display:block;">
+        <input class="dm-search" id="finderInput" placeholder="输入昵称、用户名或简介进行模糊搜索…" style="display:block;">
         <div class="btn-row">
           <button class="dm-btn dm-btn-confirm" id="finderBtn" style="flex:1;">查找</button>
           <button class="dm-btn dm-btn-cancel" id="finderAddBtn">添加</button>
@@ -8912,88 +8913,67 @@
   async function doFinderSearch() {
     const input = document.getElementById('finderInput');
     const kw = input.value.trim();
-    if (!kw) { document.getElementById('finderResult').innerHTML = ''; finderResults = null; return; }
     const resultEl = document.getElementById('finderResult');
-    resultEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">查找中…</div>';
+    if (!kw) { resultEl.innerHTML = ''; finderResults = null; return; }
+    resultEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">正在搜索…</div>';
     try {
-      const data = await api('/api/social/user/' + encodeURIComponent(kw));
-      finderResults = data;
+      const data = await api('/api/social/users/search?q=' + encodeURIComponent(kw));
+      finderResults = Array.isArray(data.items) ? data.items : [];
       renderFinderResult();
     } catch (e) {
       finderResults = null;
-      resultEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">未找到用户「${esc(kw)}」</div>`;
+      resultEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">搜索失败：' + esc(e.message || '请稍后重试') + '</div>';
     }
   }
 
   function renderFinderResult() {
     const el = document.getElementById('finderResult');
     if (!finderResults) { el.innerHTML = ''; return; }
-    const u = finderResults;
-    const av = avatarHtml(u.username, u.hasAvatar, { online: u.online });
-    let relText = '';
-    let relBtn = '';
-    if (u.relation === 'self') relText = '这是你自己';
-    else if (u.relation === 'friend') { relText = '已是好友'; }
-    else if (u.relation === 'outgoing') relText = '已发送申请，等待对方处理';
-    else if (u.relation === 'incoming') {
-      relText = '对方已向你发送申请';
-      relBtn = `<button class="dm-btn dm-btn-confirm" id="finderAcceptBtn">立即接受</button>`;
-    }
-    else if (u.relation === 'blocked_by_me') relText = '你已拉黑对方';
-    else if (u.relation === 'blocked_me') relText = '对方已将你拉黑';
-
-    el.innerHTML = `
-      <div style="display:flex;gap:12px;align-items:center;padding:14px;background:var(--bg-alt);border-radius:14px;margin-bottom:10px;">
-        ${av}
-        <div style="flex:1;min-width:0;">
-          <div style="font-weight:700;font-size:14px;color:var(--text);">${esc(u.displayName)}</div>
-          <div style="font-size:12px;color:var(--muted);">@${esc(u.username)}</div>
-          ${u.bio ? `<div style="font-size:12.5px;color:var(--muted);margin-top:4px;">${esc(u.bio)}</div>` : ''}
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${u.canDM ? `<button class="dm-mini-btn" data-cid-peer="${esc(u.username)}" title="私聊"><svg class="ico" aria-hidden="true"><use href="/icons.svg#chat"/></svg></button>` : ''}
-          <button class="dm-mini-btn" data-view-user="${esc(u.username)}" title="主页"><svg class="ico" aria-hidden="true"><use href="/icons.svg#user"/></svg></button>
-        </div>
-      </div>
-      ${relText ? `<div style="padding:6px 4px;font-size:12.5px;color:var(--muted);">${relText}</div>` : ''}
-      ${relBtn}
-      ${u.canFriendRequest ? `<button class="dm-btn dm-btn-confirm" id="finderReqBtn" style="width:100%;margin-top:8px;">发送好友申请</button>` : ''}
-    `;
-
-    el.querySelectorAll('[data-cid-peer]').forEach(b => {
-      b.addEventListener('click', () => openConvo(b.dataset.cidPeer));
-    });
-    el.querySelectorAll('[data-view-user]').forEach(b => {
-      b.addEventListener('click', () => {
-        location.href = '/user.html?u=' + encodeURIComponent(b.dataset.viewUser);
+    const list = Array.isArray(finderResults) ? finderResults : [finderResults];
+    if (!list.length) { el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">没有找到匹配的用户，试试昵称或用户名的片段。</div>'; return; }
+    el.innerHTML = list.map(function (u) {
+      const av = avatarHtml(u.username, u.hasAvatar, { online: u.online });
+      let relText = '';
+      if (u.relation === 'friend') relText = '已是好友';
+      else if (u.relation === 'outgoing') relText = '已发送申请，等待对方处理';
+      else if (u.relation === 'incoming') relText = '对方已向你发送申请';
+      else if (u.relation === 'blocked_by_me') relText = '你已拉黑对方';
+      else if (u.relation === 'blocked_me') relText = '对方已将你拉黑';
+      return '<div style="padding:12px;background:var(--bg-alt);border-radius:14px;margin-bottom:10px;">' +
+        '<div style="display:flex;gap:12px;align-items:center;">' + av +
+        '<div style="flex:1;min-width:0;"><div style="font-weight:700;font-size:14px;color:var(--text);">' + esc(u.displayName || u.username) + '</div>' +
+        '<div style="font-size:12px;color:var(--muted);">@' + esc(u.username) + '</div>' +
+        (u.bio ? '<div style="font-size:12.5px;color:var(--muted);margin-top:4px;">' + esc(u.bio) + '</div>' : '') + '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:6px;">' +
+        (u.canDM ? '<button class="dm-mini-btn" type="button" data-finder-chat="' + esc(u.username) + '" title="私聊"><svg class="ico" aria-hidden="true"><use href="/icons.svg#chat"/></svg></button>' : '') +
+        '<button class="dm-mini-btn" type="button" data-finder-view="' + esc(u.username) + '" title="主页"><svg class="ico" aria-hidden="true"><use href="/icons.svg#user"/></svg></button>' +
+        '</div></div>' +
+        (relText ? '<div style="padding:6px 2px 0;font-size:12.5px;color:var(--muted);">' + relText + '</div>' : '') +
+        '<div style="display:flex;gap:8px;margin-top:8px;">' +
+        (u.canAccept ? '<button type="button" class="dm-btn dm-btn-confirm" data-finder-accept="' + esc(u.username) + '" style="flex:1;">立即接受</button>' : '') +
+        (u.canFriendRequest ? '<button type="button" class="dm-btn dm-btn-confirm" data-finder-request="' + esc(u.username) + '" style="flex:1;">发送好友申请</button>' : '') +
+        '</div></div>';
+    }).join('');
+    el.querySelectorAll('[data-finder-chat]').forEach(function (b) { b.addEventListener('click', function () { openConvo(b.getAttribute('data-finder-chat')); }); });
+    el.querySelectorAll('[data-finder-view]').forEach(function (b) { b.addEventListener('click', function () { location.href = '/user.html?u=' + encodeURIComponent(b.getAttribute('data-finder-view')); }); });
+    el.querySelectorAll('[data-finder-request]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const username = b.getAttribute('data-finder-request');
+        b.disabled = true;
+        try { const r = await api('/api/social/friends/request', { method: 'POST', body: { username: username } }); showToast(r.msg || '申请已发送', 'success'); await doFinderSearch(); }
+        catch (e) { showToast(e.message, 'error'); b.disabled = false; }
       });
     });
-    const reqBtn = document.getElementById('finderReqBtn');
-    if (reqBtn) {
-      reqBtn.addEventListener('click', async () => {
-        try {
-          const r = await api('/api/social/friends/request', { method: 'POST', body: { username: u.username } });
-          showToast(r.msg || '申请已发送', 'success');
-          doFinderSearch();
-        } catch (e) { showToast(e.message, 'error'); }
+    el.querySelectorAll('[data-finder-accept]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const username = b.getAttribute('data-finder-accept');
+        b.disabled = true;
+        try { await api('/api/social/friends/accept', { method: 'POST', body: { from: username } }); showToast('已添加好友', 'success'); await refreshAll(); await doFinderSearch(); }
+        catch (e) { showToast(e.message, 'error'); b.disabled = false; }
       });
-    }
-    const acceptBtn = document.getElementById('finderAcceptBtn');
-    if (acceptBtn) {
-      acceptBtn.addEventListener('click', async () => {
-        try {
-          await api('/api/social/friends/accept', { method: 'POST', body: { from: u.username } });
-          showToast('已添加好友', 'success');
-          await refreshAll();
-          doFinderSearch();
-        } catch (e) { showToast(e.message, 'error'); }
-      });
-    }
+    });
   }
 
-  // ============================================================
-  //  会话 / 消息
-  // ============================================================
   async function openConvo(peer) {
     if (!peer || !me) return;
     let conv = convos.find(c => c.peer === peer);
@@ -9616,7 +9596,32 @@
     finally { btn.disabled = false; }
   }
 
+  function setupAddFriendSuggestions() {
+    const input = document.getElementById('addFriendUsername');
+    const box = document.getElementById('addFriendSuggestions');
+    if (!input || !box || input.__gbFriendSearchReady) return;
+    input.__gbFriendSearchReady = true;
+    let timer = null, seq = 0;
+    function hide() { box.style.display = 'none'; }
+    function render(items) {
+      if (!items.length) { box.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:12.5px;">没有匹配的用户</div>'; box.style.display = 'block'; return; }
+      box.innerHTML = items.slice(0, 6).map(function (u) {
+        return '<button type="button" data-add-friend-pick="' + esc(u.username) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:8px 10px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);font:inherit;font-size:.82rem;text-align:left;cursor:pointer;"><span><b>' + esc(u.displayName || u.username) + '</b> <span style="color:var(--muted);">@' + esc(u.username) + '</span></span><span style="color:var(--muted);font-size:.72rem;">' + (u.relation === 'friend' ? '已是好友' : u.relation === 'outgoing' ? '已申请' : u.relation === 'incoming' ? '待接受' : '选择') + '</span></button>';
+      }).join('');
+      box.style.display = 'block';
+      box.querySelectorAll('[data-add-friend-pick]').forEach(function (b) { b.addEventListener('click', function () { input.value = b.getAttribute('data-add-friend-pick'); hide(); input.focus(); }); });
+    }
+    input.addEventListener('input', function () {
+      clearTimeout(timer); const q = input.value.trim(); if (!q) { hide(); return; }
+      timer = setTimeout(async function () { const my = ++seq; try { const data = await api('/api/social/users/search?q=' + encodeURIComponent(q)); if (my !== seq) return; render(Array.isArray(data.items) ? data.items : []); } catch (e) { hide(); } }, 220);
+    });
+    input.addEventListener('blur', function () { setTimeout(hide, 180); });
+    input.addEventListener('focus', function () { if (input.value.trim() && box.children.length) box.style.display = 'block'; });
+    box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  }
+
   function openAddFriendModal() {
+    setupAddFriendSuggestions();
     document.getElementById('addFriendUsername').value = '';
     document.getElementById('addFriendMessage').value = '';
     document.getElementById('dmAddFriendModal').classList.add('show');

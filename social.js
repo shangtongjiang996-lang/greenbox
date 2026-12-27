@@ -445,6 +445,58 @@ function registerSocialRoutes(app, deps) {
   });
 
   // ---------- 用户公开主页 ----------
+  app.get('/api/social/users/search', async (req, res) => {
+    const me = await auth(req);
+    if (!me) return res.status(401).json({ error: '请先登录' });
+    const q = String(req.query.q || '').trim().toLowerCase();
+    if (!q || q.length > 50) return res.json({ items: [], total: 0 });
+    const users = (await kvGet('users')) || {};
+    const myFriends = await getFriends(me.username);
+    const myOut = await getOutgoingRequests(me.username);
+    const candidates = [];
+    for (const username of Object.keys(users)) {
+      if (username === me.username) continue;
+      const prof = await publicProfile(username);
+      const uname = username.toLowerCase();
+      const dn = String(prof.displayName || '').toLowerCase();
+      const bio = String(prof.bio || '').toLowerCase();
+      let score = 0;
+      if (uname === q) score += 120;
+      else if (uname.startsWith(q)) score += 80;
+      else if (uname.includes(q)) score += 60;
+      if (dn === q) score += 40;
+      else if (dn.includes(q)) score += 25;
+      if (bio.includes(q)) score += 10;
+      if (score > 0) candidates.push({ prof, score });
+    }
+    candidates.sort(function (a, b) { return b.score - a.score || a.prof.username.localeCompare(b.prof.username); });
+    const top = candidates.slice(0, 12);
+    const items = await Promise.all(top.map(async function (c) {
+      const u = c.prof;
+      const st = await getUserSettings(u.username);
+      const theirFriends = await getFriends(u.username);
+      const theirOut = await getOutgoingRequests(u.username);
+      let relation = 'none';
+      if (myFriends.some(function (f) { return f.username === u.username && !f.blocked; })) relation = 'friend';
+      else if (myFriends.some(function (f) { return f.username === u.username && f.blocked; })) relation = 'blocked_by_me';
+      else if (theirFriends.some(function (f) { return f.username === me.username && f.blocked; })) relation = 'blocked_me';
+      else if (myOut.some(function (r) { return r.to === u.username; })) relation = 'outgoing';
+      else if (theirOut.some(function (r) { return r.to === me.username; })) relation = 'incoming';
+      return {
+        username: u.username,
+        displayName: u.displayName,
+        bio: u.bio,
+        hasAvatar: u.hasAvatar,
+        role: u.role,
+        relation: relation,
+        canDM: relation !== 'blocked_by_me' && relation !== 'blocked_me' && st.allowStrangerMsg,
+        canFriendRequest: relation !== 'blocked_by_me' && relation !== 'blocked_me' && relation !== 'friend' && relation !== 'outgoing' && st.friendPolicy !== 'closed',
+        canAccept: relation === 'incoming',
+      };
+    }));
+    res.json({ items: items, total: candidates.length });
+  });
+
   app.get('/api/social/user/:username', async (req, res) => {
     const username = req.params.username;
     const users = (await kvGet('users')) || {};
