@@ -12771,6 +12771,73 @@
     if (!NAV_PAGES[view]) return { view: 'home', search: '' };
     return { view: view, search: m[2] || '' };
   }
+  var navIndicator = null;
+  var navIndicatorReady = false;
+  var navIndicatorScheduled = false;
+  function ensureNavIndicator() {
+    if (navIndicator) return navIndicator;
+    var nav = document.querySelector('nav.navbar');
+    var ul = nav && nav.querySelector('.nav-links');
+    if (!nav || !ul) return null;
+    var style = document.createElement('style');
+    style.id = 'gb-nav-indicator-style';
+    style.textContent = '.navbar .nav-links a.active::after{display:none!important}' +
+      '#gb-nav-indicator{position:absolute;left:0;top:0;height:3px;border-radius:3px;background:var(--primary);pointer-events:none;opacity:0;z-index:3;transition:transform .34s cubic-bezier(.22,1,.36,1),width .34s cubic-bezier(.22,1,.36,1),opacity .18s;will-change:transform,width}' +
+      '#gb-nav-indicator.gb-nav-visible{opacity:1}' +
+      '@media(prefers-reduced-motion:reduce){#gb-nav-indicator{transition:none}}';
+    document.head.appendChild(style);
+    navIndicator = document.createElement('span');
+    navIndicator.id = 'gb-nav-indicator';
+    navIndicator.setAttribute('aria-hidden', 'true');
+    nav.appendChild(navIndicator);
+    var reposition = function () { scheduleNavIndicator(); };
+    window.addEventListener('resize', reposition);
+    window.addEventListener('load', reposition);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(reposition).catch(function () {});
+    if (window.ResizeObserver) {
+      try {
+        var ro = new ResizeObserver(reposition);
+        ro.observe(nav.querySelector('.container') || nav);
+        ro.observe(ul);
+      } catch (e) {}
+    }
+    try {
+      var mo = new MutationObserver(reposition);
+      mo.observe(ul, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+    } catch (e) {}
+    return navIndicator;
+  }
+  function scheduleNavIndicator() {
+    if (navIndicatorScheduled) return;
+    navIndicatorScheduled = true;
+    requestAnimationFrame(function () { navIndicatorScheduled = false; positionNavIndicator(); });
+  }
+  function positionNavIndicator() {
+    var ind = ensureNavIndicator();
+    if (!ind) return;
+    var nav = ind.parentNode;
+    var active = document.querySelector('nav.navbar .nav-links a.active');
+    if (!active) { ind.classList.remove('gb-nav-visible'); return; }
+    var r = active.getBoundingClientRect();
+    var nr = nav.getBoundingClientRect();
+    if (!r.width || !r.height || getComputedStyle(active).display === 'none') { ind.classList.remove('gb-nav-visible'); return; }
+    var cs = getComputedStyle(active);
+    var pl = parseFloat(cs.paddingLeft) || 0;
+    var pr = parseFloat(cs.paddingRight) || 0;
+    var width = Math.max(0, r.width - pl - pr);
+    var x = r.left - nr.left + pl;
+    var y = r.bottom - nr.top - 4.5;
+    if (!navIndicatorReady) ind.style.transition = 'none';
+    ind.style.width = width + 'px';
+    ind.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+    if (!navIndicatorReady) {
+      void ind.offsetWidth;
+      ind.style.transition = '';
+      navIndicatorReady = true;
+    }
+    ind.classList.add('gb-nav-visible');
+  }
+
   function setNavActive(view) {
     var links = document.querySelectorAll('nav.navbar .nav-links a[href]');
     for (var i = 0; i < links.length; i++) {
@@ -12778,6 +12845,7 @@
       var u = pathOfUrl(a.getAttribute('href'), '/index.html');
       a.classList.toggle('active', !!u && viewFromPath(u.pathname) === view);
     }
+    positionNavIndicator();
   }
   function scopeBaseCss(css) {
     return css.replace(/(?<![\w.#-])body(?![\w-])/g, '.gb-view-body').replace(/(?<![\w.#-])html(?![\w-])/g, '.gb-view-never').replace(/:root\b/g, '.gb-view-never');
