@@ -9871,6 +9871,12 @@ app.post('/api/forum/posts/:id/comments', upload.array('images', 2), async (req,
   await kvPut(`forum_score:${session.username}`, userScore + 2);
   await trust.adjustTrust(session.username, trust.SCORE_RULES.forumComment, '发表论坛评论', { actor: session.username });
   await notifyMentionedUsers(comment.content, session.username, comment.authorDisplay, post.title, post.id);
+  const mentionedAuthors = extractMentionedUsers(comment.content, session.username);
+  if (post.author && post.author !== session.username && !mentionedAuthors.includes(post.author)) {
+    try {
+      await pushSystemNotification(post.author, '你的帖子有新回复', comment.authorDisplay + ' 回复了你的帖子《' + post.title + '》：' + comment.content.slice(0, 140), 'info', 'social', '/forum.html?post=' + encodeURIComponent(post.id));
+    } catch (e) {}
+  }
 
   res.json({ success: true, comment });
 });
