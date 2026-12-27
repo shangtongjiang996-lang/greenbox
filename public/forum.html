@@ -2154,6 +2154,7 @@
         const finished = await api('/api/resource/multipart/complete', { method: 'POST', body: {
           key: state.key, uploadId: state.uploadId, title: state.title, category: state.category, storageId: state.storageId,
         }});
+        if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'forum', name: state.name, size: state.size, status: 'completed' });
         clearForumVideoState();
         showForumVideoHint('', false);
         return finished;
@@ -2313,6 +2314,7 @@
       try {
         await api('/api/resource/multipart/abort', { method: 'POST', body: { key: s.key, uploadId: s.uploadId, storageId: s.storageId || 'default' } });
       } catch (e) {}
+      if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'forum', name: s.name, size: s.size, status: 'cancelled' });
       clearForumVideoState();
       showForumVideoHint('', false);
       const fi = document.getElementById('newPostVideoFile');

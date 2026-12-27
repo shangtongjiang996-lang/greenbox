@@ -540,6 +540,7 @@
   }
   async function abortState() {
     if (!uploadState) return;
+    if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'resource', name: uploadState.name, size: uploadState.size, status: 'cancelled' });
     try {
       await api('/api/resource/multipart/abort', {
         method: 'POST',
@@ -691,6 +692,7 @@
       });
       setUploadStatus('上传成功');
       updateProgress(selectedFile.size);
+      if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'resource', name: uploadState.name, size: uploadState.size, status: 'completed' });
       clearUploadState();
       document.getElementById('resTitle').value = '';
       document.getElementById('resFile').value = '';

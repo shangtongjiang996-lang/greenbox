@@ -1460,6 +1460,7 @@
         content: dmUploadState.text || '',
         attachment: { key: dmUploadState.key, name: dmUploadState.name, size: dmUploadState.size, mime: dmUploadState.mime },
       };
+      if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'dm', name: dmUploadState.name, size: dmUploadState.size, status: 'completed' });
       const convoId = dmUploadState.convoId;
       clearDmUploadState();
       clearPendingAttachment();
@@ -1489,6 +1490,7 @@
     if (dmUploadState) {
       const s = dmUploadState;
       try { await api('/api/dm/multipart/abort', { method: 'POST', body: { key: s.key, uploadId: s.uploadId } }); } catch (e) {}
+      if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'dm', name: s.name, size: s.size, status: 'cancelled' });
       clearDmUploadState();
     }
     clearPendingAttachment();

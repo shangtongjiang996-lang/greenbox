@@ -207,6 +207,44 @@
       var d = new Date(ts);
       return isNaN(d.getTime()) ? '保存时间未知' : d.toLocaleString('zh-CN');
     }
+    function readUploadHistory() {
+      try {
+        var list = JSON.parse(localStorage.getItem('gb_upload_history_v1') || '[]');
+        return Array.isArray(list) ? list.filter(function (x) { return x && x.name; }) : [];
+      } catch (e) { return []; }
+    }
+    function recordUploadHistory(entry) {
+      if (!entry) return;
+      try {
+        var list = readUploadHistory();
+        list.unshift({
+          module: entry.module || 'dm',
+          name: String(entry.name || '未命名文件'),
+          size: Number(entry.size) || 0,
+          status: entry.status === 'cancelled' ? 'cancelled' : 'completed',
+          at: Number(entry.at) || Date.now()
+        });
+        localStorage.setItem('gb_upload_history_v1', JSON.stringify(list.slice(0, 30)));
+      } catch (e) {}
+    }
+    function renderUploadHistory(overlay) {
+      var wrap = overlay.querySelector('#gbUploadHistoryWrap');
+      if (!wrap) return;
+      var items = readUploadHistory();
+      if (!items.length) { wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+      wrap.style.display = 'block';
+      var labels = { dm: '私信附件', forum: '论坛视频', resource: '资源中心' };
+      var html = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding-top:12px;border-top:1px solid var(--border,#dbe7dc);"><b style="font-size:.86rem;">最近上传记录</b><button type="button" id="gbUploadHistoryClear" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--muted,#64748b);border-radius:8px;padding:4px 8px;font:inherit;font-size:.73rem;cursor:pointer;">清空记录</button></div>';
+      items.slice(0, 10).forEach(function (h) {
+        var cancelled = h.status === 'cancelled';
+        html += '<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;padding:8px 0;border-bottom:1px dashed var(--border,#dbe7dc);"><div style="min-width:0;"><b style="font-size:.8rem;word-break:break-word;">' + esc(h.name) + '</b> <span style="font-size:.7rem;color:var(--muted,#64748b);">' + esc(labels[h.module] || '上传') + '</span><div style="font-size:.72rem;color:var(--muted,#64748b);margin-top:3px;">' + esc(formatTaskBytes(h.size)) + ' · ' + esc(timeLabel(h.at)) + '</div></div><span style="color:' + (cancelled ? '#64748b' : '#16a34a') + ';font-size:.73rem;font-weight:700;white-space:nowrap;">' + (cancelled ? '已取消' : '已完成') + '</span></div>';
+      });
+      wrap.innerHTML = html;
+      wrap.querySelector('#gbUploadHistoryClear').addEventListener('click', function () {
+        try { localStorage.removeItem('gb_upload_history_v1'); } catch (e) {}
+        renderUploadHistory(overlay);
+      });
+    }
     function routeFor(task) {
       var s = task.state;
       if (task.module.kind === 'dm') {
@@ -231,6 +269,7 @@
       refreshTaskCount();
       if (!tasks.length) {
         body.innerHTML = '<div style="padding:26px 0;text-align:center;color:var(--muted,#64748b);font-size:.86rem;">当前没有未完成的上传任务</div>';
+        renderUploadHistory(overlay);
         return;
       }
       var html = '';
@@ -262,10 +301,12 @@
           b.disabled = true;
           await abortTask(task.module, task.state);
           try { localStorage.removeItem(task.module.storage); } catch (e) {}
+          recordUploadHistory({ module: task.module.kind, name: task.name, size: task.size, status: 'cancelled' });
           refreshTaskCount();
           renderTasks(overlay);
         });
       });
+      renderUploadHistory(overlay);
     }
     function openTasksModal() {
       if (document.getElementById('gbUploadTasksOverlay')) return;
@@ -276,7 +317,7 @@
       overlay.innerHTML = '<div style="width:min(640px,100%);max-height:86vh;overflow:auto;background:var(--card-bg,#fff);color:var(--text,#1b2b22);border:1px solid var(--border,#dbe7dc);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);padding:16px;">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;"><h3 style="margin:0;font-size:1.05rem;">上传任务</h3><button type="button" id="gbUploadTasksClose" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;">关闭</button></div>' +
         '<div style="color:var(--muted,#64748b);font-size:.76rem;line-height:1.7;margin-bottom:10px;">任务记录保存在本浏览器，最长保留 24 小时。点击继续上传后回到对应页面，重新选择同一个文件即可从已上传分片继续。正在上传的任务请先暂停。</div>' +
-        '<div id="gbUploadTasksBody"></div></div>';
+        '<div id="gbUploadTasksBody"></div><div id="gbUploadHistoryWrap" style="display:none;"></div></div>';
       document.body.appendChild(overlay);
       function close() {
         overlay.remove();
@@ -300,6 +341,7 @@
     }
     window.gbOpenUploadTasks = openTasksModal;
     window.gbRefreshUploadTasks = refreshTaskCount;
+    window.gbRecordUploadHistory = recordUploadHistory;
     refreshTaskCount();
     setInterval(refreshTaskCount, 15000);
     window.addEventListener('storage', refreshTaskCount);
