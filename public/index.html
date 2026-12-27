@@ -8112,7 +8112,7 @@
           <div class="sub" id="dmChatSub">-</div>
         </div>
         <div class="dm-chat-actions">
-          <button class="dm-icon-btn" id="dmPinBtn" title="置顶会话"><svg class="ico" aria-hidden="true"><use href="/icons.svg#pin"/></svg></button>
+          <button class="dm-icon-btn" id="dmHistoryBtn" title="搜索聊天记录"><svg class="ico" aria-hidden="true"><use href="/icons.svg#search"/></svg></button><button class="dm-icon-btn" id="dmPinBtn" title="置顶会话"><svg class="ico" aria-hidden="true"><use href="/icons.svg#pin"/></svg></button>
           <button class="dm-icon-btn" id="dmMuteBtn" title="免打扰"><svg class="ico" aria-hidden="true"><use href="/icons.svg#bell"/></svg></button>
           <button class="dm-icon-btn" id="dmProfileBtn" title="查看对方主页"><svg class="ico" aria-hidden="true"><use href="/icons.svg#user"/></svg></button>
           <button class="dm-icon-btn" id="dmReportBtn" title="举报这个会话"><svg class="ico" aria-hidden="true"><use href="/icons.svg#shield"/></svg></button>
@@ -8194,6 +8194,21 @@
 </div>
 
 <!-- ============ 添加好友弹窗 ============ -->
+  <!-- ============ 搜索聊天记录 ============ -->
+  <div class="dm-modal-overlay" id="dmHistoryModal">
+    <div class="dm-modal" style="max-width:600px;">
+      <h3>搜索聊天记录</h3>
+      <div style="display:flex;gap:6px;margin-top:10px;">
+        <input class="dm-search" id="dmHistoryInput" placeholder="输入关键词，搜索私聊和群聊记录" maxlength="80" autocomplete="off" style="display:block;flex:1;min-width:0;">
+        <button type="button" class="dm-btn dm-btn-confirm" id="dmHistorySearchBtn" style="flex:none;">搜索</button>
+      </div>
+      <div id="dmHistoryResults" style="margin-top:10px;max-height:48vh;overflow:auto;color:var(--muted);font-size:.84rem;">输入关键词开始搜索</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+        <button type="button" class="dm-btn dm-btn-cancel" id="dmHistoryClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
 <div class="dm-modal-overlay" id="dmAddFriendModal">
   <div class="dm-modal">
     <h3>添加好友</h3>
@@ -10020,6 +10035,68 @@
     } catch (e) { showToast(e.message || '添加失败', 'error'); }
   };
 
+  function openDmHistoryModal() {
+    const modal = document.getElementById('dmHistoryModal');
+    if (!modal) return;
+    modal.classList.add('show');
+    const input = document.getElementById('dmHistoryInput');
+    if (input) setTimeout(function () { input.focus(); }, 80);
+  }
+  function closeDmHistoryModal() {
+    const modal = document.getElementById('dmHistoryModal');
+    if (modal) modal.classList.remove('show');
+  }
+  function renderDmHistoryResults(data) {
+    const box = document.getElementById('dmHistoryResults');
+    if (!box) return;
+    const items = Array.isArray(data && data.items) ? data.items : [];
+    if (!items.length) { box.innerHTML = '<div style="padding:20px;text-align:center;">没有找到匹配的聊天记录</div>'; return; }
+    box.innerHTML = items.map(function (it, idx) {
+      let snippet = it.content || '';
+      if (it.attachmentName) snippet += (snippet ? ' · ' : '') + '[附件] ' + it.attachmentName;
+      if (!snippet) snippet = '（无文本内容）';
+      const when = it.time ? new Date(it.time).toLocaleString('zh-CN') : '';
+      const kind = it.type === 'group' ? '群聊' : '私聊';
+      return '<button type="button" data-history-idx="' + idx + '" style="display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);font:inherit;padding:10px 2px;cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;"><b style="font-size:.84rem;">' + esc(kind + ' · ' + (it.name || it.peer || '会话')) + '</b><span style="font-size:.72rem;color:var(--muted);white-space:nowrap;">' + esc(when) + '</span></div><div style="font-size:.78rem;color:var(--muted);margin-top:4px;word-break:break-word;">' + esc(snippet) + '</div></button>';
+    }).join('');
+    box.querySelectorAll('[data-history-idx]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const it = items[Number(b.getAttribute('data-history-idx'))];
+        if (!it) return;
+        closeDmHistoryModal();
+        try {
+          if (it.type === 'group') await openGroupConvo(it.convId);
+          else await openConvo(it.peer || it.convId.replace(/^p_/, '').split('__').find(function (x) { return x !== me.username; }));
+          if (it.messageId) setTimeout(function () { focusMentionMessage(it.messageId); }, 260);
+        } catch (e) { showToast(e.message || '打开失败', 'error'); }
+      });
+    });
+  }
+  async function doDmHistorySearch() {
+    const input = document.getElementById('dmHistoryInput');
+    const box = document.getElementById('dmHistoryResults');
+    if (!input || !box) return;
+    const q = input.value.trim();
+    if (!q) { box.textContent = '输入关键词开始搜索'; return; }
+    box.textContent = '搜索中...';
+    try {
+      const data = await api('/api/social/dm/search?q=' + encodeURIComponent(q));
+      renderDmHistoryResults(data);
+    } catch (e) { box.textContent = '搜索失败：' + (e.message || '请稍后重试'); }
+  }
+  function bindDmHistorySearch() {
+    const btn = document.getElementById('dmHistoryBtn');
+    const close = document.getElementById('dmHistoryClose');
+    const modal = document.getElementById('dmHistoryModal');
+    const searchBtn = document.getElementById('dmHistorySearchBtn');
+    const input = document.getElementById('dmHistoryInput');
+    if (btn) btn.addEventListener('click', openDmHistoryModal);
+    if (close) close.addEventListener('click', closeDmHistoryModal);
+    if (modal) modal.addEventListener('click', function (e) { if (e.target === modal) closeDmHistoryModal(); });
+    if (searchBtn) searchBtn.addEventListener('click', doDmHistorySearch);
+    if (input) input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doDmHistorySearch(); } });
+  }
+
   function openMoreMenu() {
     if (!currentConvo) return;
     const body = document.getElementById('dmMoreBody');
@@ -10148,6 +10225,7 @@
   //  事件绑定
   // ============================================================
   function bindEvents() {
+    bindDmHistorySearch();
     document.querySelectorAll('.dm-tab-btn').forEach(b => {
       b.addEventListener('click', () => switchTab(b.dataset.tab));
     });

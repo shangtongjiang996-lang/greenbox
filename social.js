@@ -955,6 +955,47 @@ function registerSocialRoutes(app, deps) {
   });
 
   // ---------- 发送消息（REST 备用） ----------
+  app.get('/api/social/dm/search', async (req, res) => {
+    const s = await auth(req);
+    if (!s) return res.status(401).json({ error: '请先登录' });
+    const q = String(req.query.q || '').trim().slice(0, 80);
+    if (!q) return res.json({ items: [], total: 0 });
+    const needle = q.toLowerCase();
+    const convos = await getConvos(s.username);
+    const items = [];
+    let total = 0;
+    for (const c of convos.slice(0, 100)) {
+      let msgs;
+      if (c.type === 'group') {
+        const g = await getDmGroup(c.id);
+        if (!g || !Array.isArray(g.members) || !g.members.includes(s.username)) continue;
+        msgs = await getMessages(c.id);
+      } else {
+        if (!String(c.id || '').startsWith('p_')) continue;
+        const parts = c.id.slice(2).split('__');
+        if (!parts.includes(s.username)) continue;
+        msgs = await getMessages(c.id);
+      }
+      const list = Array.isArray(msgs) ? msgs.slice(-1000) : [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const m = list[i];
+        if (!m || m.recalled) continue;
+        const content = String(m.content || '');
+        const attachmentName = m.attachment && m.attachment.name ? String(m.attachment.name) : '';
+        if ((content + ' ' + attachmentName).toLowerCase().indexOf(needle) === -1) continue;
+        total++;
+        if (items.length < 80) items.push({
+          convId: c.id, type: c.type === 'group' ? 'group' : 'private', peer: c.peer || '',
+          name: c.type === 'group' ? (c.name || c.peerName || '群聊') : (c.peer || ''),
+          messageId: m.id || '', content: content.slice(0, 320), attachmentName: attachmentName,
+          from: m.from || '', time: m.time || 0,
+        });
+      }
+    }
+    items.sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+    res.json({ items: items, total: total });
+  });
+
   app.post('/api/social/dm/messages', async (req, res) => {
     const s = await auth(req);
     if (!s) return res.status(401).json({ error: '请先登录' });
