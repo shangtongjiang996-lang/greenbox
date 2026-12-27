@@ -381,7 +381,7 @@
       overlay.className = 'gb-favorites-overlay';
       overlay.style.cssText = 'position:fixed;inset:0;z-index:10016;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);';
       overlay.innerHTML = '<div style="width:min(760px,100%);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;background:var(--card-bg,#fff);color:var(--text,#1b2b22);border:1px solid var(--border,#dbe7dc);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:15px 16px 8px;"><h3 style="margin:0;font-size:1.08rem;">我的收藏</h3><button type="button" id="gbFavoritesClose" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;">关闭</button></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:15px 16px 8px;"><h3 style="margin:0;font-size:1.08rem;">我的收藏</h3><button type="button" id="gbFavoritesShare" style="border:1px solid var(--primary,#16a34a);background:transparent;color:var(--primary,#16a34a);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;">分享收藏夹</button><button type="button" id="gbFavoritesUnshare" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--muted,#64748b);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;">取消分享</button><button type="button" id="gbFavoritesClose" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;">关闭</button></div>' +
         '<div style="padding:0 16px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><input id="gbFavoritesSearch" type="search" placeholder="搜索标题或简介" autocomplete="off" style="flex:1 1 220px;min-width:160px;border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 10px;font:inherit;font-size:.82rem;"><select id="gbFavoritesSort" style="border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.8rem;"><option value="new">最近收藏优先</option><option value="old">最早收藏优先</option></select><select id="gbFavoritesFolder" aria-label="按分组筛选" style="border:1px solid var(--border,#dbe7dc);border-radius:9px;background:var(--bg,#f6faf5);color:var(--text,#1b2b22);padding:7px 9px;font:inherit;font-size:.8rem;"><option value="all">全部分组</option></select></div>' +
         '<div id="gbFavoritesTabs" style="display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 10px;"></div>' +
         '<div id="gbFavoritesStatus" style="padding:0 16px;color:var(--muted,#64748b);font-size:.78rem;"></div>' +
@@ -402,6 +402,28 @@
       overlay.__gbClose = close;
       overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
       overlay.querySelector('#gbFavoritesClose').addEventListener('click', close);
+      var shareBtn = overlay.querySelector('#gbFavoritesShare');
+      if (shareBtn) shareBtn.addEventListener('click', async function () {
+        if (shareBtn.disabled) return;
+        shareBtn.disabled = true;
+        try {
+          var shared = await requestJson('/api/user/favorites/share', { method: 'POST' });
+          var shareUrl = location.origin + shared.url;
+          var copied = false;
+          try { await navigator.clipboard.writeText(shareUrl); copied = true; } catch (e) {}
+          statusEl.textContent = (copied ? '分享链接已复制：' : '分享链接：') + shareUrl + '（当前收藏快照，重新分享可更新）';
+        } catch (e) { statusEl.textContent = '分享失败：' + (e.message || '请稍后重试'); }
+        finally { shareBtn.disabled = false; }
+      });
+      var unshareBtn = overlay.querySelector('#gbFavoritesUnshare');
+      if (unshareBtn) unshareBtn.addEventListener('click', async function () {
+        if (unshareBtn.disabled) return;
+        unshareBtn.disabled = true;
+        try { await requestJson('/api/user/favorites/share', { method: 'DELETE' }); statusEl.textContent = '已取消分享，旧分享链接已失效。'; }
+        catch (e) { statusEl.textContent = '取消分享失败：' + (e.message || '请稍后重试'); }
+        finally { unshareBtn.disabled = false; }
+      });
+
       document.addEventListener('keydown', onKey);
 
       function filteredItems() {

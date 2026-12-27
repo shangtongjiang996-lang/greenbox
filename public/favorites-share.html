@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>收藏分享 - GreenBox</title>
+<meta name="description" content="查看好友分享的 GreenBox 收藏内容。">
+<link rel="stylesheet" href="/style.css">
+<script>
+(function(){var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',localStorage.getItem('accent')||'green');})();
+</script>
+<style>
+  .fav-share-wrap { max-width: 800px; margin: 2rem auto 4rem; padding: 0 1.1rem; }
+  .fav-share-head { padding: 1.2rem 1.3rem; border: 1px solid var(--border); border-radius: 16px; background: var(--card-bg); box-shadow: var(--shadow); margin-bottom: 1rem; }
+  .fav-share-kicker { color: var(--primary-dark); font-size: .76rem; font-weight: 800; letter-spacing: .04em; }
+  .fav-share-head h1 { margin: .45rem 0 .35rem; font-size: 1.55rem; word-break: break-word; }
+  .fav-share-head p { margin: 0; color: var(--muted); font-size: .83rem; line-height: 1.6; }
+  .fav-share-item { padding: 13px 14px; border: 1px solid var(--border); border-radius: 13px; background: var(--card-bg); margin-bottom: 10px; }
+  .fav-share-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .fav-share-badge { display: inline-block; font-size: .68rem; font-weight: 700; color: #166534; background: #dcfce7; border-radius: 999px; padding: 2px 7px; margin-right: 6px; vertical-align: middle; }
+  .fav-share-folder { display: inline-block; font-size: .7rem; color: #075985; background: #e0f2fe; border-radius: 999px; padding: 2px 7px; margin-right: 7px; }
+  .fav-share-title { font-weight: 700; font-size: .97rem; word-break: break-word; }
+  .fav-share-desc { color: var(--muted); font-size: .82rem; line-height: 1.6; margin-top: 5px; word-break: break-word; }
+  .fav-share-tags { color: var(--muted); font-size: .75rem; margin-top: 5px; }
+  .fav-share-note { color: var(--muted); font-size: .78rem; margin-top: 5px; padding: 7px 9px; border-radius: 8px; background: var(--bg-alt); white-space: pre-wrap; word-break: break-word; }
+  .fav-share-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 9px; }
+  .fav-share-time { color: var(--muted); font-size: .72rem; }
+  .fav-share-open { border: 1px solid var(--border); border-radius: 8px; padding: 5px 11px; text-decoration: none; color: var(--text); font-size: .78rem; font-weight: 700; }
+  .fav-share-open:hover { border-color: var(--primary); color: var(--primary-dark); }
+  .fav-share-empty { padding: 34px 14px; text-align: center; color: var(--muted); font-size: .88rem; line-height: 1.8; background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <div class="container">
+    <a href="/" class="logo">GreenBox</a>
+    <ul class="nav-links">
+      <li><a href="/">首页</a></li>
+      <li><a href="/tools.html">工具</a></li>
+      <li><a href="/forum.html">论坛</a></li>
+      <li><a href="/resources.html">资源中心</a></li>
+    </ul>
+    <div class="navbar-right">
+      <button id="theme-toggle" aria-label="切换主题"><svg class="ico" aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
+    </div>
+  </div>
+</nav>
+<main class="fav-share-wrap">
+  <div class="fav-share-head">
+    <div class="fav-share-kicker">GREENBOX 收藏分享</div>
+    <h1 id="favShareTitle">正在加载收藏分享…</h1>
+    <p id="favShareSub">这是一个公开分享的收藏快照。</p>
+  </div>
+  <div id="favShareContent"><div class="fav-share-empty">正在加载…</div></div>
+</main>
+<script src="/script.js"></script>
+<script>
+(function () {
+  var content = document.getElementById('favShareContent');
+  var titleEl = document.getElementById('favShareTitle');
+  var subEl = document.getElementById('favShareSub');
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); }); }
+  function fmtTime(ts) { if (!ts) return '时间未知'; var d = new Date(Number(ts)); return isNaN(d.getTime()) ? '时间未知' : d.toLocaleString('zh-CN', { hour12: false }); }
+  function label(kind) { return kind === 'tool' ? '工具箱' : kind === 'forum' ? '论坛' : kind === 'resource' ? '资源' : '收藏'; }
+  function fail(msg) {
+    titleEl.textContent = '收藏分享不存在或已失效';
+    subEl.textContent = '请向分享者确认链接是否仍然有效。';
+    content.innerHTML = '<div class="fav-share-empty">' + esc(msg) + '<br><a href="/" style="color:var(--primary-dark);font-weight:700;">返回 GreenBox 首页</a></div>';
+  }
+  var token = new URLSearchParams(location.search).get('t') || '';
+  if (!token) { fail('缺少分享参数。'); return; }
+  fetch('/api/favorites/shared/' + encodeURIComponent(token))
+    .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || '分享不存在或已失效'); return d; }); })
+    .then(function (data) {
+      var owner = data.owner || '用户';
+      var items = Array.isArray(data.items) ? data.items : [];
+      titleEl.textContent = owner + ' 分享的收藏';
+      subEl.textContent = '共 ' + items.length + ' 条收藏 · 分享于 ' + fmtTime(data.createdAt) + ' · 内容为分享时的快照';
+      document.title = owner + ' 分享的收藏 - GreenBox';
+      if (!items.length) { content.innerHTML = '<div class="fav-share-empty">这个收藏夹暂时没有内容。</div>'; return; }
+      content.innerHTML = items.map(function (it) {
+        var tags = Array.isArray(it.tags) && it.tags.length ? '<div class="fav-share-tags">标签：' + esc(it.tags.join('、')) + '</div>' : '';
+        var note = it.note ? '<div class="fav-share-note">备注：' + esc(it.note) + '</div>' : '';
+        var folder = it.folder ? '<span class="fav-share-folder">分组：' + esc(it.folder) + '</span>' : '';
+        return '<div class="fav-share-item"><div class="fav-share-top"><div><span class="fav-share-badge">' + label(it.module) + '</span>' + folder + '<span class="fav-share-title">' + esc(it.title) + '</span></div><a class="fav-share-open" href="' + esc(it.url || '/') + '">打开</a></div>' +
+          (it.description ? '<div class="fav-share-desc">' + esc(it.description) + '</div>' : '') + tags + note +
+          '<div class="fav-share-foot"><span class="fav-share-time">收藏于 ' + esc(fmtTime(it.at)) + '</span></div></div>';
+      }).join('');
+    })
+    .catch(function (e) { fail(e.message || '加载失败，请稍后重试。'); });
+})();
+</script>
+</body>
+</html>

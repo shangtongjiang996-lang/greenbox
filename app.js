@@ -4087,6 +4087,85 @@ app.put('/api/user/favorite-meta', async (req, res) => {
   res.json({ success: true, key: key, meta: meta[key] || null });
 });
 
+async function buildFavoriteShareSnapshot(username) {
+  const items = [];
+  const meta = (await kvGet('favorite_meta:' + username)) || {};
+  function applyMeta(it) {
+    const m = meta[it.module + ':' + it.id] || {};
+    it.folder = String(m.folder || '');
+    it.tags = Array.isArray(m.tags) ? m.tags.slice(0, 10) : [];
+    it.note = String(m.note || '').slice(0, 300);
+    return it;
+  }
+  const toolCatalog = await getFavoriteToolCatalog();
+  const rawTools = (await kvGet('tool_favorites:' + username)) || [];
+  for (const entry of (Array.isArray(rawTools) ? rawTools : []).slice(0, 500)) {
+    const url = typeof entry === 'string' ? entry : String((entry && (entry.url || entry.id)) || '');
+    const tool = toolCatalog[url];
+    if (!tool) continue;
+    items.push(applyMeta({ module: 'tool', id: url, url: url, title: tool.name, description: tool.description || '', at: Number((entry && entry.at) || 0) }));
+  }
+  const forumIds = (await kvGet('forum_fav:' + username)) || [];
+  const forumTimes = (await kvGet('forum_fav_at:' + username)) || {};
+  const forumIndex = await getForumIndex();
+  const forumMap = new Map(forumIndex.map(function (p) { return [p.id, p]; }));
+  for (const id of (Array.isArray(forumIds) ? forumIds : []).slice(0, 500)) {
+    const p = forumMap.get(id);
+    if (!p) continue;
+    items.push(applyMeta({ module: 'forum', id: id, url: '/forum.html?post=' + encodeURIComponent(id), title: p.title || '论坛帖子', description: p.excerpt || '', at: Number(forumTimes[id] || 0) }));
+  }
+  const resourceIds = (await kvGet('resource_favorites:' + username)) || [];
+  const resourceTimes = (await kvGet('resource_favorites_at:' + username)) || {};
+  for (const id of (Array.isArray(resourceIds) ? resourceIds : []).slice(0, 500)) {
+    const record = await kvGet('resource:' + id);
+    if (!record) continue;
+    const desc = [record.category || '资源', record.uploader || '', record.type === 'link' ? '外链' : (record.fileSize ? String(record.fileSize) : '')].filter(Boolean).join(' · ');
+    items.push(applyMeta({ module: 'resource', id: id, url: '/resource.html?id=' + encodeURIComponent(id), title: record.title || '未命名资源', description: desc, at: Number(resourceTimes[id] || 0) }));
+  }
+  items.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+  return items.slice(0, 500);
+}
+
+app.get('/api/user/favorites/share', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const token = await kvGet('favorite_share_owner:' + session.username);
+  if (!token) return res.json({ shared: false });
+  const share = await kvGet('favorite_share:' + token);
+  if (!share) { await kvDelete('favorite_share_owner:' + session.username); return res.json({ shared: false }); }
+  res.json({ shared: true, token: token, url: '/favorites-share.html?t=' + encodeURIComponent(token), count: Array.isArray(share.items) ? share.items.length : 0, createdAt: share.createdAt || 0 });
+});
+
+app.post('/api/user/favorites/share', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const old = await kvGet('favorite_share_owner:' + session.username);
+  if (old) await kvDelete('favorite_share:' + old);
+  const token = 'fs_' + crypto.randomBytes(12).toString('hex');
+  const items = await buildFavoriteShareSnapshot(session.username);
+  const share = { owner: session.username, createdAt: Date.now(), items: items };
+  await kvPut('favorite_share:' + token, share);
+  await kvPut('favorite_share_owner:' + session.username, token);
+  res.json({ success: true, token: token, url: '/favorites-share.html?t=' + encodeURIComponent(token), count: items.length, createdAt: share.createdAt });
+});
+
+app.delete('/api/user/favorites/share', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const token = await kvGet('favorite_share_owner:' + session.username);
+  if (token) await kvDelete('favorite_share:' + token);
+  await kvDelete('favorite_share_owner:' + session.username);
+  res.json({ success: true });
+});
+
+app.get('/api/favorites/shared/:token', async (req, res) => {
+  const token = String(req.params.token || '');
+  if (!/^fs_[a-f0-9]{24}$/.test(token)) return res.status(404).json({ error: '分享链接不存在或已失效' });
+  const share = await kvGet('favorite_share:' + token);
+  if (!share) return res.status(404).json({ error: '分享链接不存在或已失效' });
+  res.json({ owner: share.owner || '', createdAt: share.createdAt || 0, items: Array.isArray(share.items) ? share.items : [] });
+});
+
 app.get('/api/user/resources', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
