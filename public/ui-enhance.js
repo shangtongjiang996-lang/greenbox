@@ -108,6 +108,61 @@
       } catch (e) {}
     });
   }
+  function setupPwaEnhancements() {
+    if (window.gbPwaEnhancementsReady) return;
+    window.gbPwaEnhancementsReady = true;
+    var banner = document.createElement('div');
+    banner.id = 'gbOfflineBanner';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+    banner.textContent = '网络已断开，部分功能暂不可用';
+    banner.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:10070;padding:8px 14px;border-radius:999px;background:#7c2d12;color:#fff;font-size:.8rem;box-shadow:0 8px 22px rgba(0,0,0,.25);display:none;pointer-events:none;max-width:calc(100vw - 24px);text-align:center;';
+    document.body.appendChild(banner);
+    function syncOnline() {
+      var offline = navigator.onLine === false;
+      banner.style.display = offline ? 'block' : 'none';
+      banner.setAttribute('aria-hidden', offline ? 'false' : 'true');
+    }
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    syncOnline();
+
+    var deferredPrompt = null;
+    var installBtn = null;
+    function makeInstallBtn() {
+      if (installBtn || !document.querySelector('.navbar-right')) return;
+      installBtn = document.createElement('button');
+      installBtn.id = 'gbInstallPwaBtn';
+      installBtn.type = 'button';
+      installBtn.title = '安装 GreenBox 到桌面';
+      installBtn.textContent = '安装应用';
+      installBtn.style.cssText = 'display:none;align-items:center;border:1px solid var(--primary,#16a34a);background:transparent;color:var(--primary,#16a34a);border-radius:8px;padding:5px 8px;font:inherit;font-size:.76rem;font-weight:700;cursor:pointer;white-space:nowrap;';
+      installBtn.addEventListener('click', async function () {
+        if (!deferredPrompt) return;
+        installBtn.disabled = true;
+        try {
+          deferredPrompt.prompt();
+          if (deferredPrompt.userChoice) await deferredPrompt.userChoice;
+        } catch (e) {}
+        deferredPrompt = null;
+        installBtn.style.display = 'none';
+        installBtn.disabled = false;
+      });
+      document.querySelector('.navbar-right').insertBefore(installBtn, document.querySelector('.navbar-right').firstChild);
+    }
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredPrompt = e;
+      makeInstallBtn();
+      if (installBtn) installBtn.style.display = 'inline-flex';
+    });
+    window.addEventListener('appinstalled', function () {
+      deferredPrompt = null;
+      if (installBtn) installBtn.style.display = 'none';
+    });
+    makeInstallBtn();
+  }
+
   function setupSettingsEntry() {
     window.gbOpenSettingsPanel = function () { openSiteEmbed('/settings.html', '主题与偏好设置'); };
     document.addEventListener('click', function (e) {
@@ -699,6 +754,7 @@
     setupScrollLock();
     setupUnreadBadge();
     setupUploadTaskCenter();
+    setupPwaEnhancements();
     setupSettingsEntry();
     setupFavoritesPanel();
     setupHomeQuickPanels();
