@@ -332,6 +332,7 @@
             <span class="tool-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#spark"/></svg></span>
             <h3>函数图像工具</h3>
             <p>输入解析式绘制函数图像，支持多函数、求导、积分、散点拟合反推解析式。</p>
+          <button class="favorite-btn" type="button" data-tool-fav-url="/function-plotter.html" title="收藏工具" aria-label="收藏工具">☆</button>
           </a>`;
         if (data.tools && data.tools.length > 0) {
           container.innerHTML = builtinTool + data.tools.map(t => `
@@ -339,10 +340,13 @@
               <span class="tool-icon">${t.icon || '<svg class="ico" aria-hidden="true"><use href="/icons.svg#tool"/></svg>'}</span>
               <h3>${t.name}${t.isGame ? ' <span class="game-label">游戏</span>' : ''}${t.version ? ` <span style="font-size:0.7rem;font-weight:500;color:#94a3b8;">v${t.version}</span>` : ''}</h3>
               <p>${t.description}</p>
+              <button class="favorite-btn" type="button" data-tool-fav-url="${t.url}" title="收藏工具" aria-label="收藏工具">☆</button>
             </a>
           `).join('');
+          loadToolFavorites();
         } else {
           container.innerHTML = builtinTool;
+          loadToolFavorites();
         }
       } catch (err) {
         console.error('加载数据失败:', err);
@@ -584,6 +588,73 @@
 
       setInterval(updateUnreadCount, 30000);
     })();
+
+    let toolFavSet = new Set();
+
+    async function loadToolFavorites() {
+      const token = localStorage.getItem('greenbox_token');
+      if (!token) { paintToolFavoriteButtons(); return; }
+      try {
+        const res = await fetch('/api/user/tool-favorites', { headers: { 'Authorization': 'Bearer ' + token } });
+        if (!res.ok) return;
+        const data = await res.json();
+        toolFavSet = new Set((data.items || []).map(function (x) { return x.url || x.id; }).filter(Boolean));
+        paintToolFavoriteButtons();
+      } catch (e) {}
+    }
+
+    function paintToolFavoriteButtons() {
+      document.querySelectorAll('.favorite-btn[data-tool-fav-url]').forEach(function (btn) {
+        const active = toolFavSet.has(btn.getAttribute('data-tool-fav-url'));
+        btn.classList.toggle('active', active);
+        btn.textContent = active ? '★' : '☆';
+        btn.title = active ? '取消收藏' : '收藏工具';
+        btn.setAttribute('aria-label', btn.title);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
+    function showToolFavToast(message) {
+      let el = document.getElementById('toolFavToast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'toolFavToast';
+        el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:10050;padding:9px 16px;border-radius:10px;background:#1f2937;color:#fff;font-size:.84rem;box-shadow:0 8px 24px rgba(0,0,0,.25);transition:opacity .2s;';
+        document.body.appendChild(el);
+      }
+      el.textContent = message;
+      el.style.opacity = '1';
+      clearTimeout(showToolFavToast.timer);
+      showToolFavToast.timer = setTimeout(function () { el.style.opacity = '0'; }, 1800);
+    }
+
+    document.getElementById('all-tools').addEventListener('click', async function (e) {
+      const btn = e.target.closest('.favorite-btn[data-tool-fav-url]');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const token = localStorage.getItem('greenbox_token');
+      if (!token) { location.href = '/login.html?redirect=' + encodeURIComponent('/tools.html'); return; }
+      const url = btn.getAttribute('data-tool-fav-url');
+      if (!url || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/user/tool-favorites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ url: url })
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(data.error || '操作失败');
+        if (data.favorited) toolFavSet.add(url); else toolFavSet.delete(url);
+        paintToolFavoriteButtons();
+        showToolFavToast(data.favorited ? '已收藏工具' : '已取消收藏');
+      } catch (err) {
+        showToolFavToast(err.message || '操作失败');
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     renderUserArea();
   </script>

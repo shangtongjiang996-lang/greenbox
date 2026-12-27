@@ -991,7 +991,12 @@ function registerSocialRoutes(app, deps) {
     let favorited;
     if (i >= 0) { arr.splice(i, 1); favorited = false; }
     else { arr.unshift(id); favorited = true; }
+    const atKey = `forum_fav_at:${s.username}`;
+    let times = (await kvGet(atKey)) || {};
+    if (!times || typeof times !== 'object' || Array.isArray(times)) times = {};
+    if (i >= 0) delete times[id]; else times[id] = Date.now();
     await kvPut(`forum_fav:${s.username}`, arr.slice(0, 500));
+    await kvPut(atKey, times);
     res.json({ success: true, favorited, count: arr.length });
   });
 
@@ -999,13 +1004,14 @@ function registerSocialRoutes(app, deps) {
     const s = await auth(req);
     if (!s) return res.status(401).json({ error: '请先登录' });
     const list = await kvGet(`forum_fav:${s.username}`);
+    const times = (await kvGet(`forum_fav_at:${s.username}`)) || {};
     const arr = Array.isArray(list) ? list : [];
     const idx = await getForumIndex();
     const map = new Map(idx.map(p => [p.id, p]));
     const out = [];
     for (const id of arr) {
       const p = map.get(id);
-      if (p) out.push(p);
+      if (p) out.push(Object.assign({}, p, { favoritedAt: Number(times[id] || 0) }));
     }
     res.json(out);
   });

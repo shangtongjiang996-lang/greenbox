@@ -426,6 +426,7 @@
             <a class="pbtn pbtn-outline" href="/create.html" style="text-decoration:none;">
               AI 创作平台
             </a>
+            <button class="pbtn pbtn-outline" id="openFavoritesBtn" type="button">我的收藏</button>
           </div>
         </div>
 
@@ -1366,6 +1367,11 @@
         toast.style.transform = 'translateX(-50%) translateY(30px)';
       }, 2400);
     }
+
+    var openFavoritesBtn = document.getElementById('openFavoritesBtn');
+    if (openFavoritesBtn) openFavoritesBtn.addEventListener('click', function () {
+      if (typeof window.gbOpenFavoritesPanel === 'function') window.gbOpenFavoritesPanel();
+    });
 
     loadProfile().then(renderUserArea);
     loadUser2fa();

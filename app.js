@@ -3900,10 +3900,11 @@ app.get('/api/user/favorites', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
   const ids = (await kvGet(`resource_favorites:${session.username}`)) || [];
+  const times = (await kvGet(`resource_favorites_at:${session.username}`)) || {};
   const items = [];
   for (const id of (Array.isArray(ids) ? ids : []).slice(0, 500)) {
     const record = await kvGet(`resource:${id}`);
-    if (record) items.push(record);
+    if (record) items.push(Object.assign({}, record, { favoritedAt: Number(times[id] || 0) }));
   }
   res.json({ items });
 });
@@ -3919,8 +3920,66 @@ app.post('/api/user/favorites/:id', async (req, res) => {
   ids = Array.isArray(ids) ? ids : [];
   const exists = ids.includes(id);
   ids = exists ? ids.filter(x => x !== id) : [id, ...ids].slice(0, 500);
+  const atKey = `resource_favorites_at:${session.username}`;
+  let times = (await kvGet(atKey)) || {};
+  if (!times || typeof times !== 'object' || Array.isArray(times)) times = {};
+  if (exists) delete times[id]; else times[id] = Date.now();
   await kvPut(key, ids);
+  await kvPut(atKey, times);
   res.json({ success: true, favorited: !exists, count: ids.length });
+});
+
+const TOOL_FAVORITE_BUILTINS = {
+  '/function-plotter.html': { url: '/function-plotter.html', name: '函数图像工具', description: '输入解析式绘制函数图像，支持多函数、求导、积分、散点拟合和反推解析式。' },
+};
+
+async function getFavoriteToolCatalog() {
+  const site = (await kvGet('site_data')) || { tools: [] };
+  const map = Object.assign({}, TOOL_FAVORITE_BUILTINS);
+  for (const t of (Array.isArray(site.tools) ? site.tools : [])) {
+    if (!t || typeof t.url !== 'string' || !/^\/(tool|usertool)\//.test(t.url)) continue;
+    map[t.url] = { url: t.url, name: String(t.name || '未命名工具'), description: String(t.description || '').slice(0, 300) };
+  }
+  return map;
+}
+
+app.get('/api/user/tool-favorites', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const raw = (await kvGet(`tool_favorites:${session.username}`)) || [];
+  const catalog = await getFavoriteToolCatalog();
+  const items = [];
+  for (const entry of (Array.isArray(raw) ? raw : []).slice(0, 500)) {
+    const url = typeof entry === 'string' ? entry : String((entry && (entry.url || entry.id)) || '');
+    const tool = catalog[url];
+    if (tool) items.push(Object.assign({}, tool, { favoritedAt: Number((entry && entry.at) || 0) }));
+  }
+  res.json({ items });
+});
+
+app.post('/api/user/tool-favorites', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const url = String((req.body && req.body.url) || '');
+  const catalog = await getFavoriteToolCatalog();
+  if (!catalog[url]) return res.status(404).json({ error: '工具不存在或已下架' });
+  const key = `tool_favorites:${session.username}`;
+  let list = (await kvGet(key)) || [];
+  list = Array.isArray(list) ? list.slice() : [];
+  const idx = list.findIndex(function (entry) {
+    return (typeof entry === 'string' ? entry : String((entry && (entry.url || entry.id)) || '')) === url;
+  });
+  let favorited;
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    favorited = false;
+  } else {
+    list.unshift({ url: url, at: Date.now() });
+    favorited = true;
+    list = list.slice(0, 500);
+  }
+  await kvPut(key, list);
+  res.json({ success: true, favorited: favorited, count: list.length });
 });
 
 app.get('/api/user/resources', async (req, res) => {
