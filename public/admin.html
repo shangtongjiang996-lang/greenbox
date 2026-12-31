@@ -3430,7 +3430,7 @@ async function fetchLocalBackupPreflight(file) {
   return data;
 }
 
-async function loadBackupStatus() {
+async function loadBackupStatus(options) {
   const el = document.getElementById('backupLast');
   if (!el) return;
   try {
@@ -3442,7 +3442,7 @@ async function loadBackupStatus() {
       document.getElementById('backupScheduleTime').value = data.schedule.time || '03:30';
     }
     const hist = Array.isArray(data.history) ? data.history : [];
-    loadBackupRemoteList();
+    loadBackupRemoteList(!!(options && options.preserveRemoteStatus));
     document.getElementById('backupHistory').innerHTML = hist.length
       ? '<b>最近备份记录</b>' + hist.slice(0, 10).map(function (h) {
           return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #e2e8f0;"><span>' + escapeHtmlAdmin(new Date(h.lastAt).toLocaleString('zh-CN')) + ' · ' + escapeHtmlAdmin(backupSourceLabel(h.source)) + '</span><span>' + (h.size / 1024 / 1024).toFixed(2) + ' MB · ' + h.keys + ' 键</span></div>';
@@ -3454,7 +3454,7 @@ async function loadBackupStatus() {
   } catch (e) { el.textContent = '备份状态读取失败：' + e.message; }
 }
 
-async function loadBackupRemoteList() {
+async function loadBackupRemoteList(preserveStatus) {
   const sel = document.getElementById('backupRemoteSelect');
   const st = document.getElementById('backupRemoteStatus');
   if (!sel) return;
@@ -3466,8 +3466,8 @@ async function loadBackupRemoteList() {
     sel.innerHTML = items.length ? items.map(function (x) {
       return '<option value="' + escapeHtmlAdmin(x.key) + '">' + new Date(x.lastModified).toLocaleString('zh-CN') + ' · ' + (x.size / 1024 / 1024).toFixed(2) + ' MB</option>';
     }).join('') : '<option value="">最近 ' + (data.retentionDays || 14) + ' 天暂无云端备份</option>';
-    if (st) st.textContent = '云端保留最近 ' + (data.retentionDays || 14) + ' 天的备份，可按时间选择恢复。';
-  } catch (e) { if (sel) sel.innerHTML = '<option value="">读取云端备份失败</option>'; if (st) st.textContent = e.message || '读取失败'; }
+    if (st && !preserveStatus) st.textContent = '云端保留最近 ' + (data.retentionDays || 14) + ' 天的备份，可按时间选择恢复。';
+  } catch (e) { if (sel) sel.innerHTML = '<option value="">读取云端备份失败</option>'; if (st && !preserveStatus) st.textContent = e.message || '读取失败'; }
 }
 
 window.preflightRemoteBackup = async function () {
@@ -3501,8 +3501,9 @@ window.restoreRemoteBackup = async function () {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '恢复失败');
     showToast('恢复完成：' + data.restored + ' 个键', 'success');
-    if (st) st.innerHTML = backupRestoreResultHtml(data, '恢复完成');
-    loadBackupStatus();
+    const resultHtml = backupRestoreResultHtml(data, '恢复完成');
+    await loadBackupStatus({ preserveRemoteStatus: true });
+    if (st) st.innerHTML = resultHtml;
   } catch (e) { if (st) st.textContent = e.message || '恢复失败'; showToast(e.message || '恢复失败', 'error'); }
 }
 
