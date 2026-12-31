@@ -108,6 +108,41 @@
       } catch (e) {}
     });
   }
+  function setupMobileBottomNav() {
+    if (document.getElementById('gbMobileNav')) return;
+    var style = document.createElement('style');
+    style.id = 'gbMobileNavStyle';
+    style.textContent = '#gbMobileNav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:10050;background:var(--card-bg,#fff);border-top:1px solid var(--border,#dbe7dc);box-shadow:0 -6px 18px rgba(15,23,42,.08);padding:5px 4px calc(5px + env(safe-area-inset-bottom,0px));}#gbMobileNav button{flex:1;min-width:0;border:0;background:transparent;color:var(--muted,#64748b);font:inherit;font-size:11px;line-height:1.2;padding:6px 1px;border-radius:8px;cursor:pointer;white-space:nowrap;}#gbMobileNav button.gb-mobile-active{color:var(--primary-dark,#0f5e2c);font-weight:800;background:var(--primary-light,#e8f5ec);}@media(max-width:768px){#gbMobileNav{display:flex}body{padding-bottom:64px!important}#gbOfflineBanner{bottom:76px!important;}}';
+    document.head.appendChild(style);
+    var nav = document.createElement('nav');
+    nav.id = 'gbMobileNav';
+    nav.setAttribute('aria-label', '移动端导航');
+    var items = [['home', '首页', '#/'], ['tools', '工具', '#/tools'], ['create', '创作', '#/create'], ['forum', '论坛', '#/forum'], ['messages', '消息', '#/messages'], ['resources', '资源', '#/resources'], ['profile', '我的', '#/profile']];
+    items.forEach(function (item) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = item[1]; b.setAttribute('data-gb-mobile-view', item[0]);
+      b.addEventListener('click', function () {
+        var hash = item[2];
+        if (window.__gbSpaRouter || /^\/(?:index\.html)?$/.test(location.pathname)) location.hash = hash;
+        else location.href = '/index.html' + hash;
+        setTimeout(updateMobileNavActive, 80);
+      });
+      nav.appendChild(b);
+    });
+    document.body.appendChild(nav);
+    function updateMobileNavActive() {
+      var view = 'home';
+      if (window.__gbSpaRouter) {
+        view = document.documentElement.getAttribute('data-gb-view') || 'home';
+        if (view === '') view = 'home';
+      }
+      nav.querySelectorAll('[data-gb-mobile-view]').forEach(function (b) { b.classList.toggle('gb-mobile-active', b.getAttribute('data-gb-mobile-view') === view); });
+    }
+    window.addEventListener('hashchange', function () { setTimeout(updateMobileNavActive, 80); });
+    setInterval(updateMobileNavActive, 700);
+    updateMobileNavActive();
+  }
+
   function setupPwaEnhancements() {
     if (window.gbPwaEnhancementsReady) return;
     window.gbPwaEnhancementsReady = true;
@@ -754,6 +789,7 @@
     setupScrollLock();
     setupUnreadBadge();
     setupUploadTaskCenter();
+    setupMobileBottomNav();
     setupPwaEnhancements();
     setupSettingsEntry();
     setupFavoritesPanel();
