@@ -2116,6 +2116,8 @@ async function deleteUserAccount(username, token) {
   await kvDelete(`dm_convos:${username}`);
   await kvDelete(`assistant_prefs:${username}`);
   await kvDelete(`login_history:${username}`);
+  await kvDelete(`resource_watch_later:${username}`);
+  await kvDelete(`resource_watch_later_at:${username}`);
   try {
     const { removeUserFromAllFriends } = require('./social');
     await removeUserFromAllFriends(username);
@@ -4056,6 +4058,39 @@ app.post('/api/user/favorites/:id', async (req, res) => {
   await kvPut(key, ids);
   await kvPut(atKey, times);
   res.json({ success: true, favorited: !exists, count: ids.length });
+});
+
+app.get('/api/user/watch-later', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const ids = (await kvGet(`resource_watch_later:${session.username}`)) || [];
+  const times = (await kvGet(`resource_watch_later_at:${session.username}`)) || {};
+  const items = [];
+  for (const id of (Array.isArray(ids) ? ids : []).slice(0, 200)) {
+    const record = await kvGet(`resource:${id}`);
+    if (record) items.push(Object.assign({}, record, { watchLaterAt: Number(times[id] || 0) }));
+  }
+  res.json({ items });
+});
+
+app.post('/api/user/watch-later/:id', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const id = String(req.params.id || '');
+  if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
+  if (!(await kvGet(`resource:${id}`))) return res.status(404).json({ error: '资源不存在' });
+  const key = `resource_watch_later:${session.username}`;
+  let ids = (await kvGet(key)) || [];
+  ids = Array.isArray(ids) ? ids : [];
+  const exists = ids.includes(id);
+  ids = exists ? ids.filter(x => x !== id) : [id, ...ids].slice(0, 200);
+  const atKey = `resource_watch_later_at:${session.username}`;
+  let times = (await kvGet(atKey)) || {};
+  if (!times || typeof times !== 'object' || Array.isArray(times)) times = {};
+  if (exists) delete times[id]; else times[id] = Date.now();
+  await kvPut(key, ids);
+  await kvPut(atKey, times);
+  res.json({ success: true, inList: !exists, count: ids.length });
 });
 
 const TOOL_FAVORITE_BUILTINS = {

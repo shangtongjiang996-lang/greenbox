@@ -10723,6 +10723,7 @@
   .res-action-danger { color: #ef4444; }
   .res-action-danger:hover { border-color: #ef4444; color: #ef4444; }
   .res-action.faved { border-color: var(--primary); color: var(--primary-dark); background: var(--primary-light); font-weight: 700; }
+  .res-action.watched { border-color: #2563eb; color: #1d4ed8; background: #eff6ff; font-weight: 700; }
   .res-kind { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--bg-alt); color: var(--muted); margin-bottom: 6px; }
   .quota-bar { width: 100%; height: 7px; background: var(--bg-alt); border-radius: 999px; overflow: hidden; margin-top: 6px; }
   .quota-bar span { display: block; height: 100%; width: 0; background: var(--primary); border-radius: 999px; transition: width 0.25s; }
@@ -10895,7 +10896,7 @@
     <div><h2>资源分区</h2><p>按内容类型浏览，切换分区不会丢失搜索条件。</p></div>
   </div>
 
-  <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:8px 0;"><button id="bulkManageBtn" class="btn-upload" type="button" style="display:none;">批量管理</button><button id="openTrashBtn" class="btn-upload" type="button">资源回收站</button></div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:8px 0;"><button id="openWatchLaterBtn" class="btn-upload" type="button">稍后再看<span id="watchLaterCount"></span></button><button id="bulkManageBtn" class="btn-upload" type="button" style="display:none;">批量管理</button><button id="openTrashBtn" class="btn-upload" type="button">资源回收站</button></div>
   <div id="resBulkBar" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--card-bg);font-size:.8rem;"><span>已选择 <b id="resBulkCount">0</b> 项</span><button id="resBulkDelete" class="btn-upload" type="button" style="background:#dc2626;">批量移入回收站</button><button id="resBulkClear" class="btn-upload" type="button" style="background:#6b7280;">取消选择</button></div>
 
   <div class="res-card" id="uploadPanel" style="display: none;">
@@ -11037,6 +11038,7 @@
   let currentUser = null;
   let storageAccounts = [];
   let favSet = new Set();
+  let watchSet = new Set();
   let resPage = 1;
   let resTotalPages = 1;
   let resLoading = false;
@@ -11945,6 +11947,8 @@
 
   var openTrashBtn = document.getElementById('openTrashBtn');
   if (openTrashBtn) openTrashBtn.addEventListener('click', window.openResourceTrash);
+  var openWatchLaterBtn = document.getElementById('openWatchLaterBtn');
+  if (openWatchLaterBtn) openWatchLaterBtn.addEventListener('click', window.openWatchLater);
 
 
   // ===== 自定义播放器逻辑 =====
@@ -12191,6 +12195,7 @@
             ${/^(txt|md|markdown|json|js|mjs|ts|tsx|jsx|css|html|xml|yml|yaml|csv|log|py|java|c|cpp|go|rs|php|sh|sql)$/i.test(item.ext || '') ? `<a class="res-action" href="/resource.html?id=${encodeURIComponent(item.id)}&preview=1">预览</a>` : ''}
             <button class="res-action" type="button" onclick="copyResourceLink('${rid}')">复制链接</button>
             <button class="res-action ${favSet.has(item.id) ? 'faved' : ''}" type="button" data-fav-id="${rid}" onclick="toggleFavorite('${rid}')">${favSet.has(item.id) ? '已收藏' : '收藏'}</button>
+            <button class="res-action ${watchSet.has(item.id) ? 'watched' : ''}" type="button" data-watch-id="${rid}" onclick="toggleWatchLater('${rid}')">${watchSet.has(item.id) ? '已加稍后看' : '稍后再看'}</button>
             <button class="res-action" type="button" onclick="shareResourceToForum('${rid}')">分享到论坛</button>
             <button class="res-action" type="button" onclick="shareResourceToDM('${rid}')">分享到私聊</button>
             <a class="res-action" href="${playUrl}" target="_blank" rel="noopener" ${item.type === 'link' ? '' : 'download'}>${item.type === 'link' ? '打开' : '下载'}</a>
@@ -12234,6 +12239,83 @@
       showResToast(data.favorited ? '已收藏，不占存储空间' : '已取消收藏');
     } catch (e) { showResToast(e.message || '操作失败'); }
   }
+
+  function updateWatchLaterUi() {
+    const el = document.getElementById('watchLaterCount');
+    if (el) el.textContent = watchSet.size ? '（' + (watchSet.size > 99 ? '99+' : watchSet.size) + '）' : '';
+  }
+
+  async function loadWatchLater() {
+    if (!token) return;
+    try {
+      const data = await api('/api/user/watch-later');
+      watchSet = new Set((data.items || []).map(function (x) { return x.id; }));
+      updateWatchLaterUi();
+    } catch (e) {}
+  }
+
+  async function toggleWatchLater(id) {
+    if (!token) { showResToast('请先登录'); return; }
+    try {
+      const data = await api('/api/user/watch-later/' + encodeURIComponent(id), { method: 'POST' });
+      if (data.inList) watchSet.add(id); else watchSet.delete(id);
+      document.querySelectorAll('[data-watch-id="' + id + '"]').forEach(function (btn) {
+        btn.textContent = data.inList ? '已加稍后看' : '稍后再看';
+        btn.classList.toggle('watched', !!data.inList);
+      });
+      updateWatchLaterUi();
+      showResToast(data.inList ? '已加入稍后再看' : '已移出稍后再看');
+    } catch (e) { showResToast(e.message || '操作失败'); }
+  }
+  window.toggleWatchLater = toggleWatchLater;
+
+  window.openWatchLater = async function () {
+    if (!token) { showResToast('请先登录'); return; }
+    var existing = document.getElementById('resourceWatchLaterModal');
+    if (existing) existing.remove();
+    var modal = document.createElement('div');
+    modal.id = 'resourceWatchLaterModal';
+    modal.className = 'modal-overlay show';
+    modal.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:18px;z-index:9999;';
+    modal.innerHTML = '<div style="width:min(680px,100%);max-height:82vh;overflow:auto;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:16px;padding:18px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;"><h3 style="margin:0;">稍后再看</h3><button type="button" id="resourceWatchLaterClose" class="btn-upload" style="background:#6b7280;">关闭</button></div>' +
+      '<div style="color:var(--muted);font-size:.78rem;line-height:1.6;margin-bottom:10px;">稍后再看与收藏分开保存，不占用存储空间，按加入时间从新到旧排列。</div>' +
+      '<div id="resourceWatchLaterBody" style="color:var(--muted);font-size:.86rem;">加载中…</div></div>';
+    document.body.appendChild(modal);
+    function close() { modal.remove(); }
+    modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+    document.getElementById('resourceWatchLaterClose').addEventListener('click', close);
+    var body = document.getElementById('resourceWatchLaterBody');
+    try {
+      var data = await api('/api/user/watch-later');
+      var items = data.items || [];
+      if (!items.length) { body.innerHTML = '还没有加入稍后再看的资源。在资源卡片上点击“稍后再看”即可加入。'; return; }
+      body.innerHTML = items.map(function (x) {
+        var category = (CATEGORY_META[x.category] && CATEGORY_META[x.category].title) || x.category || '资源';
+        var added = x.watchLaterAt ? new Date(x.watchLaterAt).toLocaleString('zh-CN') : '';
+        return '<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 0;border-bottom:1px solid var(--border);">' +
+          '<div style="min-width:0;flex:1;"><b style="color:var(--text);word-break:break-word;">' + esc(x.title || '未命名资源') + '</b>' +
+          '<div style="font-size:.74rem;margin-top:3px;color:var(--muted);word-break:break-word;">' + esc(category) + ' · ' + esc(x.uploader || '') + ' · ' + esc(x.type === 'link' ? '外链' : fmtSize(x.fileSize || 0)) + (added ? ' · 加入于 ' + esc(added) : '') + '</div></div>' +
+          '<div style="display:flex;gap:6px;flex:none;"><a class="res-action" href="/resource.html?id=' + encodeURIComponent(x.id) + '">打开</a><button type="button" class="res-action" data-watch-remove="' + esc(x.id) + '">移出</button></div></div>';
+      }).join('');
+      body.querySelectorAll('[data-watch-remove]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          var id = btn.getAttribute('data-watch-remove');
+          try {
+            await api('/api/user/watch-later/' + encodeURIComponent(id), { method: 'POST' });
+            watchSet.delete(id);
+            updateWatchLaterUi();
+            document.querySelectorAll('[data-watch-id="' + id + '"]').forEach(function (b) {
+              b.textContent = '稍后再看';
+              b.classList.remove('watched');
+            });
+            showResToast('已移出稍后再看');
+            await window.openWatchLater();
+          } catch (e) { showResToast(e.message || '移除失败'); }
+        });
+      });
+    } catch (e) { body.textContent = '加载失败：' + (e.message || '未知错误'); }
+  };
 
   function copyResourceLink(id) {    const item = resItemMap.get(id);
     if (!item || !item.playUrl) return;
@@ -12353,6 +12435,7 @@
   (async function() {
     await init();
     await loadFavorites();
+    await loadWatchLater();
     loadResources(currentCategory);
   })();
 </script>
