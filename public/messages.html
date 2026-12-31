@@ -1302,12 +1302,26 @@
     } catch (e) {}
   }
   function clearDmUploadState() {
+    const fileId = dmUploadState && dmUploadState.fileId;
     dmUploadState = null;
     dmUploadPaused = false;
     dmRetainedFile = null;
     try { localStorage.removeItem(DM_MULTIPART_STORAGE); } catch (e) {}
+    if (fileId && window.gbUploadFileStore) { try { window.gbUploadFileStore.remove(fileId); } catch (e) {} }
   }
-  function restoreDmUploadState() {
+  async function rememberDmUploadFile(file) {
+    const state = dmUploadState;
+    if (!state || !file || state.fileId || !window.gbUploadFileStore) return;
+    const store = window.gbUploadFileStore;
+    const id = store.createId();
+    try {
+      await store.put(id, file);
+      if (dmUploadState !== state) { store.remove(id); return; }
+      state.fileId = id;
+      saveDmUploadState();
+    } catch (e) {}
+  }
+  async function restoreDmUploadState() {
     try {
       const raw = localStorage.getItem(DM_MULTIPART_STORAGE);
       if (!raw) return;
@@ -1316,6 +1330,15 @@
       if (me && s.username && s.username !== me.username) return;
       dmUploadState = s;
       showDmResumeState();
+      if (s.fileId && window.gbUploadFileStore) {
+        try {
+          const saved = await window.gbUploadFileStore.get(s.fileId);
+          if (saved && saved.name === s.name && Number(saved.size) === Number(s.size)) {
+            dmRetainedFile = saved;
+            showDmResumeState();
+          }
+        } catch (e) {}
+      }
     } catch (e) { dmUploadState = null; }
   }
   function setDmUploadProgress(file, doneBytes, label) {
@@ -1333,7 +1356,7 @@
     const s = dmUploadState;
     setDmUploadProgress({ name: s.name || '文件', size: Number(s.size) || 0 }, dmUploadedBytes(s), dmUploadPaused ? '已暂停' : '大文件上传中断');
     const rb = document.getElementById('dmResumeUploadBtn');
-    if (rb) rb.style.display = 'inline-block';
+    if (rb) { rb.style.display = 'inline-block'; rb.textContent = dmRetainedFile ? '继续上传（已恢复文件）' : '继续上传'; }
     const pb = document.getElementById('dmPauseUploadBtn');
     if (pb) { pb.style.display = 'none'; pb.disabled = false; }
     const rm = document.getElementById('dmAttachRemove');
@@ -1369,13 +1392,19 @@
   }
   function dmUploadSleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-  async function sendLargeDmAttachment(file, text) {
-    if (!currentConvo || uploading) return;
+  async function sendLargeDmAttachment(file, text, options) {
+    const useSavedTarget = !!(options && options.useSavedTarget);
+    if (uploading) return;
+    if (!useSavedTarget && !currentConvo) return;
+    if (useSavedTarget && !dmUploadState) return;
     const input = document.getElementById('dmInput');
     const sendBtn = document.getElementById('dmSendBtn');
-    const target = currentConvo.type === 'group'
-      ? { groupId: currentConvo.id, convoId: currentConvo.id }
-      : { to: currentConvo.peer, convoId: currentConvo.id };
+    const target = useSavedTarget
+      ? { groupId: dmUploadState.groupId, to: dmUploadState.to, convoId: dmUploadState.convoId }
+      : currentConvo.type === 'group'
+        ? { groupId: currentConvo.id, convoId: currentConvo.id }
+        : { to: currentConvo.peer, convoId: currentConvo.id };
+    if (!target.to && !target.groupId) { showToast('上传目标已丢失，请移除任务后重新选择文件', 'error'); return; }
     if (dmUploadState && (dmUploadState.name !== file.name || Number(dmUploadState.size) !== Number(file.size))) {
       showToast('存在未完成的大文件上传，请点击“继续上传”或移除', 'error');
       return;
@@ -1395,11 +1424,14 @@
         };
       } catch (e) { showToast(e.message || '上传初始化失败', 'error'); return; }
     } else {
-      dmUploadState.to = target.to;
-      dmUploadState.groupId = target.groupId;
-      dmUploadState.convoId = target.convoId;
+      if (!useSavedTarget) {
+        dmUploadState.to = target.to;
+        dmUploadState.groupId = target.groupId;
+        dmUploadState.convoId = target.convoId;
+      }
       dmUploadState.text = text || dmUploadState.text || '';
     }
+    rememberDmUploadFile(file);
     saveDmUploadState();
     input.value = ''; input.style.height = 'auto';
     pendingAttachment = null; replyTo = null;
@@ -1617,6 +1649,7 @@
       me = data;
       renderTopUser();
       bindEvents();
+      restoreDmUploadState();
       connectSocket();
       await refreshAll();
       loadSettings();
@@ -3201,7 +3234,7 @@
     document.getElementById('dmResumeUploadBtn').addEventListener('click', function () {
       if (dmUploadState && dmRetainedFile && dmUploadState.name === dmRetainedFile.name && Number(dmUploadState.size) === Number(dmRetainedFile.size)) {
         dmUploadPaused = false;
-        sendLargeDmAttachment(dmRetainedFile, dmUploadState.text || '');
+        sendLargeDmAttachment(dmRetainedFile, dmUploadState.text || '', { useSavedTarget: true });
       } else {
         fileInput.click();
       }
@@ -3221,7 +3254,7 @@
       if (file.size > 200 * 1024 * 1024) { showToast('文件不能超过 200MB', 'error'); return; }
       if (dmUploadState) {
         if (dmUploadState.name === file.name && Number(dmUploadState.size) === Number(file.size)) {
-          sendLargeDmAttachment(file, dmUploadState.text || '');
+          sendLargeDmAttachment(file, dmUploadState.text || '', { useSavedTarget: true });
           input.focus();
           return;
         }

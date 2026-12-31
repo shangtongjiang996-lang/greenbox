@@ -1342,3 +1342,134 @@ const THEME_ICON = {
     setTimeout(function () { openSidebar(); showGuide(0); }, 700);
   })();
 })();
+
+// 上传文件暂存：把大文件 Blob 保存在 IndexedDB，页面刷新后仍可继续上传。
+// 仅用于分片上传的断点续传；完成、取消或超过 24 小时后删除。
+(function () {
+  var DB_NAME = 'gb_upload_files_v1';
+  var STORE = 'files';
+  var TTL_MS = 24 * 60 * 60 * 1000;
+  var MAX_STORE_BYTES = 512 * 1024 * 1024;
+  var dbPromise = null;
+
+  function openDb() {
+    if (typeof indexedDB === 'undefined') return Promise.reject(new Error('浏览器不支持文件续传存储'));
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise(function (resolve, reject) {
+      var req;
+      try { req = indexedDB.open(DB_NAME, 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        var store = db.objectStoreNames.contains(STORE)
+          ? req.transaction.objectStore(STORE)
+          : db.createObjectStore(STORE, { keyPath: 'id' });
+        if (!store.indexNames.contains('savedAt')) store.createIndex('savedAt', 'savedAt', { unique: false });
+      };
+      req.onsuccess = function () {
+        var db = req.result;
+        db.onversionchange = function () { try { db.close(); } catch (e) {} dbPromise = null; };
+        resolve(db);
+      };
+      req.onerror = function () { dbPromise = null; reject(req.error || new Error('打开文件存储失败')); };
+      req.onblocked = function () { dbPromise = null; reject(new Error('文件存储被占用')); };
+    });
+    return dbPromise;
+  }
+
+  function createId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return 'uf_' + window.crypto.randomUUID();
+    return 'uf_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  function put(id, file) {
+    if (!id || !file) return Promise.reject(new Error('缺少文件'));
+    if (Number(file.size) > MAX_STORE_BYTES) return Promise.reject(new Error('文件超过 512MB，未保存续传副本'));
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx;
+        try { tx = db.transaction(STORE, 'readwrite'); } catch (e) { reject(e); return; }
+        tx.objectStore(STORE).put({
+          id: id, file: file, savedAt: Date.now(),
+          name: file.name || '', size: Number(file.size) || 0
+        });
+        tx.oncomplete = function () { resolve({ id: id, size: Number(file.size) || 0 }); };
+        tx.onerror = function () { reject(tx.error || new Error('保存文件失败')); };
+        tx.onabort = function () { reject(tx.error || new Error('保存文件失败')); };
+      });
+    });
+  }
+
+  function get(id) {
+    if (!id) return Promise.resolve(null);
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx;
+        try { tx = db.transaction(STORE, 'readonly'); } catch (e) { reject(e); return; }
+        var req = tx.objectStore(STORE).get(id);
+        req.onsuccess = function () {
+          var rec = req.result;
+          if (!rec || !rec.file) { resolve(null); return; }
+          if (Date.now() - Number(rec.savedAt || 0) > TTL_MS) {
+            remove(id);
+            resolve(null);
+            return;
+          }
+          resolve(rec.file);
+        };
+        req.onerror = function () { reject(req.error || new Error('读取文件失败')); };
+      });
+    });
+  }
+
+  function remove(id) {
+    if (!id) return Promise.resolve(false);
+    return openDb().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx;
+        try { tx = db.transaction(STORE, 'readwrite'); } catch (e) { resolve(false); return; }
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { resolve(false); };
+        tx.onabort = function () { resolve(false); };
+      });
+    }).catch(function () { return false; });
+  }
+
+  function prune() {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx;
+        try { tx = db.transaction(STORE, 'readwrite'); } catch (e) { resolve(0); return; }
+        var store = tx.objectStore(STORE);
+        if (!store.indexNames.contains('savedAt')) { resolve(0); return; }
+        var cutoff = Date.now() - TTL_MS;
+        var removed = 0;
+        var req = store.index('savedAt').openCursor();
+        req.onsuccess = function () {
+          var cursor = req.result;
+          if (!cursor) return;
+          if (Number(cursor.value && cursor.value.savedAt) < cutoff) {
+            cursor.delete();
+            removed += 1;
+          }
+          cursor.continue();
+        };
+        tx.oncomplete = function () { resolve(removed); };
+        tx.onerror = function () { resolve(removed); };
+        tx.onabort = function () { resolve(removed); };
+      });
+    }).catch(function () { return 0; });
+  }
+
+  window.gbUploadFileStore = {
+    createId: createId,
+    put: put,
+    get: get,
+    remove: remove,
+    prune: prune,
+    TTL_MS: TTL_MS,
+    MAX_STORE_BYTES: MAX_STORE_BYTES
+  };
+
+  setTimeout(function () { prune(); }, 5000);
+})();

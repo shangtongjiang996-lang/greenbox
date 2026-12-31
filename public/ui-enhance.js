@@ -213,6 +213,7 @@
   function setupUploadTaskCenter() {
     if (window.gbOpenUploadTasks) return;
     var TTL_MS = 24 * 60 * 60 * 1000;
+    var RESOURCE_QUEUE_KEY = 'gb_res_upload_queue_v1';
     var MODULES = [
       { kind: 'dm', storage: 'gb_dm_multipart_v1', label: '私信附件' },
       { kind: 'forum', storage: 'gb_forum_video_multipart_v1', label: '论坛视频' },
@@ -246,6 +247,50 @@
         body: JSON.stringify(body)
       }).then(function (r) { return r.ok; }).catch(function () { return false; });
     }
+    function readQueuedResourceTasks(pruneExpired) {
+      var raw = null;
+      try { raw = localStorage.getItem(RESOURCE_QUEUE_KEY); } catch (e) { return []; }
+      if (!raw) return [];
+      var arr = [];
+      try { arr = JSON.parse(raw); } catch (e) { return []; }
+      if (!Array.isArray(arr)) return [];
+      var out = [];
+      var kept = [];
+      arr.forEach(function (item) {
+        if (!item || !item.id || !item.name) return;
+        var created = Number(item.createdAt) || 0;
+        if (created > 0 && Date.now() - created > TTL_MS) {
+          if (pruneExpired && item.fileId && window.gbUploadFileStore) {
+            try { window.gbUploadFileStore.remove(item.fileId); } catch (e) {}
+          }
+          return;
+        }
+        kept.push(item);
+        out.push({
+          module: { kind: 'resource', label: '资源中心', storage: RESOURCE_QUEUE_KEY, isQueue: true },
+          state: item, queued: true, name: item.title || item.name, size: Number(item.size) || 0,
+          done: 0, pct: 0, createdAt: created, updatedAt: created, speed: 0, eta: 0,
+          hasFile: !!item.fileId
+        });
+      });
+      if (pruneExpired && kept.length !== arr.length) {
+        try { localStorage.setItem(RESOURCE_QUEUE_KEY, JSON.stringify(kept)); } catch (e) {}
+      }
+      return out;
+    }
+    function removeQueuedResourceTask(id) {
+      try {
+        var arr = JSON.parse(localStorage.getItem(RESOURCE_QUEUE_KEY) || '[]');
+        if (!Array.isArray(arr)) return null;
+        var idx = arr.findIndex(function (item) { return item && item.id === id; });
+        if (idx < 0) return null;
+        var item = arr.splice(idx, 1)[0];
+        localStorage.setItem(RESOURCE_QUEUE_KEY, JSON.stringify(arr));
+        if (item.fileId && window.gbUploadFileStore) { try { window.gbUploadFileStore.remove(item.fileId); } catch (e) {} }
+        try { window.dispatchEvent(new CustomEvent('gb-resource-queue-change')); } catch (e) {}
+        return item;
+      } catch (e) { return null; }
+    }
     function readTasks(pruneExpired) {
       var out = [];
       MODULES.forEach(function (mod) {
@@ -260,6 +305,7 @@
           if (created > 0 && Date.now() - created > TTL_MS) {
             if (pruneExpired) {
               try { localStorage.removeItem(mod.storage); } catch (e) {}
+              if (s.fileId && window.gbUploadFileStore) { try { window.gbUploadFileStore.remove(s.fileId); } catch (e) {} }
               try { abortTask(mod, s); } catch (e) {}
             }
             return;
@@ -271,10 +317,12 @@
             createdAt: created,
             updatedAt: Number(s.updatedAt || 0),
             speed: Number(s.transferSpeed) || 0,
-            eta: Number(s.etaSeconds) || 0
+            eta: Number(s.etaSeconds) || 0,
+            hasFile: !!(s.fileId && s.name)
           });
         } catch (e) {}
       });
+      readQueuedResourceTasks(pruneExpired).forEach(function (task) { out.push(task); });
       out.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
       return out;
     }
@@ -367,12 +415,12 @@
         html += '<div style="padding:12px;border:1px solid var(--border,#dbe7dc);border-radius:12px;margin-bottom:10px;">' +
           '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">' +
           '<div style="min-width:0;"><b style="word-break:break-word;color:var(--text,#1b2b22);">' + esc(t.name) + '</b> <span style="font-size:.72rem;color:var(--muted,#64748b);white-space:nowrap;">' + esc(t.module.label) + '</span></div>' +
-          '<div style="font-size:.74rem;color:var(--muted,#64748b);white-space:nowrap;">' + esc(formatTaskBytes(t.done) + ' / ' + formatTaskBytes(t.size) + ' · ' + t.pct + '%') + '</div>' +
+          '<div style="font-size:.74rem;color:var(--muted,#64748b);white-space:nowrap;">' + (t.queued ? '等待上传' : esc(formatTaskBytes(t.done) + ' / ' + formatTaskBytes(t.size) + ' · ' + t.pct + '%')) + '</div>' +
           '</div>' +
           '<div style="height:5px;background:var(--bg-alt,#eef3ef);border-radius:999px;overflow:hidden;margin:8px 0 6px;"><div style="height:100%;width:' + t.pct + '%;background:var(--primary,#16a34a);border-radius:999px;"></div></div>' +
-          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:.75rem;color:var(--muted,#64748b);"><span>' + esc(timeLabel(t.createdAt)) + (t.speed > 0 ? ' · 上次 ' + esc(formatTaskBytes(t.speed) + '/s') : '') + (t.eta > 0 ? ' · 剩余约 ' + t.eta + ' 秒' : '') + '</span><div style="display:flex;gap:6px;">' +
-          '<button type="button" data-task-continue="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;">继续上传</button>' +
-          '<button type="button" data-task-cancel="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;background:#dc2626;">取消并清理</button>' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:.75rem;color:var(--muted,#64748b);"><span>' + esc(timeLabel(t.createdAt)) + (t.speed > 0 ? ' · 上次 ' + esc(formatTaskBytes(t.speed) + '/s') : '') + (t.eta > 0 ? ' · 剩余约 ' + t.eta + ' 秒' : '') + (t.hasFile ? ' · 原文件已保存到本机' : '') + '</span><div style="display:flex;gap:6px;">' +
+          '<button type="button" data-task-continue="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;">' + (t.hasFile ? '继续上传（无需重选）' : '继续上传') + '</button>' +
+          '<button type="button" data-task-cancel="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;background:#dc2626;">' + (t.queued ? '移出队列' : '取消并清理') + '</button>' +
           '</div></div></div>';
       });
       body.innerHTML = html;
@@ -384,13 +432,19 @@
           var task = tasks[Number(b.getAttribute('data-task-cancel'))];
           if (!task) return;
           if (b.disabled) return;
+          var cancelText = task.queued ? '确定将“' + task.name + '”移出上传队列吗？' : '确定取消上传任务“' + task.name + '”？已上传分片会被清理。';
           var ok = window.gbConfirm
-            ? await window.gbConfirm('确定取消上传任务“' + task.name + '”？已上传分片会被清理。', { title: '取消上传任务', danger: true, okText: '取消任务' })
-            : window.confirm('确定取消上传任务“' + task.name + '”？');
+            ? await window.gbConfirm(cancelText, { title: task.queued ? '移出上传队列' : '取消上传任务', danger: true, okText: task.queued ? '移出队列' : '取消任务' })
+            : window.confirm(cancelText);
           if (!ok) return;
           b.disabled = true;
-          await abortTask(task.module, task.state);
-          try { localStorage.removeItem(task.module.storage); } catch (e) {}
+          if (task.queued) {
+            removeQueuedResourceTask(task.state.id);
+          } else {
+            await abortTask(task.module, task.state);
+            try { localStorage.removeItem(task.module.storage); } catch (e) {}
+            if (task.state.fileId && window.gbUploadFileStore) { try { await window.gbUploadFileStore.remove(task.state.fileId); } catch (e) {} }
+          }
           recordUploadHistory({ module: task.module.kind, name: task.name, size: task.size, status: 'cancelled' });
           refreshTaskCount();
           renderTasks(overlay);
@@ -406,7 +460,7 @@
       overlay.style.cssText = 'position:fixed;inset:0;z-index:10015;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);';
       overlay.innerHTML = '<div style="width:min(640px,100%);max-height:86vh;overflow:auto;background:var(--card-bg,#fff);color:var(--text,#1b2b22);border:1px solid var(--border,#dbe7dc);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);padding:16px;">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;"><h3 style="margin:0;font-size:1.05rem;">上传任务</h3><button type="button" id="gbUploadTasksClose" style="border:1px solid var(--border,#dbe7dc);background:transparent;color:var(--text,#1b2b22);border-radius:8px;padding:5px 10px;font:inherit;font-size:.78rem;cursor:pointer;">关闭</button></div>' +
-        '<div style="color:var(--muted,#64748b);font-size:.76rem;line-height:1.7;margin-bottom:10px;">任务记录保存在本浏览器，最长保留 24 小时。点击继续上传后回到对应页面，重新选择同一个文件即可从已上传分片继续。正在上传的任务请先暂停。</div>' +
+        '<div style="color:var(--muted,#64748b);font-size:.76rem;line-height:1.7;margin-bottom:10px;">任务记录保存在本浏览器，最长保留 24 小时。原文件副本保存在本机 IndexedDB 中，刷新页面后点击继续上传即可恢复，无需重新选择；过大的文件或存储不可用时仍可重新选择同一个文件继续。正在上传的任务请先暂停后再刷新。</div>' +
         '<div id="gbUploadTasksBody"></div><div id="gbUploadHistoryWrap" style="display:none;"></div></div>';
       document.body.appendChild(overlay);
       function close() {

@@ -249,10 +249,17 @@
         <option value="other">其他</option>
       </select>
       <select id="resStorage" title="上传到哪个存储分区"><option value="default">默认存储</option></select>
-      <label class="btn-upload" id="selectFileBtn">选择文件 <input type="file" id="resFile"></label>
+      <label class="btn-upload" id="selectFileBtn">选择文件 <input type="file" id="resFile" multiple></label>
     </div>
     <div class="drop-zone" id="dropZone">也可以把文件拖到这里上传</div>
     <div id="fileName" style="font-size: 12px; color: var(--muted); margin-bottom: 10px;"></div>
+    <div id="resQueuePanel" style="display:none;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--card-bg);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <b style="font-size:.82rem;">上传队列</b>
+        <div style="display:flex;align-items:center;gap:8px;"><span id="resQueueCount" style="font-size:.74rem;color:var(--muted);"></span><button id="resQueueStart" type="button" class="btn-upload" style="width:auto;padding:4px 9px;font-size:.74rem;display:none;">开始队列</button></div>
+      </div>
+      <div id="resQueueList" style="margin-top:6px;font-size:.78rem;"></div>
+    </div>
 
     <div class="offline-box">
       <div class="offline-head"><b>离线下载</b><span>服务器下载后直接转存到所选 B2 分区</span></div>
@@ -375,8 +382,10 @@
   let resSort = 'new';
   const resItemMap = new Map();
   const MP_STORAGE = 'gb_res_multipart_v1';
+  const RES_QUEUE_STORAGE = 'gb_res_upload_queue_v1';
   const MP_PART_SIZE = 8 * 1024 * 1024;
   let uploadState = null;
+  let resourceQueue = [];
   let uploading = false;
   let paused = false;
   let currentXhrs = new Set();
@@ -438,6 +447,7 @@
         loadQuota();
         loadStorages();
         restoreUploadState();
+        loadResourceQueue();
         if (new URLSearchParams(location.search).get('resumeUpload') === 'resources') {
           setTimeout(function () {
             const panel = document.getElementById('uploadPanel');
@@ -497,6 +507,207 @@
   function saveUploadState() {
     try { localStorage.setItem(MP_STORAGE, JSON.stringify(uploadState)); } catch (e) {}
   }
+  function forgetStoredUploadFile(fileId) {
+    if (!fileId || !window.gbUploadFileStore) return;
+    try { window.gbUploadFileStore.remove(fileId); } catch (e) {}
+  }
+  async function attachResourceFileId(file) {
+    const state = uploadState;
+    if (!state || !file || !window.gbUploadFileStore || state.fileId) return;
+    const store = window.gbUploadFileStore;
+    const id = store.createId();
+    try {
+      await store.put(id, file);
+      if (uploadState !== state) { store.remove(id); return; }
+      state.fileId = id;
+      saveUploadState();
+    } catch (e) {
+      state.fileId = '';
+    }
+  }
+  function resourceTitleFromFileName(name) {
+    const base = String(name || '未命名文件').split(/[\\/]/).pop().replace(/\.[^.]+$/, '').trim();
+    return (base || '未命名文件').slice(0, 120);
+  }
+  function saveResourceQueue() {
+    try { localStorage.setItem(RES_QUEUE_STORAGE, JSON.stringify(resourceQueue)); } catch (e) {}
+  }
+  function renderResourceQueue() {
+    const panel = document.getElementById('resQueuePanel');
+    if (!panel) return;
+    if (!resourceQueue.length) {
+      panel.style.display = 'none';
+      const list = document.getElementById('resQueueList');
+      if (list) list.innerHTML = '';
+      return;
+    }
+    panel.style.display = 'block';
+    document.getElementById('resQueueCount').textContent = resourceQueue.length + ' 个等待上传';
+    const startBtn = document.getElementById('resQueueStart');
+    if (startBtn) {
+      startBtn.style.display = (!uploading && !uploadState && !selectedFile) ? 'inline-block' : 'none';
+      if (!startBtn.__gbBound) {
+        startBtn.__gbBound = true;
+        startBtn.addEventListener('click', function () { startNextQueuedResource(); });
+      }
+    }
+    const list = document.getElementById('resQueueList');
+    list.innerHTML = resourceQueue.map(function (item, idx) {
+      return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--border);">' +
+        '<div style="min-width:0;"><b style="word-break:break-word;">' + esc(item.title || item.name) + '</b> <span style="color:var(--muted);">' + esc(formatSize(item.size)) + '</span></div>' +
+        '<button type="button" data-queue-remove="' + idx + '" class="btn-upload" style="width:auto;padding:3px 8px;font-size:.72rem;background:#6b7280;">移除</button></div>';
+    }).join('');
+    list.querySelectorAll('[data-queue-remove]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const idx = Number(btn.getAttribute('data-queue-remove'));
+        const item = resourceQueue[idx];
+        if (!item) return;
+        resourceQueue.splice(idx, 1);
+        saveResourceQueue();
+        forgetStoredUploadFile(item.fileId);
+        renderResourceQueue();
+      });
+    });
+  }
+  function loadResourceQueue() {
+    let arr = [];
+    try { arr = JSON.parse(localStorage.getItem(RES_QUEUE_STORAGE) || '[]'); } catch (e) { arr = []; }
+    if (!Array.isArray(arr)) arr = [];
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    const kept = [];
+    arr.forEach(function (item) {
+      if (!item || !item.id || !item.name) return;
+      if (Number(item.createdAt) < cutoff) {
+        forgetStoredUploadFile(item.fileId);
+        return;
+      }
+      kept.push(item);
+    });
+    resourceQueue = kept.slice(0, 50);
+    saveResourceQueue();
+    renderResourceQueue();
+  }
+  async function enqueueResourceFiles(files, options) {
+    const opts = options || {};
+    const store = window.gbUploadFileStore;
+    if (!store) { showToast('当前浏览器不支持队列暂存，请逐个上传', 'error'); return 0; }
+    const maxBytes = Number(store.MAX_STORE_BYTES) || 512 * 1024 * 1024;
+    const category = opts.category || 'other';
+    const storageId = opts.storageId || 'default';
+    let added = 0;
+    for (const file of files) {
+      if (!file) continue;
+      if (Number(file.size) > maxBytes) {
+        showToast(file.name + ' 超过 ' + formatSize(maxBytes) + '，请单独上传', 'error');
+        continue;
+      }
+      if (resourceQueue.length >= 50) { showToast('上传队列最多 50 个文件', 'error'); break; }
+      const fileId = store.createId();
+      try {
+        await store.put(fileId, file);
+      } catch (e) {
+        showToast('无法保存 ' + file.name + ' 到本机：' + (e.message || '存储空间不足'), 'error');
+        continue;
+      }
+      const title = opts.useFileNameTitle ? resourceTitleFromFileName(file.name) : (opts.title || resourceTitleFromFileName(file.name));
+      resourceQueue.push({
+        id: 'rq_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        fileId: fileId,
+        name: file.name,
+        size: file.size,
+        type: file.type || 'application/octet-stream',
+        title: String(title).trim().slice(0, 120) || resourceTitleFromFileName(file.name),
+        category: ['movie', 'music', 'software', 'other'].includes(category) ? category : 'other',
+        storageId: storageId,
+        createdAt: Date.now(),
+      });
+      added += 1;
+    }
+    saveResourceQueue();
+    renderResourceQueue();
+    return added;
+  }
+  function selectedResourceStorageId() {
+    const sel = document.getElementById('resStorage');
+    return sel && sel.value ? sel.value : 'default';
+  }
+  async function startNextQueuedResource() {
+    if (uploading || uploadState || !resourceQueue.length) return;
+    const item = resourceQueue[0];
+    const store = window.gbUploadFileStore;
+    let file = null;
+    if (item.fileId && store) {
+      try { file = await store.get(item.fileId); } catch (e) {}
+    }
+    if (!file || file.name !== item.name || Number(file.size) !== Number(item.size)) {
+      resourceQueue.shift();
+      saveResourceQueue();
+      forgetStoredUploadFile(item.fileId);
+      renderResourceQueue();
+      showToast('队列中的 ' + item.name + ' 原文件已不可用，已跳过', 'error');
+      if (resourceQueue.length) startNextQueuedResource();
+      return;
+    }
+    resourceQueue.shift();
+    saveResourceQueue();
+    selectedFile = file;
+    const title = String(item.title || resourceTitleFromFileName(item.name)).trim().slice(0, 120) || resourceTitleFromFileName(item.name);
+    const category = ['movie', 'music', 'software', 'other'].includes(item.category) ? item.category : 'other';
+    const titleEl = document.getElementById('resTitle');
+    const categoryEl = document.getElementById('resCategory');
+    const storageEl = document.getElementById('resStorage');
+    if (titleEl) titleEl.value = title;
+    if (categoryEl) categoryEl.value = category;
+    if (storageEl && Array.from(storageEl.options).some(function (o) { return o.value === item.storageId; })) {
+      storageEl.value = item.storageId;
+    } else if (storageEl) {
+      storageEl.value = 'default';
+    }
+    document.getElementById('fileName').textContent = `队列上传: ${file.name} (${formatSize(file.size)})`;
+    document.getElementById('resumePanel').style.display = 'none';
+    try {
+      setUploadStatus('正在初始化队列上传...');
+      const meta = await api('/api/resource/multipart/create', {
+        method: 'POST',
+        body: {
+          filename: file.name,
+          contentType: file.type || 'application/octet-stream',
+          fileSize: file.size,
+          storageId: item.storageId || 'default',
+        },
+      });
+      uploadState = {
+        key: meta.key,
+        uploadId: meta.uploadId,
+        partSize: meta.partSize || MP_PART_SIZE,
+        storageId: meta.storageId || item.storageId || 'default',
+        username: currentUser ? currentUser.username : '',
+        name: file.name,
+        size: file.size,
+        type: file.type || 'application/octet-stream',
+        title: title,
+        category: category,
+        uploaded: [],
+        createdAt: Date.now(),
+        fileId: item.fileId,
+      };
+      saveUploadState();
+      document.getElementById('startUploadBtn').style.display = 'none';
+      document.getElementById('progressBar').style.display = 'block';
+      renderResourceQueue();
+      runUpload();
+    } catch (e) {
+      resourceQueue.unshift(item);
+      saveResourceQueue();
+      clearResourceFileSelection();
+      setUploadStatus('队列初始化失败：' + e.message);
+      showToast('队列初始化失败：' + e.message, 'error');
+    }
+  }
+  function scheduleNextQueuedResource() {
+    if (uploadState || !resourceQueue.length) return;
+    setTimeout(function () { startNextQueuedResource(); }, 400);
+  }
   function loadStoredState() {
     try {
       const raw = localStorage.getItem(MP_STORAGE);
@@ -504,10 +715,23 @@
     } catch (e) { uploadState = null; }
   }
   function clearUploadState() {
+    const fileId = uploadState && uploadState.fileId;
     uploadState = null;
     try { localStorage.removeItem(MP_STORAGE); } catch (e) {}
+    forgetStoredUploadFile(fileId);
     const p = document.getElementById('resumePanel');
     if (p) p.style.display = 'none';
+    renderResourceQueue();
+  }
+  function clearResourceFileSelection() {
+    selectedFile = null;
+    const input = document.getElementById('resFile');
+    if (input) { try { input.value = ''; } catch (e) {} }
+    const nameEl = document.getElementById('fileName');
+    if (nameEl) nameEl.textContent = '';
+    const startBtn = document.getElementById('startUploadBtn');
+    if (startBtn) startBtn.style.display = 'none';
+    renderResourceQueue();
   }
   function setUploadStatus(msg) {
     const el = document.getElementById('uploadStatus');
@@ -526,10 +750,11 @@
     });
     return total;
   }
-  function restoreUploadState() {
+  async function restoreUploadState() {
     loadStoredState();
     if (!uploadState || !uploadState.key) return;
     if (uploadState.username && currentUser && uploadState.username !== currentUser.username) {
+      forgetStoredUploadFile(uploadState.fileId);
       uploadState = null;
       try { localStorage.removeItem(MP_STORAGE); } catch (e) {}
       return;
@@ -540,7 +765,20 @@
       t.textContent = `上次上传未完成：${uploadState.name}（${formatSize(uploadState.size)}），已传 ${(uploadState.uploaded || []).length} 片`;
       p.style.display = 'block';
     }
-    setUploadStatus('检测到未完成的上传，重新选择原文件后可继续');
+    let restored = false;
+    if (uploadState.fileId && window.gbUploadFileStore) {
+      try {
+        const saved = await window.gbUploadFileStore.get(uploadState.fileId);
+        if (saved && saved.name === uploadState.name && Number(saved.size) === Number(uploadState.size)) {
+          selectedFile = saved;
+          restored = true;
+          const nameEl = document.getElementById('fileName');
+          if (nameEl) nameEl.textContent = `已恢复原文件: ${saved.name} (${formatSize(saved.size)})`;
+        }
+      } catch (e) {}
+    }
+    if (restored) setUploadStatus('检测到未完成的上传，已恢复原文件，点击“继续上传”即可从断点继续');
+    else setUploadStatus('检测到未完成的上传，请点击“继续上传”并重新选择原文件');
   }
   async function abortState() {
     if (!uploadState) return;
@@ -557,12 +795,12 @@
     if (!(await gbConfirm('确定放弃这个未完成的上传吗？已上传的分片会被清理。', { title: '放弃上传', danger: true, okText: '放弃' }))) return;
     await abortState();
     clearUploadState();
+    clearResourceFileSelection();
     setUploadStatus('已放弃未完成的上传');
     document.getElementById('progressBar').style.display = 'none';
     document.getElementById('progressFill').style.width = '0%';
     document.getElementById('pauseUploadBtn').style.display = 'none';
     document.getElementById('cancelUploadBtn').style.display = 'none';
-    if (selectedFile) document.getElementById('startUploadBtn').style.display = 'block';
   }
 
   function uploadPart(url, partNumber, partSize) {
@@ -699,21 +937,21 @@
       if (window.gbRecordUploadHistory) window.gbRecordUploadHistory({ module: 'resource', name: uploadState.name, size: uploadState.size, status: 'completed' });
       clearUploadState();
       document.getElementById('resTitle').value = '';
-      document.getElementById('resFile').value = '';
-      selectedFile = null;
-      document.getElementById('fileName').textContent = '';
+      clearResourceFileSelection();
       document.getElementById('progressBar').style.display = 'none';
       document.getElementById('progressFill').style.width = '0%';
       pauseBtn.style.display = 'none';
       document.getElementById('cancelUploadBtn').style.display = 'none';
       loadQuota();
       if (finishedCategory === currentCategory) loadResources(currentCategory);
+      scheduleNextQueuedResource();
     } catch (e) {
       if (paused) {
         setUploadStatus('已暂停，可点“继续”恢复');
       } else if (/已完成|已取消/.test(e.message)) {
         setUploadStatus('服务器上的这次上传已结束，请刷新资源列表');
         clearUploadState();
+        clearResourceFileSelection();
         pauseBtn.style.display = 'none';
       } else {
         paused = true;
@@ -734,10 +972,12 @@
   }
 
   document.getElementById('selectFileBtn').addEventListener('click', () => { resumePick = false; });
+  window.addEventListener('gb-resource-queue-change', function () { loadResourceQueue(); });
 
   document.getElementById('resFile').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const picked = Array.from(e.target.files || []);
+    if (!picked.length) return;
+    const file = picked[0];
 
     if (resumePick) {
       resumePick = false;
@@ -748,6 +988,7 @@
         return;
       }
       selectedFile = file;
+      attachResourceFileId(file);
       document.getElementById('fileName').textContent = `继续上传: ${file.name} (${formatSize(file.size)})`;
       document.getElementById('resTitle').value = uploadState.title || document.getElementById('resTitle').value;
       document.getElementById('resCategory').value = uploadState.category || 'movie';
@@ -755,15 +996,43 @@
       return;
     }
 
-    if (uploadState) {
-      if (!(await gbConfirm('有未完成的上传，是否放弃并开始新的上传？', { title: '继续上传', okText: '放弃并继续' }))) {
-        e.target.value = '';
-        return;
-      }
-      abortState();
-      clearUploadState();
+    const category = document.getElementById('resCategory').value;
+    const storageId = selectedResourceStorageId();
+    const titleInput = document.getElementById('resTitle');
+
+    if (uploading || uploadState || resourceQueue.length > 0) {
+      const typed = titleInput ? titleInput.value.trim() : '';
+      const useTitleForSingle = picked.length === 1 && !!typed;
+      setUploadStatus('正在把文件保存到本机，用于刷新后续传...');
+      const added = await enqueueResourceFiles(picked, {
+        category: category,
+        storageId: storageId,
+        useFileNameTitle: !useTitleForSingle,
+        title: useTitleForSingle ? typed : '',
+      });
+      e.target.value = '';
+      setUploadStatus(added ? '已加入上传队列，前一个任务完成后会自动开始' : '');
+      if (added) showToast('已加入上传队列：' + added + ' 个文件', 'success');
+      if (added && !uploading && !uploadState) startNextQueuedResource();
+      return;
     }
 
+    if (picked.length > 1) {
+      selectedFile = file;
+      if (titleInput && !titleInput.value.trim()) titleInput.value = resourceTitleFromFileName(file.name);
+      document.getElementById('fileName').textContent = `已选择: ${file.name} (${formatSize(file.size)})`;
+      document.getElementById('startUploadBtn').style.display = 'block';
+      setUploadStatus('正在把队列文件保存到本机，用于刷新后续传...');
+      const added = await enqueueResourceFiles(picked.slice(1), {
+        category: category,
+        storageId: storageId,
+        useFileNameTitle: true,
+        title: '',
+      });
+      e.target.value = '';
+      setUploadStatus(added ? '已选择 ' + file.name + '，另有 ' + added + ' 个文件排队等待' : '');
+      return;
+    }
     selectedFile = file;
     document.getElementById('fileName').textContent = `已选择: ${file.name} (${formatSize(file.size)})`;
     document.getElementById('startUploadBtn').style.display = 'block';
@@ -785,11 +1054,11 @@
     });
   });
   dropZone.addEventListener('drop', function (e) {
-    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!file) return;
+    const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+    if (!files.length) return;
     try {
       const dt = new DataTransfer();
-      dt.items.add(file);
+      files.forEach(function (file) { dt.items.add(file); });
       resFileInput.files = dt.files;
       resFileInput.dispatchEvent(new Event('change'));
     } catch (err) {
@@ -837,6 +1106,7 @@
           createdAt: Date.now(),
         };
         saveUploadState();
+        attachResourceFileId(selectedFile);
       } catch (e) {
         setUploadStatus('初始化失败：' + e.message);
         return;
@@ -845,6 +1115,7 @@
       uploadState.title = title;
       uploadState.category = category;
       saveUploadState();
+      attachResourceFileId(selectedFile);
     }
 
     document.getElementById('startUploadBtn').style.display = 'none';
@@ -868,6 +1139,12 @@
 
   document.getElementById('resumeBtn').addEventListener('click', () => {
     if (!uploadState) return;
+    if (selectedFile && selectedFile.name === uploadState.name && Number(selectedFile.size) === Number(uploadState.size)) {
+      paused = false;
+      resumePick = false;
+      runUpload();
+      return;
+    }
     document.getElementById('resFile').click();
     resumePick = true;
   });

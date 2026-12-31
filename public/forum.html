@@ -1972,6 +1972,7 @@
     let forumVideoPartProgress = new Map();
     let forumVideoUploadRun = { startedAt: 0, startBytes: 0 };
     let forumVideoPaused = false;
+    let forumVideoRetainedFile = null;
 
     function saveForumVideoState() {
       try {
@@ -1980,10 +1981,13 @@
       } catch (e) {}
     }
     function clearForumVideoState() {
+      var fileId = forumVideoUploadState && forumVideoUploadState.fileId;
       forumVideoUploadState = null;
       forumVideoPaused = false;
+      forumVideoRetainedFile = null;
       var pb = document.getElementById('forumVideoPauseBtn'); if (pb) pb.style.display = 'none';
       try { localStorage.removeItem(FORUM_VIDEO_MP_KEY); } catch (e) {}
+      if (fileId && window.gbUploadFileStore) { try { window.gbUploadFileStore.remove(fileId); } catch (e) {} }
     }
     function forumVideoUploadedBytes(state) {
       const partSize = state.partSize || FORUM_VIDEO_MP_PART_SIZE;
@@ -2005,9 +2009,22 @@
       if (!forumVideoUploadState) { showForumVideoHint('', false); return; }
       const s = forumVideoUploadState;
       const pct = s.size ? Math.round(forumVideoUploadedBytes(s) / s.size * 100) : 0;
-      showForumVideoHint('大视频上传未完成：' + s.name + '，已上传 ' + pct + '%。请重新选择同一个视频后点击“发布”继续上传。', true);
+      const fileReady = forumVideoRetainedFile && forumVideoRetainedFile.name === s.name && Number(forumVideoRetainedFile.size) === Number(s.size);
+      showForumVideoHint('大视频上传未完成：' + s.name + '，已上传 ' + pct + '%。' + (fileReady ? '原视频已恢复，点击“发布”即可继续上传。' : '请重新选择同一个视频后点击“发布”继续上传。'), true);
     }
-    function restoreForumVideoUploadState() {
+    async function rememberForumVideoFile(file) {
+      const state = forumVideoUploadState;
+      if (!state || !file || state.fileId || !window.gbUploadFileStore) return;
+      const store = window.gbUploadFileStore;
+      const id = store.createId();
+      try {
+        await store.put(id, file);
+        if (forumVideoUploadState !== state) { store.remove(id); return; }
+        state.fileId = id;
+        saveForumVideoState();
+      } catch (e) {}
+    }
+    async function restoreForumVideoUploadState() {
       try {
         const raw = localStorage.getItem(FORUM_VIDEO_MP_KEY);
         if (!raw) return;
@@ -2016,6 +2033,15 @@
         if (currentUser && s.username && s.username !== currentUser.username) return;
         forumVideoUploadState = s;
         updateForumVideoResumeHint();
+        if (s.fileId && window.gbUploadFileStore) {
+          try {
+            const saved = await window.gbUploadFileStore.get(s.fileId);
+            if (saved && saved.name === s.name && Number(saved.size) === Number(s.size)) {
+              forumVideoRetainedFile = saved;
+              updateForumVideoResumeHint();
+            }
+          } catch (e) {}
+        }
       } catch (e) { forumVideoUploadState = null; }
     }
     function forumVideoSpeedNote(state, doneBytes) {
@@ -2087,6 +2113,7 @@
         state.storageId = storageId || state.storageId || 'default';
         forumVideoUploadState = state;
         saveForumVideoState();
+        rememberForumVideoFile(file);
         showForumVideoHint('正在查询视频已上传分片…', false);
         const status = await api('/api/resource/multipart/status?key=' + encodeURIComponent(state.key) + '&uploadId=' + encodeURIComponent(state.uploadId) + '&storageId=' + encodeURIComponent(state.storageId));
         if (forumVideoPaused) throw new Error('上传已暂停');
@@ -2190,7 +2217,11 @@
 
       try {
         let uploadedVideoResourceId = '';
-        const videoFile = document.getElementById('newPostVideoFile').files[0];
+        const pickedVideo = document.getElementById('newPostVideoFile').files[0];
+        const videoFile = pickedVideo || (forumVideoUploadState && forumVideoRetainedFile &&
+          forumVideoRetainedFile.name === forumVideoUploadState.name &&
+          Number(forumVideoRetainedFile.size) === Number(forumVideoUploadState.size) ? forumVideoRetainedFile : null);
+        if (!videoFile && forumVideoUploadState) throw new Error('有未完成的大视频上传，请点击“发布”重试或放弃未完成上传');
         if (videoFile) {
           if (videoFile.size > 512 * 1024 * 1024) throw new Error('视频不能超过 512MB');
           const storageId = (document.getElementById('newPostSyncStorage') || {}).value || 'default';
