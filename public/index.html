@@ -4850,6 +4850,23 @@
   }
   .sort-tab.active { background: var(--forum-primary); color: white; font-weight: 700; }
   .sort-tab:hover:not(.active) { color: var(--forum-text); }
+  .feed-toggle {
+    padding: 8px 12px; border: 1px solid var(--forum-border);
+    background: var(--forum-card); color: var(--forum-muted);
+    border-radius: 10px; cursor: pointer; font-family: inherit;
+    font-size: 12.5px; font-weight: 600; white-space: nowrap;
+    transition: all 0.15s;
+  }
+  .feed-toggle:hover { color: var(--forum-primary); border-color: var(--forum-primary); }
+  .feed-toggle.active { background: var(--forum-primary); color: white; border-color: var(--forum-primary); }
+  .follow-author-btn {
+    border: 1px solid var(--forum-border); background: transparent;
+    color: var(--forum-primary); border-radius: 999px;
+    padding: 2px 8px; font: inherit; font-size: 11px; font-weight: 700;
+    cursor: pointer; white-space: nowrap;
+  }
+  .follow-author-btn:hover { border-color: var(--forum-primary); }
+  .follow-author-btn.following { color: var(--forum-muted); background: var(--forum-bg); border-color: var(--forum-border); }
 
   .new-post-btn {
     padding: 11px 22px;
@@ -5477,6 +5494,8 @@
           <button class="sort-tab" data-sort="hot">最热</button>
           <button class="sort-tab" data-sort="views">最多浏览</button>
         </div>
+        <button class="feed-toggle" id="followingFeedBtn" type="button" title="只看我关注的作者" aria-pressed="false">关注动态</button>
+        <button class="feed-toggle" id="followingManageBtn" type="button">我的关注</button>
         <button class="new-post-btn" id="newPostBtn">
           发帖
         </button>
@@ -5698,6 +5717,8 @@
     let currentComments = [];
     let currentRepostPostId = null;
     let myFavSet = new Set();
+    let followingSet = new Set();
+    let followingOnly = false;
     const token = localStorage.getItem('greenbox_token');
     let editingPost = null;
     const FORUM_DRAFT_KEY = 'greenbox_forum_draft';
@@ -5989,6 +6010,96 @@
       } catch (e) { myFavSet = new Set(); }
     }
 
+    async function loadFollowing() {
+      if (!token) { followingSet = new Set(); updateFollowingUi(); return; }
+      try {
+        const data = await api('/api/forum/follows');
+        followingSet = new Set((data.items || []).map(function (x) { return x.username; }));
+      } catch (e) { followingSet = new Set(); }
+      updateFollowingUi();
+    }
+
+    function updateFollowingUi() {
+      const feedBtn = document.getElementById('followingFeedBtn');
+      const manageBtn = document.getElementById('followingManageBtn');
+      if (feedBtn) {
+        feedBtn.classList.toggle('active', followingOnly);
+        feedBtn.setAttribute('aria-pressed', followingOnly ? 'true' : 'false');
+      }
+      if (manageBtn) manageBtn.textContent = followingSet.size ? '我的关注（' + followingSet.size + '）' : '我的关注';
+    }
+
+    function applyFollowButtonState(username, following) {
+      document.querySelectorAll('[data-follow-author]').forEach(function (btn) {
+        if (btn.getAttribute('data-follow-author') !== username) return;
+        btn.textContent = following ? '已关注' : '关注作者';
+        btn.classList.toggle('following', !!following);
+      });
+    }
+
+    async function toggleFollowAuthor(username) {
+      if (!currentUser) { showToast('请先登录', 'error'); return; }
+      if (!username) return;
+      try {
+        const res = await api('/api/forum/follows/' + encodeURIComponent(username), { method: 'POST' });
+        if (res.following) followingSet.add(username); else followingSet.delete(username);
+        updateFollowingUi();
+        applyFollowButtonState(username, !!res.following);
+        showToast(res.following ? '已关注 @' + username : '已取消关注 @' + username);
+        if (followingOnly) loadPosts();
+      } catch (e) { showToast(e.message || '关注失败', 'error'); }
+    }
+
+    window.openFollowingList = async function () {
+      if (!token) { showToast('请先登录', 'error'); return; }
+      const existing = document.getElementById('followingModal');
+      if (existing) existing.remove();
+      const modal = document.createElement('div');
+      modal.id = 'followingModal';
+      modal.className = 'modal-overlay show';
+      modal.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:18px;z-index:9999;';
+      modal.innerHTML = '<div style="width:min(620px,100%);max-height:82vh;overflow:auto;background:var(--forum-card);color:var(--forum-text);border:1px solid var(--forum-border);border-radius:16px;padding:18px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;"><h3 style="margin:0;">我的关注</h3><button type="button" id="followingModalClose" class="feed-toggle">关闭</button></div>' +
+        '<div style="color:var(--forum-muted);font-size:.78rem;line-height:1.6;margin-bottom:10px;">关注的作者发布新帖后会出现在“关注动态”中。</div>' +
+        '<div id="followingListBody" style="font-size:.86rem;">加载中…</div></div>';
+      document.body.appendChild(modal);
+      const close = function () { modal.remove(); };
+      modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+      document.getElementById('followingModalClose').addEventListener('click', close);
+      const body = document.getElementById('followingListBody');
+      try {
+        const data = await api('/api/forum/follows');
+        const items = data.items || [];
+        if (!items.length) {
+          body.innerHTML = '<div style="padding:18px 0;text-align:center;color:var(--forum-muted);">还没有关注任何作者。在帖子或帖子详情中点击“关注作者”即可关注。</div>';
+          return;
+        }
+        body.innerHTML = items.map(function (x) {
+          return '<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--forum-border);">' +
+            '<div style="min-width:0;"><b>' + escapeHtml(x.displayName || x.username) + '</b> <span style="color:var(--forum-muted);font-size:.78rem;">@' + escapeHtml(x.username) + '</span>' +
+            (x.bio ? '<div style="font-size:.75rem;color:var(--forum-muted);margin-top:3px;word-break:break-word;">' + escapeHtml(x.bio) + '</div>' : '') +
+            '<div style="font-size:.72rem;color:var(--forum-muted);margin-top:3px;">' + escapeHtml(String(x.followersCount || 0)) + ' 位关注者</div></div>' +
+            '<div style="display:flex;gap:6px;flex:none;"><a href="/user.html?u=' + encodeURIComponent(x.username) + '" style="padding:6px 10px;border:1px solid var(--forum-border);border-radius:8px;color:var(--forum-text);text-decoration:none;font-size:12px;">主页</a>' +
+            '<button type="button" data-unfollow-author="' + escapeHtml(x.username) + '" style="padding:6px 10px;border:1px solid var(--forum-border);border-radius:8px;background:transparent;color:var(--forum-muted);cursor:pointer;font:inherit;font-size:12px;">取消关注</button></div></div>';
+        }).join('');
+        body.querySelectorAll('[data-unfollow-author]').forEach(function (btn) {
+          btn.addEventListener('click', async function () {
+            const uname = btn.getAttribute('data-unfollow-author');
+            btn.disabled = true;
+            try {
+              await api('/api/forum/follows/' + encodeURIComponent(uname), { method: 'POST' });
+              followingSet.delete(uname);
+              updateFollowingUi();
+              applyFollowButtonState(uname, false);
+              showToast('已取消关注 @' + uname);
+              await window.openFollowingList();
+              if (followingOnly) loadPosts();
+            } catch (e) { showToast(e.message || '操作失败', 'error'); btn.disabled = false; }
+          });
+        });
+      } catch (e) { body.textContent = '加载失败：' + (e.message || '请稍后重试'); }
+    };
+
     // ============================================================
     //  帖子列表
     // ============================================================
@@ -6004,9 +6115,17 @@
           limit: 15,
         });
         if (currentSearch) params.set('q', currentSearch);
+        if (followingOnly) params.set('followed', '1');
 
-        const res = await fetch('/api/forum/posts?' + params.toString());
+        const res = await fetch('/api/forum/posts?' + params.toString(), token ? { headers: { 'Authorization': 'Bearer ' + token } } : undefined);
         const data = await res.json();
+        if (res.status === 401 && followingOnly) {
+          followingOnly = false;
+          updateFollowingUi();
+          list.innerHTML = '<div class="empty-state"><div>请先登录后查看关注动态</div></div>';
+          renderPagination(1, 1);
+          return;
+        }
 
         totalPages = data.totalPages || 1;
         renderPosts(data.items || []);
@@ -6019,12 +6138,12 @@
     function renderPosts(posts) {
       const list = document.getElementById('postList');
       if (!posts || posts.length === 0) {
-        list.innerHTML = `
-          <div class="empty-state">
-            <div>暂无帖子</div>
-            <div style="font-size:12px;margin-top:8px;opacity:0.7;">成为第一个发帖的人吧！</div>
-          </div>
-        `;
+        list.innerHTML = followingOnly
+          ? `<div class="empty-state"><div>关注的作者暂时没有发布符合条件的帖子</div><div style="font-size:12px;margin-top:8px;opacity:0.7;line-height:1.8;">点击帖子或详情中的“关注作者”添加关注，也可以点击“我的关注”管理。</div></div>`
+          : `<div class="empty-state">
+              <div>暂无帖子</div>
+              <div style="font-size:12px;margin-top:8px;opacity:0.7;">成为第一个发帖的人吧！</div>
+            </div>`;
         return;
       }
 
@@ -6035,6 +6154,10 @@
         const cat = catMap[p.category] || { name: '其他' };
         const isFaved = myFavSet.has(p.id);
         const avatarHtml = authorAvatarHtml(p.author, p.authorHasAvatar, null, 'post-avatar');
+        const canFollow = !(currentUser && currentUser.username === p.author);
+        const followBtnHtml = canFollow
+          ? `<button type="button" class="follow-author-btn ${followingSet.has(p.author) ? 'following' : ''}" data-follow-author="${escapeHtml(p.author)}">${followingSet.has(p.author) ? '已关注' : '关注作者'}</button>`
+          : '';
         const coverHtml = p.coverImage
           ? `<div class="post-cover"><img src="${p.coverImage}" data-lightbox="${p.coverImage}" onclick="event.stopPropagation()" loading="lazy" decoding="async" alt=""></div>`
           : (p.hasLinks ? `<div class="post-cover"><svg class="ico" aria-hidden="true"><use href="/icons.svg#link"/></svg></div>` : '');
@@ -6048,6 +6171,7 @@
             <div class="post-main">
               <div class="post-header">
                 ${p.pinned ? '<span class="pin-badge">置顶</span>' : ''}
+                ${followBtnHtml}
                 <span class="post-time">${timeAgo(p.createdAt)}</span>
               </div>
               <div class="post-title">${escapeHtml(p.title)}</div>
@@ -6074,6 +6198,7 @@
       list.querySelectorAll('.post-card').forEach(card => {
         card.addEventListener('click', (e) => {
           if (e.target.closest('.quick-btn')) return;
+          if (e.target.closest('[data-follow-author]')) return;
           if (e.target.closest('[data-user]')) return;
           if (e.target.closest('[data-lightbox]')) return;
           if (e.target.closest('.resource-share-card')) return;
@@ -6094,6 +6219,12 @@
           } else if (btn.dataset.action === 'repost') {
             openRepostModal(id);
           }
+        });
+      });
+      list.querySelectorAll('[data-follow-author]').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await toggleFollowAuthor(btn.dataset.followAuthor);
         });
       });
     }
@@ -6225,6 +6356,9 @@
       const isOwner = currentUser && (currentUser.username === post.author);
       const isAdmin = currentUser && currentUser.role === 'admin';
       const canEdit = isOwner || isAdmin;
+      const followBtnHtml = (!currentUser || currentUser.username !== post.author)
+        ? `<button type="button" class="follow-author-btn ${followingSet.has(post.author) ? 'following' : ''}" id="followAuthorBtn" data-follow-author="${escapeHtml(post.author)}">${followingSet.has(post.author) ? '已关注' : '关注作者'}</button>`
+        : '';
       const isLiked = currentUser && post.likes && post.likes.includes(currentUser.username);
       const isFaved = !!post._isFaved;
 
@@ -6294,6 +6428,7 @@
             <div class="post-detail-author-name" data-user="${escapeHtml(post.author)}">${escapeHtml(post.authorDisplay || post.author)}</div>
             <div style="font-size:12px;margin-top:2px;">${formatTime(post.createdAt)} · ${cat.name}</div>
           </div>
+          ${followBtnHtml}
         </div>
 
         ${(post.tags || []).length > 0 ? `
@@ -6396,6 +6531,12 @@
       const repostBtn = document.getElementById('repostBtn');
       if (repostBtn) {
         repostBtn.addEventListener('click', () => openRepostModal(post.id));
+      }
+      const followAuthorBtn = document.getElementById('followAuthorBtn');
+      if (followAuthorBtn) {
+        followAuthorBtn.addEventListener('click', async () => {
+          await toggleFollowAuthor(post.author);
+        });
       }
 
       const reportPostBtn = document.getElementById('reportPostBtn');
@@ -7187,6 +7328,16 @@
         loadPosts();
       });
     });
+    const followingFeedBtn = document.getElementById('followingFeedBtn');
+    if (followingFeedBtn) followingFeedBtn.addEventListener('click', function () {
+      if (!token) { showToast('请先登录后使用关注动态', 'error'); return; }
+      followingOnly = !followingOnly;
+      updateFollowingUi();
+      currentPage = 1;
+      loadPosts();
+    });
+    const followingManageBtn = document.getElementById('followingManageBtn');
+    if (followingManageBtn) followingManageBtn.addEventListener('click', function () { window.openFollowingList(); });
 
     // Esc 关闭弹窗
     document.addEventListener('keydown', (e) => {
@@ -7215,6 +7366,7 @@
       restoreForumVideoUploadState();
       await loadCategories();
       await loadMyFavorites();
+      await loadFollowing();
       await loadPosts();
       await loadStats();
 

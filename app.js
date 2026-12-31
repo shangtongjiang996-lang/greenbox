@@ -2119,6 +2119,18 @@ async function deleteUserAccount(username, token) {
   await kvDelete(`resource_watch_later:${username}`);
   await kvDelete(`resource_watch_later_at:${username}`);
   try {
+    const following = (await kvGet(`forum_follows:${username}`)) || [];
+    for (const target of (Array.isArray(following) ? following : [])) {
+      if (target) await kvUpdate(`forum_followers:${target}`, list => Array.isArray(list) ? list.filter(x => x !== username) : [], []);
+    }
+    const followers = (await kvGet(`forum_followers:${username}`)) || [];
+    for (const follower of (Array.isArray(followers) ? followers : [])) {
+      if (follower) await kvUpdate(`forum_follows:${follower}`, list => Array.isArray(list) ? list.filter(x => x !== username) : [], []);
+    }
+  } catch (e) {}
+  await kvDelete(`forum_follows:${username}`);
+  await kvDelete(`forum_followers:${username}`);
+  try {
     const { removeUserFromAllFriends } = require('./social');
     await removeUserFromAllFriends(username);
   } catch (e) {}
@@ -9992,9 +10004,61 @@ app.get('/api/forum/posts/:postId/comments/:commentId/image/:index', async (req,
   sendInlineImage(res, comment.images[index]);
 });
 
+app.get('/api/forum/follows', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const raw = (await kvGet(`forum_follows:${session.username}`)) || [];
+  const users = (await kvGet('users')) || {};
+  const items = [];
+  for (const username of (Array.isArray(raw) ? raw : []).slice(0, 200)) {
+    if (!username) continue;
+    if (username !== 'admin' && !users[username]) continue;
+    const profile = (await kvGet(`user_profile:${username}`)) || {};
+    const followers = (await kvGet(`forum_followers:${username}`)) || [];
+    items.push({
+      username,
+      displayName: username === 'admin' ? '管理员' : (profile.displayName || username),
+      bio: profile.bio || '',
+      followersCount: Array.isArray(followers) ? followers.length : 0,
+    });
+  }
+  res.json({ items, count: items.length });
+});
+
+app.post('/api/forum/follows/:username', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const target = String(req.params.username || '').trim();
+  if (!target) return res.status(400).json({ error: '缺少作者用户名' });
+  if (target === session.username) return res.status(400).json({ error: '不能关注自己' });
+  const users = (await kvGet('users')) || {};
+  if (target !== 'admin' && !users[target]) return res.status(404).json({ error: '用户不存在' });
+  const key = `forum_follows:${session.username}`;
+  let list = (await kvGet(key)) || [];
+  list = Array.isArray(list) ? list.slice() : [];
+  const exists = list.includes(target);
+  list = exists ? list.filter(x => x !== target) : [target, ...list].slice(0, 200);
+  await kvPut(key, list);
+  const followersKey = `forum_followers:${target}`;
+  let followers = (await kvGet(followersKey)) || [];
+  followers = Array.isArray(followers) ? followers.slice() : [];
+  if (exists) followers = followers.filter(x => x !== session.username);
+  else if (!followers.includes(session.username)) followers = [session.username, ...followers].slice(0, 1000);
+  await kvPut(followersKey, followers);
+  res.json({ success: true, following: !exists, followersCount: followers.length, count: list.length });
+});
+
 app.get('/api/forum/posts', async (req, res) => {
   const { category, q, sort = 'new', page = 1, limit = 15 } = req.query;
   let list = await getForumIndex();
+
+  if (String(req.query.followed || '') === '1') {
+    const session = await getSession(getBearerToken(req));
+    if (!session) return res.status(401).json({ error: '请先登录' });
+    const raw = (await kvGet(`forum_follows:${session.username}`)) || [];
+    const authors = new Set(Array.isArray(raw) ? raw : []);
+    list = list.filter(p => authors.has(p.author));
+  }
 
   if (category && category !== 'all') {
     list = list.filter(p => p.category === category);
