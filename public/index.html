@@ -11948,7 +11948,9 @@
   var openTrashBtn = document.getElementById('openTrashBtn');
   if (openTrashBtn) openTrashBtn.addEventListener('click', window.openResourceTrash);
   var openWatchLaterBtn = document.getElementById('openWatchLaterBtn');
-  if (openWatchLaterBtn) openWatchLaterBtn.addEventListener('click', window.openWatchLater);
+  if (openWatchLaterBtn) openWatchLaterBtn.addEventListener('click', function () {
+    if (typeof window.openWatchLater === 'function') window.openWatchLater();
+  });
 
 
   // ===== 自定义播放器逻辑 =====
