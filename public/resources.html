@@ -975,7 +975,8 @@
   window.addEventListener('gb-resource-queue-change', function () { loadResourceQueue(); });
 
   document.getElementById('resFile').addEventListener('change', async (e) => {
-    const picked = Array.from(e.target.files || []);
+    const inputEl = e.target;
+    const picked = Array.from(inputEl.files || []);
     if (!picked.length) return;
     const file = picked[0];
 
@@ -984,7 +985,7 @@
       if (!uploadState) return;
       if (file.name !== uploadState.name || file.size !== uploadState.size) {
         alert('请选择与上次相同的文件（文件名和大小需要一致）');
-        e.target.value = '';
+        inputEl.value = '';
         return;
       }
       selectedFile = file;
@@ -1010,7 +1011,7 @@
         useFileNameTitle: !useTitleForSingle,
         title: useTitleForSingle ? typed : '',
       });
-      e.target.value = '';
+      inputEl.value = '';
       setUploadStatus(added ? '已加入上传队列，前一个任务完成后会自动开始' : '');
       if (added) showToast('已加入上传队列：' + added + ' 个文件', 'success');
       if (added && !uploading && !uploadState) startNextQueuedResource();
@@ -1029,7 +1030,7 @@
         useFileNameTitle: true,
         title: '',
       });
-      e.target.value = '';
+      inputEl.value = '';
       setUploadStatus(added ? '已选择 ' + file.name + '，另有 ' + added + ' 个文件排队等待' : '');
       return;
     }
