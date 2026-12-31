@@ -51,6 +51,11 @@
     .media-result img, .media-result video { display: block; max-width: 100%; max-height: 70vh; border-radius: 13px; border: 1px solid #dbe7de; background: #f4f8f4; margin: 0 auto; }
     .media-result-meta { display: flex; align-items: center; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; font-size: .76rem; color: #64756b; }
     .media-result-meta a { color: #168a48; }
+    .media-batch-note { margin-bottom: 10px; color: #64756b; font-size: .8rem; line-height: 1.7; }
+    .media-batch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .media-batch-item { border: 1px solid #dbe7de; border-radius: 14px; padding: 10px; background: #fbfdfb; min-width: 0; }
+    .media-batch-item img { width: 100%; height: auto; max-height: 360px; object-fit: contain; margin: 0 auto; }
+    .media-batch-item .media-result-meta { justify-content: flex-start; }
     .media-progress { height: 8px; background: #e5eee7; border-radius: 999px; overflow: hidden; margin-top: 14px; display: none; }
     .media-progress > i { display: block; height: 100%; width: 0%; background: #168a48; border-radius: inherit; transition: width .35s ease; }
     .media-waiting { position: relative; overflow: hidden; padding: 28px 22px 22px; border-radius: 18px; border: 1px solid rgba(232,206,146,.38); background: linear-gradient(135deg, #09291d 0%, #124a33 48%, #0a2d21 100%); color: #f5f1e4; text-align: center; box-shadow: 0 22px 55px rgba(7,42,27,.28), inset 0 1px 0 rgba(255,245,214,.12); }
@@ -157,6 +162,7 @@
         <div class="media-grid">
           <div><label for="imageSize">分辨率</label><select id="imageSize"><option value="1K">1K（推荐）</option><option value="2K">2K</option></select></div>
           <div><label for="imageRatio">画面比例</label><select id="imageRatio"><option value="1:1">1:1 方形</option><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="3:2">3:2</option><option value="2:3">2:3</option><option value="21:9">21:9 超宽</option></select></div>
+          <div><label for="imageCount">生成数量</label><select id="imageCount" title="多张会依次生成，并按张数消耗今日图像次数"><option value="1">1 张</option><option value="2">2 张</option><option value="4">4 张</option></select></div>
         </div>
         <div class="media-action-row">
           <button class="media-btn" type="button" id="imageBtn">生成图像</button>
@@ -260,6 +266,7 @@
   var shareItem = null;
   var uploaded = { image: '', video: '' };
   var uploading = { image: false, video: false };
+  var mediaInfo = null;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]); });
@@ -306,6 +313,7 @@
       var d = await readJson(res);
       if (res.status === 401) { login.style.display = 'block'; app.style.display = 'none'; quota.textContent = '登录已过期，请重新登录'; return; }
       if (!res.ok) throw new Error(d.error || '读取额度失败');
+      mediaInfo = d;
       app.style.display = 'block';
       populateModels(d);
       if (d.unlimited) {
@@ -549,11 +557,75 @@
     };
   }
 
+  async function runBatchImageGeneration(count, prompt, btn, status, result) {
+    var requested = Math.max(1, Math.min(4, Number(count) || 1));
+    if (mediaInfo && !mediaInfo.unlimited && mediaInfo.remaining && mediaInfo.remaining.image != null) {
+      var left = Math.max(0, Number(mediaInfo.remaining.image) || 0);
+      if (left <= 0) { setStatus(status, '今天的图像生成次数已用完，明天再试', true); return; }
+      if (requested > left) requested = left;
+    }
+    btn.disabled = true;
+    result.innerHTML = '<div class="media-batch-note" id="imageBatchNote">正在准备批量生成…</div><div class="media-batch-grid" id="imageBatchGrid"></div>';
+    var noteEl = result.querySelector('#imageBatchNote');
+    var grid = result.querySelector('#imageBatchGrid');
+    var ok = 0;
+    var errors = [];
+    try {
+      for (var i = 0; i < requested; i++) {
+        if (noteEl) noteEl.textContent = '正在生成第 ' + (i + 1) + '/' + requested + ' 张…';
+        setStatus(status, '正在批量生成 ' + (i + 1) + '/' + requested + ' 张…');
+        var variantPrompt = prompt + (i > 0 ? '\n\n生成变体 ' + (i + 1) + '：保持主体、风格与氛围一致，在构图、视角、光线和细节上有所变化。' : '');
+        try {
+          var payload = {
+            prompt: variantPrompt,
+            model: document.getElementById('imageModel').value,
+            size: document.getElementById('imageSize').value,
+            ratio: document.getElementById('imageRatio').value
+          };
+          if (uploaded.image) payload.imageUrl = uploaded.image;
+          var res = await fetch('/api/ai/image', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          var d = await readJson(res);
+          if (!res.ok) throw new Error(d.error || '图像生成失败');
+          ok += 1;
+          var title = 'greenbox-image-' + String(d.taskId || Date.now()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 24) + '-v' + (i + 1);
+          var meta = '<div class="media-result-meta"><span>第 ' + (i + 1) + ' 张 · ' + esc(d.model) + ' · ' + esc(d.size) + ' · ' + esc(d.ratio) + (uploaded.image ? ' · 图生图' : '') + '</span><span>' + (d.unlimited ? '管理员不计数' : '今日剩余 ' + esc(d.remaining) + ' 次') + '</span>' + actionButtons(d.url, 'image', title) + '</div>';
+          if (grid) grid.insertAdjacentHTML('beforeend', '<div class="media-batch-item"><img src="' + esc(d.url) + '" alt="AI 生成图像 ' + (i + 1) + '">' + meta + '</div>');
+          if (mediaInfo && mediaInfo.remaining && d.remaining != null) mediaInfo.remaining.image = Number(d.remaining) || 0;
+          if (!d.unlimited && Number(d.remaining) === 0 && i < requested - 1) {
+            errors.push('今日图像次数已用完，已生成 ' + ok + ' 张');
+            break;
+          }
+        } catch (e) {
+          errors.push('第 ' + (i + 1) + ' 张：' + (e.message || '生成失败'));
+          if (/次数已用完|配额|quota/i.test(String(e.message || ''))) break;
+        }
+      }
+      if (noteEl) noteEl.textContent = '已生成 ' + ok + '/' + requested + ' 张' + (errors.length ? '，' + errors.join('；') : '');
+      setStatus(status, ok ? ('批量生成完成：成功 ' + ok + ' 张' + (errors.length ? '，失败 ' + (requested - ok) + ' 张' : '')) : (errors[0] || '生成失败'), !ok);
+      loadInfo();
+    } catch (e) {
+      if (noteEl) noteEl.textContent = '生成中断：' + (e.message || '网络错误');
+      setStatus(status, '批量生成失败', true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   document.getElementById('imageBtn').addEventListener('click', async function () {
     var btn = this, status = document.getElementById('imageStatus'), result = document.getElementById('imageResult');
     var prompt = document.getElementById('imagePrompt').value.trim();
     if (prompt.length < 2) { setStatus(status, '请输入至少 2 个字的图像描述', true); return; }
     if (uploading.image) { setStatus(status, '参考图仍在上传，请稍候', true); return; }
+    var countEl = document.getElementById('imageCount');
+    var batchCount = countEl ? Number(countEl.value) || 1 : 1;
+    if (batchCount > 1) {
+      await runBatchImageGeneration(batchCount, prompt, btn, status, result);
+      return;
+    }
     btn.disabled = true; setStatus(status, uploaded.image ? '正在按参考图生成，通常需要 10–30 秒…' : '正在生成图像，通常需要 10–30 秒…');
     var wait = startWaiting('image', result);
     try {
