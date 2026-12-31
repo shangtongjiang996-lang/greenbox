@@ -11612,6 +11612,33 @@
     return (h > 0 ? h + ':' : '') + String(m % 60).padStart(2,'0') + ':' + String(sec).padStart(2,'0');
   }
 
+  function readVideoProgressMap() {
+    try {
+      var m = JSON.parse(localStorage.getItem('gb_video_progress_v1') || '{}');
+      return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+    } catch (e) { return {}; }
+  }
+  function saveVideoProgress(id, time, duration) {
+    if (!id || !(duration > 0) || !(time > 3)) return;
+    var m = readVideoProgressMap();
+    m[id] = { time: Math.round(time * 10) / 10, duration: Math.round(duration * 10) / 10, updatedAt: Date.now() };
+    var keys = Object.keys(m).sort(function (a, b) { return (m[b].updatedAt || 0) - (m[a].updatedAt || 0); });
+    if (keys.length > 100) {
+      var trimmed = {};
+      keys.slice(0, 100).forEach(function (k) { trimmed[k] = m[k]; });
+      m = trimmed;
+    }
+    try { localStorage.setItem('gb_video_progress_v1', JSON.stringify(m)); } catch (e) {}
+  }
+  function clearVideoProgress(id) {
+    if (!id) return;
+    var m = readVideoProgressMap();
+    if (m[id]) {
+      delete m[id];
+      try { localStorage.setItem('gb_video_progress_v1', JSON.stringify(m)); } catch (e) {}
+    }
+  }
+
   function initPlayers() {
     document.querySelectorAll('.player-wrapper').forEach(wrapper => {
       if (wrapper.dataset.inited) return;
@@ -11632,6 +11659,16 @@
       const fsCorner = wrapper.querySelector('.player-fs-corner');
       const centerBtn = wrapper.querySelector('.player-center-play');
       const pipBtn = wrapper.querySelector('.pip-btn');
+
+      const resId = wrapper.getAttribute('data-res-id') || '';
+      let pendingResume = 0;
+      let lastProgressSave = 0;
+      if (resId) {
+        try {
+          var savedProgress = readVideoProgressMap()[resId];
+          if (savedProgress && savedProgress.duration > 0 && savedProgress.time > 5 && savedProgress.time < savedProgress.duration - 5) pendingResume = Number(savedProgress.time) || 0;
+        } catch (e) {}
+      }
 
       // 处理 HLS (m3u8)
       const src = video.dataset.src;
@@ -11659,7 +11696,17 @@
       video.addEventListener('progress', updateBuffered);
       video.addEventListener('loadedmetadata', updateBuffered);
       video.addEventListener('timeupdate', updateBuffered);
-      video.onloadedmetadata = () => { timeDuration.textContent = formatTime(video.duration); updateBuffered(); };
+      video.onloadedmetadata = () => {
+        timeDuration.textContent = formatTime(video.duration);
+        updateBuffered();
+        if (pendingResume > 5 && video.duration > pendingResume + 5) {
+          try {
+            video.currentTime = pendingResume;
+            showResToast('已从上次观看位置继续播放');
+          } catch (e) {}
+          pendingResume = 0;
+        }
+      };
       video.ontimeupdate = () => {
         if (!wrapper.isSeeking) {
           const p = (video.currentTime / video.duration) * 100;
@@ -11667,7 +11714,15 @@
           progressThumb.style.left = p + '%';
         }
         timeCurrent.textContent = formatTime(video.currentTime);
+        if (resId && video.currentTime > 3 && video.duration > 0 && Date.now() - lastProgressSave > 5000) {
+          lastProgressSave = Date.now();
+          saveVideoProgress(resId, video.currentTime, video.duration);
+        }
       };
+      video.addEventListener('pause', function () {
+        if (resId && video.currentTime > 3 && video.duration > 0) saveVideoProgress(resId, video.currentTime, video.duration);
+      });
+      video.addEventListener('ended', function () { clearVideoProgress(resId); });
 
       progressBar.onpointerdown = (e) => {
         e.preventDefault();
@@ -11739,7 +11794,7 @@
 
     if (kind === 'video') {
       previewHtml = `
-        <div class="player-wrapper paused">
+        <div class="player-wrapper paused" data-res-id="${rid}">
           <video data-src="${playUrl}" preload="metadata" playsinline webkit-playsinline></video>
           <div class="player-top">
             <span class="player-label">在线播放</span>
