@@ -462,6 +462,40 @@ function requestMeta(req) {
   return { ip, ua, deviceId };
 }
 
+function loginDeviceLabel(ua) {
+  const s = String(ua || '');
+  const browser = /Edg\//.test(s) ? 'Edge' : /Chrome\//.test(s) ? 'Chrome' : /Firefox\//.test(s) ? 'Firefox' : /Safari\//.test(s) ? 'Safari' : '浏览器';
+  const os = /Windows/.test(s) ? 'Windows' : /Android/.test(s) ? 'Android' : /iPhone|iPad|iPod/.test(s) ? 'iOS' : /Mac OS X/.test(s) ? 'macOS' : /Linux/.test(s) ? 'Linux' : '未知系统';
+  return browser + ' · ' + os;
+}
+
+async function recordLoginHistory(username, session, method) {
+  const key = `login_history:${username}`;
+  const raw = await kvGet(key);
+  const history = Array.isArray(raw) ? raw.slice() : [];
+  const isNewDevice = history.length > 0 && !history.some(h => h && h.deviceId === session.deviceId);
+  const isNewIp = history.length > 0 && !history.some(h => h && h.ip === session.ip);
+  const loginMethod = method === '2fa' ? '2fa' : 'password';
+  history.push({
+    id: crypto.randomUUID().slice(0, 12),
+    at: Date.now(),
+    ip: session.ip || '',
+    ua: session.ua || '',
+    deviceId: session.deviceId || '',
+    sid: session.sid || '',
+    method: loginMethod,
+    newDevice: isNewDevice,
+    newIp: isNewIp,
+  });
+  await kvPut(key, history.slice(-100));
+  if (isNewDevice || isNewIp) {
+    const time = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+    const message = `检测到新的登录设备或网络：${loginDeviceLabel(session.ua)}，IP ${session.ip || '未知'}，登录方式：${loginMethod === '2fa' ? '二次验证' : '密码'}，时间：${time}。如非本人操作，请立即修改密码并退出其他设备。`;
+    pushSystemNotification(username, '新设备登录提醒', message, 'warning', 'system', '/profile.html')
+      .catch(e => console.error('login alert:', e.message));
+  }
+}
+
 async function removeSessionIndex(username, token) {
   const key = `user_sessions:${username}`;
   await kvUpdate(key, list => {
@@ -500,6 +534,11 @@ async function createSession(username, role, meta) {
     deviceId: session.deviceId,
     createdAt: session.createdAt,
   }, 30);
+  try {
+    await recordLoginHistory(username, session, info.method);
+  } catch (e) {
+    console.error('记录登录历史失败:', e.message);
+  }
   return token;
 }
 
@@ -1275,7 +1314,7 @@ app.post('/api/login/2fa', async (req, res) => {
   }
 
   await kvDelete(challengeKey);
-  const token = await createSession(challenge.username, challenge.role || 'user', requestMeta(req));
+  const token = await createSession(challenge.username, challenge.role || 'user', Object.assign(requestMeta(req), { method: '2fa' }));
   res.json({ success: true, token, username: challenge.username, role: challenge.role || 'user', needsUpgrade: false });
 });
 
@@ -1285,6 +1324,19 @@ app.get('/api/sessions', async (req, res) => {
   const session = await getSession(token);
   if (!session) return res.status(401).json({ error: '请先登录' });
   res.json(await listSessions(session.username, token));
+});
+
+app.get('/api/user/login-history', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const raw = (await kvGet(`login_history:${session.username}`)) || [];
+  const list = Array.isArray(raw) ? raw : [];
+  res.json({
+    total: list.length,
+    items: list.slice(-30).reverse().map(entry => Object.assign({}, entry, {
+      current: !!(entry && entry.sid && entry.sid === session.sid),
+    })),
+  });
 });
 
 app.post('/api/sessions/revoke', async (req, res) => {
@@ -2063,6 +2115,7 @@ async function deleteUserAccount(username, token) {
   await kvDelete(`friend_requests_out:${username}`);
   await kvDelete(`dm_convos:${username}`);
   await kvDelete(`assistant_prefs:${username}`);
+  await kvDelete(`login_history:${username}`);
   try {
     const { removeUserFromAllFriends } = require('./social');
     await removeUserFromAllFriends(username);
