@@ -1049,24 +1049,6 @@ const THEME_ICON = {
       var el = document.getElementById('gb-install-btn');
       if (el) el.remove();
     }
-    function removeNav() {
-      var el = document.getElementById('gb-install-nav');
-      if (el) el.remove();
-    }
-    function ensureNav() {
-      if (standalone() || document.getElementById('gb-install-nav')) return;
-      var right = document.querySelector('.navbar-right');
-      if (!right) return;
-      var navBtn = document.createElement('button');
-      navBtn.id = 'gb-install-nav';
-      navBtn.className = 'nav-icon-link gb-install-nav';
-      navBtn.type = 'button';
-      navBtn.title = '安装 GreenBox';
-      navBtn.setAttribute('aria-label', '安装 GreenBox');
-      navBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="/icons.svg#download"/></svg>';
-      navBtn.addEventListener('click', function () { requestInstall(); });
-      right.insertBefore(navBtn, right.firstChild);
-    }
     function showFixed() {
       if (standalone() || dismissed() || document.getElementById('gb-install-btn')) return;
       var btn = document.createElement('button');
@@ -1096,7 +1078,6 @@ const THEME_ICON = {
       deferredPrompt.userChoice.then(function (choice) {
         deferredPrompt = null;
         removeFixed();
-        if (choice && choice.outcome === 'accepted') removeNav();
       }).catch(function () {
         deferredPrompt = null;
         removeFixed();
@@ -1105,15 +1086,12 @@ const THEME_ICON = {
     window.addEventListener('beforeinstallprompt', function (event) {
       event.preventDefault();
       deferredPrompt = event;
-      ensureNav();
       if (!dismissed()) showFixed();
     });
     window.addEventListener('appinstalled', function () {
       deferredPrompt = null;
       removeFixed();
-      removeNav();
     });
-    ensureNav();
   }
 
   function boot() {

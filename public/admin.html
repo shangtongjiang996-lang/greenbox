@@ -1102,6 +1102,7 @@
           <input id="modReason" placeholder="处罚理由（禁言/封禁必填）" maxlength="500" style="flex:1;min-width:200px;padding:0.45rem;border:1px solid #cbd5e1;border-radius:7px;">
           <button class="btn btn-primary" type="button" onclick="moderateUser()">执行</button>
         </div>
+        <div id="modUserCard" style="display:none;margin-top:.7rem;padding:.7rem .8rem;border:1px solid #dbe7dc;border-radius:10px;background:#f8fafc;font-size:.8rem;line-height:1.75;color:#475569;"></div>
         <div id="modStatus" style="color:#64748b;font-size:0.82rem;margin-top:0.5rem;"></div>
       </div>
             <div class="card">
@@ -1377,6 +1378,87 @@ function setupAdminUserPickers() {
     window.addEventListener('resize', hide);
   });
 }
+
+let modUserCardSeq = 0;
+async function loadModUserCard() {
+  const card = document.getElementById('modUserCard');
+  const input = document.getElementById('modUsername');
+  if (!card || !input) return;
+  const username = input.value.trim();
+  const seq = ++modUserCardSeq;
+  if (!username) {
+    card.style.display = 'none';
+    card.innerHTML = '';
+    return;
+  }
+  const info = (Array.isArray(allUsers) ? allUsers : []).find(function (u) { return u && u.username === username; });
+  if (username === 'admin') {
+    card.style.display = 'block';
+    card.innerHTML = '<b style="color:#0f172a;">账号信息：</b>管理员 (@admin) · 主管理员账号，不能执行直接处罚。';
+    return;
+  }
+  card.style.display = 'block';
+  card.textContent = '正在读取账号信息…';
+  try {
+    const headers = { 'Authorization': `Bearer ${token}` };
+    const results = await Promise.all([
+      fetch('/api/admin/users/' + encodeURIComponent(username) + '/trust', { headers }),
+      fetch('/api/admin/users/' + encodeURIComponent(username) + '/moderation', { headers }),
+    ]);
+    if (seq !== modUserCardSeq) return;
+    const trustRes = results[0], modRes = results[1];
+    if (!trustRes.ok && !modRes.ok) {
+      card.textContent = '未找到该用户或无权查看账号信息。';
+      return;
+    }
+    const trust = trustRes.ok ? await trustRes.json() : null;
+    const mod = modRes.ok ? await modRes.json() : null;
+    if (seq !== modUserCardSeq) return;
+    const labels = { warn: '警告', mute: '禁言', ban: '封禁' };
+    let status = '正常';
+    if (mod) {
+      if (mod.activeBan) status = '封禁中（至 ' + (mod.banText || '未知时间') + '）';
+      else if (mod.upcomingBan) status = '已安排封禁';
+      else if (mod.activeMute) status = '禁言中（至 ' + (mod.muteText || '未知时间') + '）';
+      else if (mod.upcomingMute) status = '已安排禁言';
+      else if (Number(mod.warnings) > 0) status = '正常（累计警告 ' + Number(mod.warnings) + ' 次）';
+    }
+    const records = mod && Array.isArray(mod.records) ? mod.records.slice(-3).reverse() : [];
+    const rows = [];
+    rows.push(['账号', ((info && info.displayName) || username) + ' (@' + username + ')']);
+    if (trust) rows.push(['信誉分', String(Number(trust.score) || 0) + ' / ' + String(Number(trust.maxScore) || 100)]);
+    rows.push(['当前处罚状态', status]);
+    if (mod) rows.push(['累计警告', String(Number(mod.warnings) || 0) + ' 次']);
+    if (info && info.createdAt) rows.push(['注册时间', new Date(info.createdAt).toLocaleString('zh-CN')]);
+    let html = '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;"><b style="color:#0f172a;">账号信息</b><span style="font-size:.72rem;color:#64748b;">处罚前请核对账号状态</span></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 12px;">' +
+      rows.map(function (row) {
+        return '<div><span style="color:#94a3b8;">' + escapeHtmlAdmin(row[0]) + '：</span>' + escapeHtmlAdmin(row[1]) + '</div>';
+      }).join('') + '</div>';
+    if (records.length) {
+      html += '<div style="margin-top:7px;padding-top:7px;border-top:1px dashed #dbe7dc;font-size:.76rem;"><span style="color:#94a3b8;">最近处罚：</span>' +
+        records.map(function (r) {
+          const when = r.createdAt ? new Date(r.createdAt).toLocaleString('zh-CN') : '';
+          return escapeHtmlAdmin((labels[r.type] || r.type || '处罚') + (r.revokedAt ? '（已撤销）' : '') + ' · ' + when + (r.reason ? ' · ' + r.reason : ''));
+        }).join('<br>') + '</div>';
+    }
+    card.innerHTML = html;
+  } catch (e) {
+    if (seq === modUserCardSeq) card.textContent = '读取账号信息失败：' + (e.message || '网络错误');
+  }
+}
+function bindModUserCardWatcher() {
+  const input = document.getElementById('modUsername');
+  if (!input || input.__gbModCardBound) return;
+  input.__gbModCardBound = true;
+  let timer = null;
+  input.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(loadModUserCard, 350);
+  });
+  input.addEventListener('change', loadModUserCard);
+}
+bindModUserCardWatcher();
 
 
 // ================================================================
@@ -2699,6 +2781,46 @@ async function rollbackTool(id) {
   }
 }
 
+function renderReportTargetDetail(d) {
+  if (!d) return '';
+  const esc = escapeHtmlAdmin;
+  let html = '<div style="margin-top:.7rem;padding:.75rem .85rem;border:1px solid #dbe7dc;border-radius:10px;background:#f8fafc;color:#0f172a;">';
+  html += '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">' +
+    '<b style="font-size:.82rem;color:#0f172a;">' + esc(d.label || '举报对象详情') + '</b>' +
+    '<span style="font-size:.7rem;font-weight:700;color:' + (d.exists ? '#15803d' : '#b45309') + ';">' + (d.exists ? '实时详情' : '举报快照') + '</span></div>';
+  if (d.note) {
+    html += '<div style="font-size:.75rem;line-height:1.65;color:#b45309;margin-bottom:6px;">' + esc(d.note) + '</div>';
+  }
+  if (d.title) {
+    html += '<div style="font-size:.88rem;font-weight:800;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + esc(d.title) + '</div>';
+  }
+  const meta = Array.isArray(d.meta) ? d.meta : [];
+  if (meta.length) {
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 12px;font-size:.76rem;line-height:1.6;color:#475569;">' +
+      meta.map(function (item) {
+        return '<div><span style="color:#94a3b8;">' + esc(item.label) + '：</span>' + esc(item.value) + '</div>';
+      }).join('') + '</div>';
+  }
+  if (d.content) {
+    html += '<div style="margin-top:8px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#334155;font-size:.8rem;line-height:1.7;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;">' +
+      esc(d.content) + (d.contentTruncated ? '\n……（内容较长，已截断）' : '') + '</div>';
+  }
+  const messages = Array.isArray(d.messages) ? d.messages : [];
+  if (messages.length) {
+    html += '<div style="margin-top:8px;font-size:.78rem;">' +
+      messages.map(function (m) {
+        const when = m.time ? new Date(m.time).toLocaleString('zh-CN') : '';
+        return '<div style="padding:7px 0;border-bottom:1px dashed #e2e8f0;">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;color:#64748b;font-size:.72rem;margin-bottom:2px;"><span>' + esc(m.fromName || m.from || '未知') + '</span><span>' + esc(when) + '</span></div>' +
+          '<div style="white-space:pre-wrap;word-break:break-word;color:#334155;line-height:1.65;">' + esc(m.recalled ? '（消息已撤回）' : (m.content || '（无文字内容）')) + '</div></div>';
+      }).join('') + '</div>';
+  }
+  if (d.link) {
+    html += '<div style="margin-top:8px;"><a href="' + esc(d.link) + '" target="_blank" rel="noopener" style="font-size:.76rem;color:#2563eb;">打开原对象</a></div>';
+  }
+  return html + '</div>';
+}
+
 async function loadAdminReports() {
   const box = document.getElementById('admin-report-list');
   const count = document.getElementById('report-count');
@@ -2715,7 +2837,7 @@ async function loadAdminReports() {
     box.innerHTML = list.map(x => {
       const cls = x.status === 'pending' ? 'info' : (x.status === 'resolved' ? 'success' : 'warning');
       const time = new Date(x.createdAt).toLocaleString('zh-CN');
-      const targetLink = x.link ? `<a href="${x.link}" target="_blank" rel="noopener">查看对象</a>` : '';
+      const targetLink = x.link ? `<a href="${escapeHtmlAdmin(x.link)}" target="_blank" rel="noopener">查看对象</a>` : '';
       const actions = x.status === 'pending'
         ? `<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.6rem;align-items:center;">
              <select id="report-action-${x.id}" style="padding:0.35rem;border:1px solid #cbd5e1;border-radius:7px;">
@@ -2738,10 +2860,10 @@ async function loadAdminReports() {
           <div class="notif-item-title"><span class="notif-type-badge ${cls}">${statusLabels[x.status] || x.status}</span>${escapeHtmlAdmin(typeLabels[x.type] || x.type)} · ${escapeHtmlAdmin(x.reason)}</div>
           <div class="notif-item-meta"><span>@${escapeHtmlAdmin(x.reporter)} · ${time}</span></div>
         </div>
-        <div class="notif-item-content">对象：${escapeHtmlAdmin(x.targetTitle || x.targetId)}${x.targetUser ? ' · @' + escapeHtmlAdmin(x.targetUser) : ''}</div>
+        ${x.targetDetail ? renderReportTargetDetail(x.targetDetail) : `<div class="notif-item-content">对象：${escapeHtmlAdmin(x.targetTitle || x.targetId)}${x.targetUser ? ' · @' + escapeHtmlAdmin(x.targetUser) : ''}</div>
         ${x.targetPreview ? `<div class="notif-item-content">${escapeHtmlAdmin(x.targetPreview)}</div>` : ''}
-        ${x.detail ? `<div class="notif-item-content">说明：${escapeHtmlAdmin(x.detail)}</div>` : ''}
-        ${targetLink ? `<div class="notif-item-meta">${targetLink}</div>` : ''}
+        ${targetLink ? `<div class="notif-item-meta">${targetLink}</div>` : ''}`}
+        ${x.detail ? `<div class="notif-item-content">举报说明：${escapeHtmlAdmin(x.detail)}</div>` : ''}
         ${actions}
       </div>`;
     }).join('');
@@ -2832,6 +2954,7 @@ async function moderateUser() {
     showToast('处罚已执行', 'success');
     document.getElementById('modRecordsUsername').value = username;
     loadModerationRecords();
+    loadModUserCard();
     loadAuditLogs();
   } catch (e) {
     status.textContent = '操作失败：' + e.message;
@@ -2892,6 +3015,7 @@ async function revokeModerationRecord(username, recordId) {
     if (!res.ok) throw new Error(data.error || '撤销失败');
     showToast('处罚已撤销', 'success');
     loadModerationRecords();
+    if (document.getElementById('modUsername').value.trim() === username) loadModUserCard();
     loadAuditLogs();
   } catch (e) {
     showToast(e.message || '撤销失败', 'error');

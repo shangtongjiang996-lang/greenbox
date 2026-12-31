@@ -8391,7 +8391,7 @@ async function resolveReportTarget(type, targetId, parentId, targetUserHint) {
     result.targetUser = post.author;
     result.targetTitle = post.title;
     result.targetPreview = String(post.excerpt || post.content || '').slice(0, 240);
-    result.link = '/forum.html';
+    result.link = '/forum.html?post=' + encodeURIComponent(targetId);
     return result;
   }
   if (type === 'comment') {
@@ -8399,10 +8399,11 @@ async function resolveReportTarget(type, targetId, parentId, targetUserHint) {
     const comments = (await kvGet(`forum_comments:${parentId}`)) || [];
     const comment = comments.find(c => c.id === targetId);
     if (!comment) return null;
+    const post = await kvGet(`forum_post:${parentId}`);
     result.targetUser = comment.author;
-    result.targetTitle = '帖子评论';
+    result.targetTitle = post ? '《' + (post.title || '论坛帖子') + '》的评论' : '帖子评论';
     result.targetPreview = String(comment.content || '').slice(0, 240);
-    result.link = '/forum.html';
+    result.link = '/forum.html?post=' + encodeURIComponent(parentId);
     return result;
   }
   if (type === 'resource') {
@@ -8410,20 +8411,37 @@ async function resolveReportTarget(type, targetId, parentId, targetUserHint) {
     if (!resource) return null;
     result.targetUser = resource.uploader || '';
     result.targetTitle = String(resource.title || '资源').slice(0, 100);
-    result.targetPreview = String(resource.title || '').slice(0, 240);
+    result.targetPreview = String(resource.description || resource.title || '').slice(0, 240);
     result.link = '/resource.html?id=' + encodeURIComponent(targetId);
     return result;
   }
   if (type === 'message') {
-    result.targetTitle = '私信会话';
-    result.link = '/messages.html';
+    const convId = targetId;
+    const group = convId.startsWith('g_') ? await kvGet(`dm_group:${convId}`) : null;
+    if (group) {
+      result.targetTitle = '群聊：' + (group.name || convId);
+      result.link = '/messages.html?group=' + encodeURIComponent(convId);
+    } else {
+      result.targetTitle = '私信会话';
+      result.link = targetUserHint ? '/messages.html?c=' + encodeURIComponent(targetUserHint) : '/messages.html';
+    }
     if (targetUserHint) {
       const users = (await kvGet('users')) || {};
       if (users[targetUserHint]) {
         result.targetUser = targetUserHint;
-        result.targetTitle = `与 ${targetUserHint} 的私信`;
+        if (!group) result.targetTitle = `与 ${targetUserHint} 的私信`;
       }
     }
+    try {
+      const msgs = (await kvGet('dm_msgs:' + convId)) || [];
+      if (Array.isArray(msgs) && msgs.length) {
+        const last = msgs[msgs.length - 1];
+        let preview = String(last.content || '');
+        if (last.attachment && last.attachment.name) preview += (preview ? '\n' : '') + '[附件] ' + last.attachment.name;
+        if (last.resource && last.resource.title) preview += (preview ? '\n' : '') + '[资源] ' + last.resource.title;
+        result.targetPreview = preview.slice(0, 240);
+      }
+    } catch (e) {}
     return result;
   }
   return null;
@@ -8478,12 +8496,272 @@ app.post('/api/reports', async (req, res) => {
   res.json({ success: true, report });
 });
 
+const REPORT_TYPE_LABELS = {
+  post: '论坛帖子', comment: '论坛评论', message: '私信会话',
+  tool: '用户工具', resource: '资源中心资源', user: '用户',
+};
+
+function reportTimeText(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return '未知';
+  return new Date(n).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+}
+
+function reportBytesText(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function reportClip(value, max) {
+  const text = String(value || '');
+  return { text: text.slice(0, max), truncated: text.length > max };
+}
+
+function reportTargetLink(report) {
+  const type = report && report.type;
+  const id = String((report && report.targetId) || '');
+  if (type === 'post') return '/forum.html?post=' + encodeURIComponent(id);
+  if (type === 'comment') {
+    return report.parentId ? '/forum.html?post=' + encodeURIComponent(report.parentId)
+      : (report.link || '/forum.html');
+  }
+  if (type === 'tool') {
+    if (report.link) return report.link;
+    return id.startsWith('ts_') ? '/usertool/' + encodeURIComponent(id) : '/tool/' + encodeURIComponent(id);
+  }
+  if (type === 'resource') return '/resource.html?id=' + encodeURIComponent(id);
+  if (type === 'user') return '/user.html?u=' + encodeURIComponent(id);
+  if (type === 'message') {
+    if (id.startsWith('g_')) return '/messages.html?group=' + encodeURIComponent(id);
+    if (report.targetUser) return '/messages.html?c=' + encodeURIComponent(report.targetUser);
+    return '/messages.html';
+  }
+  return report && report.link ? report.link : '';
+}
+
+async function reportProfileOf(username, cache) {
+  if (!username) return {};
+  if (cache.profiles.has(username)) return cache.profiles.get(username);
+  let profile = {};
+  try { profile = (await kvGet('user_profile:' + username)) || {}; } catch (e) {}
+  cache.profiles.set(username, profile);
+  return profile;
+}
+
+async function reportUserLabel(username, hint, cache) {
+  if (!username) return hint || '未知';
+  const profile = await reportProfileOf(username, cache);
+  const display = profile.displayName || hint || username;
+  return display && display !== username ? display + ' (@' + username + ')' : '@' + username;
+}
+
+async function reportUserContext(username, cache) {
+  if (!username) return null;
+  if (cache.userContexts.has(username)) return cache.userContexts.get(username);
+  const profile = await reportProfileOf(username, cache);
+  const moderation = await getModerationState(username);
+  const trustRaw = await kvGet('trust:' + username);
+  let moderationText = '正常';
+  if (moderation.activeBan) moderationText = '封禁中（至 ' + moderation.banText + '）';
+  else if (moderation.upcomingBan) moderationText = '已安排封禁';
+  else if (moderation.activeMute) moderationText = '禁言中（至 ' + moderation.muteText + '）';
+  else if (moderation.upcomingMute) moderationText = '已安排禁言';
+  else if (moderation.warnings > 0) moderationText = '正常（累计警告 ' + moderation.warnings + ' 次）';
+  const context = {
+    username,
+    displayName: profile.displayName || username,
+    role: (cache.users[username] && cache.users[username].role) || 'user',
+    trustScore: trustRaw && Number.isFinite(Number(trustRaw.score)) ? Number(trustRaw.score) : (Number(trust.INITIAL_SCORE) || 100),
+    moderationText,
+    activeBan: !!moderation.activeBan,
+    activeMute: !!moderation.activeMute,
+    warnings: Number(moderation.warnings) || 0,
+  };
+  cache.userContexts.set(username, context);
+  return context;
+}
+
+function appendReportUserState(meta, ctx) {
+  if (!ctx) return;
+  meta.push({ label: '信誉分', value: String(ctx.trustScore) });
+  meta.push({ label: '账号状态', value: ctx.moderationText });
+}
+
+async function buildReportTargetDetail(report, cache) {
+  const type = report.type;
+  const targetId = String(report.targetId || '');
+  const detail = {
+    type,
+    label: REPORT_TYPE_LABELS[type] || '举报对象',
+    exists: false,
+    title: report.targetTitle || '',
+    content: '',
+    contentTruncated: false,
+    link: reportTargetLink(report) || report.link || '',
+    meta: [],
+    messages: [],
+    note: '',
+  };
+  let targetUser = report.targetUser || '';
+  const notes = [];
+
+  if (type === 'post') {
+    const post = await kvGet('forum_post:' + targetId);
+    if (post) {
+      detail.exists = true;
+      detail.title = post.title || detail.title || '论坛帖子';
+      const clipped = reportClip(post.content || post.excerpt || '', 3000);
+      detail.content = clipped.text;
+      detail.contentTruncated = clipped.truncated;
+      targetUser = post.author || targetUser;
+      detail.link = '/forum.html?post=' + encodeURIComponent(post.id || targetId);
+      detail.meta.push({ label: '作者', value: await reportUserLabel(targetUser, post.authorDisplay, cache) });
+      if (post.category) detail.meta.push({ label: '分类', value: String(post.category) });
+      if (post.tags) {
+        const tags = Array.isArray(post.tags) ? post.tags.join('、') : String(post.tags);
+        if (tags) detail.meta.push({ label: '标签', value: tags });
+      }
+      detail.meta.push({ label: '发布时间', value: reportTimeText(post.createdAt) });
+      if (Array.isArray(post.images) && post.images.length) {
+        detail.meta.push({ label: '图片', value: post.images.length + ' 张' });
+      }
+    }
+  } else if (type === 'comment') {
+    const post = report.parentId ? await kvGet('forum_post:' + report.parentId) : null;
+    const comments = report.parentId ? ((await kvGet('forum_comments:' + report.parentId)) || []) : [];
+    const comment = Array.isArray(comments) ? comments.find(c => c && c.id === targetId) : null;
+    if (comment) {
+      detail.exists = true;
+      detail.title = post ? '《' + (post.title || '论坛帖子') + '》的评论' : '论坛评论';
+      const clipped = reportClip(comment.content || '', 3000);
+      detail.content = clipped.text;
+      detail.contentTruncated = clipped.truncated;
+      targetUser = comment.author || targetUser;
+      detail.link = report.parentId ? '/forum.html?post=' + encodeURIComponent(report.parentId) : detail.link;
+      detail.meta.push({ label: '评论作者', value: await reportUserLabel(targetUser, comment.authorDisplay, cache) });
+      if (post) detail.meta.push({ label: '所属帖子', value: post.title || report.parentId });
+      detail.meta.push({ label: '评论时间', value: reportTimeText(comment.createdAt) });
+    }
+  } else if (type === 'resource') {
+    const record = await kvGet('resource:' + targetId);
+    if (record) {
+      detail.exists = true;
+      detail.title = record.title || detail.title || '资源';
+      detail.content = String(record.description || record.title || '').slice(0, 2000);
+      targetUser = record.uploader || targetUser;
+      detail.link = '/resource.html?id=' + encodeURIComponent(record.id || targetId);
+      detail.meta.push({ label: '上传者', value: await reportUserLabel(targetUser, '', cache) });
+      if (record.category) detail.meta.push({ label: '分类', value: String(record.category) });
+      if (record.fileSize) detail.meta.push({ label: '文件大小', value: reportBytesText(record.fileSize) });
+      if (record.type) detail.meta.push({ label: '类型', value: record.type === 'link' ? '外链' : '文件' });
+      if (record.storageName) detail.meta.push({ label: '存储分区', value: String(record.storageName) });
+      detail.meta.push({ label: '发布时间', value: reportTimeText(record.createdAt) });
+    }
+  } else if (type === 'tool') {
+    if (!cache.toolsLoaded) {
+      cache.tools = (await kvGet('tool_submissions')) || [];
+      cache.toolsLoaded = true;
+    }
+    const tool = (Array.isArray(cache.tools) ? cache.tools : []).find(t => t && t.id === targetId);
+    if (tool) {
+      detail.exists = true;
+      detail.title = tool.name || detail.title || '用户工具';
+      detail.content = String(tool.description || '').slice(0, 2000);
+      targetUser = tool.username || targetUser;
+      detail.link = reportTargetLink(report);
+      detail.meta.push({ label: '作者', value: await reportUserLabel(targetUser, '', cache) });
+      if (tool.category) detail.meta.push({ label: '分类', value: String(tool.category) });
+      detail.meta.push({ label: '类型', value: tool.isGame || tool.category === 'game' ? '游戏' : '工具' });
+      if (tool.status) detail.meta.push({ label: '状态', value: String(tool.status) });
+      detail.meta.push({ label: '提交时间', value: reportTimeText(tool.createdAt) });
+    }
+  } else if (type === 'user') {
+    const user = cache.users[targetId];
+    const profile = await reportProfileOf(targetId, cache);
+    if (user) {
+      detail.exists = true;
+      detail.title = profile.displayName || targetId;
+      detail.content = String(profile.bio || '');
+      detail.link = '/user.html?u=' + encodeURIComponent(targetId);
+      detail.meta.push({ label: '用户名', value: '@' + targetId });
+      detail.meta.push({ label: '角色', value: user.role === 'admin' ? '管理员' : '用户' });
+      detail.meta.push({ label: '注册时间', value: reportTimeText(user.createdAt) });
+    }
+    targetUser = targetId;
+  } else if (type === 'message') {
+    let messages = [];
+    try { messages = (await kvGet('dm_msgs:' + targetId)) || []; } catch (e) {}
+    const group = targetId.startsWith('g_') ? await kvGet('dm_group:' + targetId) : null;
+    detail.exists = !!group || (Array.isArray(messages) && messages.length > 0);
+    if (group) {
+      detail.title = '群聊：' + (group.name || targetId);
+      detail.link = '/messages.html?group=' + encodeURIComponent(targetId);
+      detail.meta.push({ label: '群聊名称', value: group.name || targetId });
+      if (Array.isArray(group.members) && group.members.length) {
+        const members = group.members.slice(0, 10).map(name => '@' + name).join('、') +
+          (group.members.length > 10 ? ' 等 ' + group.members.length + ' 人' : '');
+        detail.meta.push({ label: '群成员', value: members });
+      }
+      if (group.owner) detail.meta.push({ label: '群主', value: await reportUserLabel(group.owner, '', cache) });
+    } else {
+      detail.title = report.targetTitle || '私信会话';
+      detail.link = targetUser ? '/messages.html?c=' + encodeURIComponent(targetUser) : '/messages.html';
+      const participants = [report.reporter, targetUser].filter(Boolean).map(name => '@' + name).join(' / ');
+      if (participants) detail.meta.push({ label: '参与账号', value: participants });
+      if (targetUser) detail.meta.push({ label: '对方账号', value: await reportUserLabel(targetUser, '', cache) });
+    }
+    const before = (Array.isArray(messages) ? messages : []).filter(m => {
+      const limit = Number(report.createdAt) || 0;
+      return m && (!limit || Number(m.time) <= limit);
+    });
+    const recent = (before.length ? before : (Array.isArray(messages) ? messages : [])).slice(-5);
+    detail.messages = await Promise.all(recent.map(async m => {
+      let content = String(m.content || '');
+      if (m.attachment && m.attachment.name) content += (content ? '\n' : '') + '[附件] ' + m.attachment.name;
+      if (m.resource && m.resource.title) content += (content ? '\n' : '') + '[资源] ' + m.resource.title;
+      return {
+        from: m.from || '',
+        fromName: await reportUserLabel(m.from, '', cache),
+        time: Number(m.time) || 0,
+        content: reportClip(content, 500).text,
+        recalled: !!m.recalled,
+      };
+    }));
+    notes.push('仅展示举报提交前的最近 5 条会话消息，已撤回消息保留提示，用于审核上下文。');
+  }
+
+  detail.meta = detail.meta.filter(item => item && item.value != null && item.value !== '');
+  if (targetUser) appendReportUserState(detail.meta, await reportUserContext(targetUser, cache));
+  if (!detail.exists && report.targetPreview && !detail.content) detail.content = report.targetPreview;
+  if (!detail.exists) notes.unshift('原对象已删除或不可用，下方为举报时的快照信息。');
+  detail.note = notes.join(' ');
+  return detail;
+}
+
 app.get('/api/admin/reports', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const status = String(req.query.status || '');
   let list = (await kvGet('reports')) || [];
   if (status) list = list.filter(r => r.status === status);
-  res.json(list.slice().sort((a, b) => b.createdAt - a.createdAt));
+  const sorted = list.slice().sort((a, b) => b.createdAt - a.createdAt);
+  const users = await kvGet('users') || {};
+  const cache = {
+    users, profiles: new Map(), userContexts: new Map(),
+    tools: [], toolsLoaded: false,
+  };
+  const enriched = await Promise.all(sorted.map(async report => {
+    const out = Object.assign({}, report, { link: reportTargetLink(report) || report.link || '' });
+    try {
+      out.targetDetail = await buildReportTargetDetail(report, cache);
+    } catch (e) {
+      console.error('构建举报详情失败:', report.id, e && e.message);
+    }
+    return out;
+  }));
+  res.json(enriched);
 });
 
 app.post('/api/admin/reports/:id', async (req, res) => {
