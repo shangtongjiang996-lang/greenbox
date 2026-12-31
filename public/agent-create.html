@@ -84,6 +84,7 @@
   .ac-tool-label{font-size:.6rem;font-weight:800;letter-spacing:.04em}
   .ac-tool-body pre{margin:0;max-height:220px;overflow:auto;font:11px/1.55 ui-monospace,monospace;color:var(--text);background:rgba(127,127,127,.09);border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-all}
   .ac-tool-body .add{color:#16a34a}.ac-tool-body .del{color:#dc2626}
+  .ac-tool-body pre.live{border-left:2px solid var(--primary);max-height:200px}
   .ac-status{display:flex;align-items:center;gap:7px;font-size:.7rem;color:var(--muted);padding:3px 2px}
   .ac-spin{width:11px;height:11px;border:2px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:acSpin .8s linear infinite}
   @keyframes acSpin{to{transform:rotate(360deg)}}
@@ -244,6 +245,7 @@
 </div>
 <script src="/script.js"></script>
 <script src="/dialog.js"></script>
+<script src="/agent-trace.js"></script>
 <script>
 (function () {
   'use strict';
@@ -369,7 +371,19 @@
       const empty = document.createElement('div'); empty.className = 'ac-empty'; empty.textContent = '例如：做一个绿色主题的番茄钟，支持暂停、重置、本地保存和全屏，然后保存到创作中心。';
       messagesEl.appendChild(empty); return;
     }
-    state.messages.forEach(m => addMessage(m.role, m.content));
+    state.messages.forEach(m => {
+      if (m.role === 'assistant' && Array.isArray(m.trace) && m.trace.length) renderTraceInto(addMessage('assistant', ''), m.trace);
+      else addMessage(m.role, m.content);
+    });
+  }
+  // 用保存的 trace 还原和实时一致的时间线（刷新、切换对话后工具记录不丢失）
+  function renderTraceInto(timeline, trace) {
+    trace.forEach(seg => {
+      if (seg.t === 'text') appendTimelineText(timeline, seg.text);
+      else if (seg.t === 'tool') toolRow(timeline, seg.id, seg.name, seg.detail, seg.state === 'failed' ? 'failed' : 'done', { input: seg.input, output: seg.output, collapsed: true });
+      else if (seg.t === 'todo') todoRows(timeline, seg.todos);
+      else if (seg.t === 'file') fileCard(timeline, seg);
+    });
   }
   function toolBody(name, input, output) {
     const diff = /^workspace_(edit|replace)$/.test(name || '');
@@ -377,14 +391,27 @@
     return (input ? '<div class="ac-tool-label">输入</div><pre>' + fmt(input, diff) + '</pre>' : '') + (output ? '<div class="ac-tool-label">输出</div><pre>' + fmt(output, false) + '</pre>' : '');
   }
   function toolRow(timeline, id, name, detail, status, extra) {
+    extra = extra || {};
     let row = id ? timeline.querySelector('[data-tool="' + id + '"]') : null;
-    if (!row) { row = document.createElement('details'); row.dataset.tool = id || ''; timeline.appendChild(row); }
+    if (!row) {
+      row = document.createElement('details'); row.dataset.tool = id || '';
+      // 用户手动点开/收起过，就不再自动展开或收起
+      row.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('summary')) row.dataset.user = '1'; });
+      timeline.appendChild(row);
+    }
     const wasOpen = row.open;
-    const keep = extra && extra.keepBody ? row.querySelector('.ac-tool-body') : null;
-    const body = keep ? keep.innerHTML : (extra ? toolBody(name, extra.input, extra.output) : '');
+    let body;
+    if (extra.live) body = '<div class="ac-tool-label">正在生成（实时）</div><pre class="live">' + esc(extra.live) + '</pre>';
+    else if (extra.keepBody) { const keep = row.querySelector('.ac-tool-body'); body = keep ? keep.innerHTML : ''; }
+    else body = toolBody(name, extra.input, extra.output);
     row.className = 'ac-tool ' + (status === 'running' ? 'running' : (status === 'failed' ? 'failed' : '')) + (body ? ' has-body' : '');
     row.innerHTML = '<summary><b>' + esc(name || 'tool') + '</b><span>' + esc(detail || (status === 'running' ? '执行中…' : '完成')) + '</span></summary>' + (body ? '<div class="ac-tool-body">' + body + '</div>' : '');
-    row.open = wasOpen || (status === 'failed' && !!body);
+    if (extra.live) {
+      if (!row.dataset.user) { row.open = true; row.dataset.auto = '1'; } else row.open = wasOpen;
+      const pre = row.querySelector('pre.live'); if (pre) pre.scrollTop = pre.scrollHeight;
+    } else if (extra.collapsed) row.open = false;
+    else if (status === 'done' && row.dataset.auto && !row.dataset.user) row.open = false; // 自动展开的实时预览，完成后自动收起
+    else row.open = wasOpen || (status === 'failed' && !!body);
     scrollIfSticky();
   }
   function statusLine(timeline, text) {
@@ -401,6 +428,7 @@
     scrollIfSticky();
   }
   function fileCard(timeline, data) {
+    if (data.again) return;
     const wrap = document.createElement('details'); wrap.className = 'ac-file';
     const label = data.action === 'created' ? '已生成' : '已编辑';
     wrap.innerHTML = '<summary><span style="font-weight:800;color:#16a34a">' + label + '</span><b>' + esc(data.path || '') + '</b><a href="/create.html" target="_blank" rel="noopener">打开创作中心</a></summary>' + (data.preview ? '<pre>' + esc(data.preview) + '</pre>' : '');
@@ -445,6 +473,19 @@
         schedulePersist();
       }
     } catch (e) {}
+  }
+
+  // Agent 连续多次修改同一个作品时，合并刷新预览，避免反复下载整份 HTML
+  function queueLoadItem(id) {
+    state.pendingLoadId = id;
+    if (state.loadTimer) clearTimeout(state.loadTimer);
+    state.loadTimer = setTimeout(() => { state.loadTimer = null; const x = state.pendingLoadId; state.pendingLoadId = ''; if (x) loadItem(x); }, 700);
+  }
+  async function flushLoadItem() {
+    if (!state.loadTimer) return;
+    clearTimeout(state.loadTimer); state.loadTimer = null;
+    const x = state.pendingLoadId; state.pendingLoadId = '';
+    if (x) await loadItem(x);
   }
 
   function syncLibrary() {
@@ -504,7 +545,7 @@
     if (!state.sessionId) return;
     try {
       const d = await api('/api/create/agent-sessions/' + encodeURIComponent(state.sessionId), { method: 'PUT', body: {
-        messages: state.messages.slice(-30), html: state.currentHtml, itemId: state.currentItemId, libraryId: state.libraryId, model: state.model,
+        messages: state.messages.slice(-30), html: state.currentItemId ? '' : state.currentHtml, itemId: state.currentItemId, libraryId: state.libraryId, model: state.model,
       } });
       if (d && d.session) {
         const idx = state.sessions.findIndex(x => x.id === d.session.id);
@@ -545,7 +586,7 @@
       syncLibrary();
       if (state.model) { try { $('acModel').value = state.model; } catch (e) {} }
       renderHistory();
-      if (state.currentHtml) renderPreview(state.currentHtml); else renderPreview('');
+      if (state.currentHtml) renderPreview(state.currentHtml); else if (state.currentItemId) loadItem(state.currentItemId); else renderPreview('');
       $('acStatus').textContent = state.messages.length ? '已切换对话，可以继续修改。' : '新对话。';
       renderSessions();
     } catch (e) { $('acStatus').textContent = e.message; }
@@ -621,16 +662,17 @@
     const timeline = addMessage('assistant', '');
     timeline.innerHTML = '<div class="ac-text placeholder">正在思考…</div>';
     let full = '';
+    const tb = GBTrace.create();
     try {
       const selected = $('acModel').value || state.model;
       const own = selected.startsWith('own:');
-      const system = '你是 GreenBox Agent 创作中心。用户要求生成或修改小工具/小游戏时，直接生成完整单文件 HTML 并调用 create_tool 保存到创作中心；需要源码时同时写入工作区。修改现有作品时保留仍然可用的部分，不要只给建议。\n\n当前作品 HTML：\n' + (state.currentHtml ? state.currentHtml.slice(0, 60000) : '（暂无作品，请根据用户需求生成）');
+      const system = '你是 GreenBox Agent 创作中心。用户要生成全新的工具/小游戏时，调用 create_tool（只传标题和需求，由服务端生成完整 HTML）。用户已有作品并要求修改时，先用 creation_search / creation_read 定位，再用 creation_edit 只改需要改的部分，不要重新生成整个 HTML，也不要把完整代码贴到聊天里；需要源码时可同时写入工作区。不要只给建议，直接动手。';
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({
           model: own ? undefined : selected, useOwnKey: own, keyId: own ? selected.slice(4) : undefined,
-          workspaceTools: true, libraryId: state.libraryId || undefined,
+          workspaceTools: true, libraryId: state.libraryId || undefined, itemId: state.currentItemId || undefined,
           messages: [{ role: 'system', content: system }, ...state.messages.slice(-16)],
         }),
         signal: state.abort.signal,
@@ -643,11 +685,12 @@
         for (const part of parts) {
           const line = part.split('\n').find(l => l.startsWith('data:')); if (!line) continue;
           let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+          tb.add(data);
           const dropPlaceholder = () => { const ph = timeline.querySelector('.ac-text.placeholder'); if (ph) ph.remove(); };
           if (data.type === 'status') { dropPlaceholder(); if (data.text) statusLine(timeline, data.text); continue; }
           if (data.type === 'tool_start' || data.type === 'tool' || data.type === 'tool_progress') {
             dropPlaceholder(); clearStatus(timeline);
-            if (data.type === 'tool_progress') toolRow(timeline, data.id, data.name, '正在生成参数… ' + (data.chars || 0) + ' 字符' + (data.hint ? ' · ' + data.hint : ''), 'running', { keepBody: true });
+            if (data.type === 'tool_progress') toolRow(timeline, data.id, data.name, (data.hint || '正在生成参数') + '… ' + (data.chars || 0) + ' 字符', 'running', data.preview ? { live: data.preview } : { keepBody: true });
             else toolRow(timeline, data.id, data.name, data.type === 'tool_start' ? (data.pending ? '准备调用…' : '执行中…') : data.detail, data.type === 'tool_start' ? 'running' : (data.ok === false ? 'failed' : 'done'), { input: data.input, output: data.output });
             continue;
           }
@@ -655,7 +698,7 @@
           if (data.type === 'file') {
             if (timeline.querySelector('.ac-text.placeholder')) timeline.querySelector('.ac-text.placeholder').remove(); clearStatus(timeline); fileCard(timeline, data);
             if (data.project) { state.libraryId = data.project; syncLibrary(); }
-            if (data.itemId) loadItem(data.itemId);
+            if (data.itemId) queueLoadItem(data.itemId);
             schedulePersist();
             continue;
           }
@@ -663,19 +706,24 @@
           if (data.type === 'error') throw new Error(data.error || 'Agent 请求失败');
         }
       }
+      await flushLoadItem();
       if (!full) appendTimelineText(timeline, 'Agent 已完成修改。');
-      state.messages.push({ role: 'assistant', content: full || '已完成修改。' });
+      state.messages.push({ role: 'assistant', content: full || '已完成修改。', trace: tb.snapshot() });
       $('acStatus').textContent = '本轮已完成，可以继续要求修改。';
       schedulePersist();
     } catch (e) {
       if (e && e.name === 'AbortError') {
         if (!full) appendTimelineText(timeline, '已停止输出');
         $('acStatus').textContent = '已停止输出';
-        if (full) state.messages.push({ role: 'assistant', content: full });
+        flushLoadItem();
+        if (full || tb.length) state.messages.push({ role: 'assistant', content: full || '（已停止输出）', trace: tb.snapshot({ interrupted: true }) });
         schedulePersist();
       } else {
         appendTimelineText(timeline, '执行失败：' + e.message);
         $('acStatus').textContent = e.message;
+        flushLoadItem();
+        state.messages.push({ role: 'assistant', content: full ? full + '\n\n（执行失败：' + e.message + '）' : '执行失败：' + e.message, trace: tb.snapshot({ interrupted: true }) });
+        schedulePersist();
       }
     } finally {
       clearStatus(timeline); setBusy(false); state.abort = null; updateScrollArrow();

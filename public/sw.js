@@ -1,5 +1,5 @@
 /* GreenBox service worker: PWA shell, offline fallback and Web Push */
-const CACHE_NAME = 'greenbox-v7';
+const CACHE_NAME = 'greenbox-v8';
 const PRECACHE = [
   '/offline.html',
   '/icon-192.png',
@@ -7,6 +7,7 @@ const PRECACHE = [
   '/manifest.webmanifest',
   '/style.css',
   '/script.js',
+  '/agent-trace.js',
   '/presence.js',
   '/icons.svg'
 ];

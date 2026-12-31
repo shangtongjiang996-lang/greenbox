@@ -16,7 +16,8 @@ const {
 const { getModerationState, checkModeration, applyModeration, revokeModeration } = require('./moderation');
 const trust = require('./trust');
 const { writeAudit } = require('./audit');
-const { createAgent } = require('./agent');
+const { createAgent, checkFile: checkAgentFile } = require('./agent');
+const GBTrace = require('./public/agent-trace.js');
 const { createWebTools } = require('./webtools');
 const { appBaseUrl, layout: emailLayout, sendEmail, isEmailConfigured } = require('./email');
 
@@ -1652,6 +1653,13 @@ const agentLoop = createAgent({
   fileLimit: WORKSPACE_FILE_LIMIT,
   filesLimit: WORKSPACE_FILES_LIMIT,
   createTool: (ctx, args) => createToolFromAgent(ctx.username, args, ctx),
+  creation: {
+    get: async (ctx, id) => {
+      const item = await getCreateItem(id);
+      return item && item.username === ctx.username ? item : null;
+    },
+    save: (ctx, item, html) => saveCreateItemHtml(ctx.username, item, html),
+  },
   web: createWebTools(),
   rateLimit: async (username, kind, limit) => {
     const bucket = Math.floor(Date.now() / WORKSPACE_WINDOW_MS);
@@ -5531,7 +5539,53 @@ async function consumeCreateKeyQuota(username, keyRecord, isAdmin) {
   await kvIncr(key, 48 * 3600);
 }
 
-async function callOpenAICompatible(baseUrl, apiKey, model, messages, maxTokens) {
+// 增量读取 OpenAI 兼容的响应，每收到一段文字就回调 onDelta，返回完整文本
+async function readChatStream(response, onDelta) {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream') || !response.body) {
+    const text = await response.text();
+    if (!contentType.includes('text/event-stream')) {
+      try {
+        const json = JSON.parse(text);
+        const out = json.choices?.[0]?.message?.content || json.choices?.[0]?.text || '';
+        if (out && onDelta) onDelta(out);
+        return out;
+      } catch (e) { if (text && onDelta) onDelta(text); return text; }
+    }
+    let out = '';
+    for (const line of text.split('\n')) {
+      const t = line.trim();
+      if (!t.startsWith('data:')) continue;
+      try { const d = JSON.parse(t.slice(5).trim()).choices?.[0]?.delta?.content || ''; if (d) { out += d; if (onDelta) onDelta(d); } } catch (e) {}
+    }
+    return out;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let out = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t.startsWith('data:')) continue;
+      const data = t.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      try {
+        const json = JSON.parse(data);
+        const d = json.choices?.[0]?.delta?.content || json.choices?.[0]?.message?.content || '';
+        if (d) { out += d; if (onDelta) onDelta(d); }
+      } catch (e) {}
+    }
+  }
+  return out;
+}
+
+async function callOpenAICompatible(baseUrl, apiKey, model, messages, maxTokens, onDelta) {
   const response = await fetch(baseUrl.replace(/\/+$/, '') + '/chat/completions', {
     method: 'POST',
     headers: {
@@ -5543,9 +5597,14 @@ async function callOpenAICompatible(baseUrl, apiKey, model, messages, maxTokens)
       messages,
       temperature: 0.6,
       max_tokens: maxTokens,
-      stream: false,
+      stream: !!onDelta,
     }),
   });
+  if (onDelta && response.ok) {
+    const streamed = await readChatStream(response, onDelta);
+    if (!streamed) throw new Error('上游没有返回内容');
+    return String(streamed);
+  }
   const text = await response.text();
   if (!response.ok) throw new Error('上游 HTTP ' + response.status + '：' + text.slice(0, 160));
   let json;
@@ -5593,34 +5652,14 @@ function createReworkMessages(config, options, requirement, baseHtml) {
   ];
 }
 
-async function callSiteCreateModel(spec, messages, maxTokens) {
+async function callSiteCreateModel(spec, messages, maxTokens, onDelta) {
   const attempt = await fetchChatProvider(spec, messages, { temperature: 0.6 }, maxTokens);
   const response = attempt.response;
   if (!response.ok) {
     const text = await response.text().catch(() => '');
     throw new Error('模型 HTTP ' + response.status + '：' + text.slice(0, 160));
   }
-  const contentType = response.headers.get('content-type') || '';
-  const text = await response.text();
-  if (!contentType.includes('text/event-stream')) {
-    try {
-      const json = JSON.parse(text);
-      return json.choices?.[0]?.message?.content || json.choices?.[0]?.text || '';
-    } catch (e) { return text; }
-  }
-  let out = '';
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) continue;
-    const data = trimmed.slice(5).trim();
-    if (!data || data === '[DONE]') continue;
-    try {
-      const json = JSON.parse(data);
-      const delta = json.choices?.[0]?.delta?.content || json.choices?.[0]?.message?.content || '';
-      if (delta) out += delta;
-    } catch (e) {}
-  }
-  return out;
+  return readChatStream(response, onDelta);
 }
 
 function createSystemPrompt(config, options, requirement) {
@@ -5674,6 +5713,43 @@ function looksUsableToolHtml(html) {
   return true;
 }
 
+// 保存作品 HTML（原地更新），供 creation_edit 和 create_tool(item_id) 使用
+async function saveCreateItemHtml(username, item, html) {
+  if (!String(html).trim()) return { error: 'HTML 内容为空' };
+  if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { error: 'HTML 不能超过 2MB' };
+  const meta = await kvGet(`create_item_meta:${item.id}`);
+  if (!meta || meta.username !== username) return { error: '作品不存在' };
+  await kvPut(`create_item_content:${item.id}`, html);
+  meta.updatedAt = Date.now();
+  await kvPut(`create_item_meta:${item.id}`, meta);
+  const items = (await kvGet(`create_library_items:${meta.libraryId}`)) || [];
+  const idx = items.findIndex(x => x.id === meta.id);
+  if (idx >= 0) { items[idx] = meta; await kvPut(`create_library_items:${meta.libraryId}`, items); }
+  await saveCreateSession(username, { html, title: meta.title, kind: meta.kind, options: meta.options, prompt: 'AI Agent 修改', model: 'agent' });
+  return { ok: true };
+}
+
+// 服务端生成作品时，把模型正在输出的内容实时推给用户（tool_progress），不让用户干等
+function makeGenerationProgress(ctx) {
+  let total = 0;
+  let tail = '';
+  let last = 0;
+  const emit = hint => {
+    if (!ctx || !ctx.send || !ctx.callId) return;
+    ctx.send({ type: 'tool_progress', id: ctx.callId, name: 'create_tool', chars: total, hint, preview: tail.slice(-1500) });
+  };
+  return {
+    onDelta(d) {
+      total += d.length;
+      tail = (tail + d).slice(-3000);
+      const now = Date.now();
+      if (now - last > 350) { last = now; emit('服务端生成中'); }
+    },
+    reset(hint) { total = 0; tail = ''; last = 0; if (hint) emit(hint); },
+    flush() { emit('生成完成，正在校验并保存'); },
+  };
+}
+
 async function createToolFromAgent(username, args, ctx) {
   args = args && typeof args === 'object' ? args : {};
   const title = String(args.title || '').replace(/[<>]/g, '').trim().slice(0, 80);
@@ -5681,16 +5757,23 @@ async function createToolFromAgent(username, args, ctx) {
   const kind = args.kind === 'game' ? 'game' : 'tool';
   const description = String(args.description || '').replace(/[<>]/g, '').trim().slice(0, 200);
   const userPrompt = String(args.prompt || args.description || '').trim().slice(0, 4000);
+  const itemId = String(args.item_id || '').trim().slice(0, 80);
+  let existing = null;
+  if (itemId) {
+    existing = await getCreateItem(itemId);
+    if (!existing || existing.username !== username) return { error: '要更新的作品不存在：' + itemId };
+  }
+  const progress = makeGenerationProgress(ctx);
   const generationPrompt = userPrompt ? (userPrompt + '\n\n这是最终交付，不是演示或骨架。必须输出完整可运行的单文件 HTML，所有按钮和交互都要真实工作，不能有 TODO、占位文本、未绑定事件或空函数；界面要完整美观，适配手机和桌面。不要内联 three.js 等大型第三方库，也不要输出 truncated/省略占位；需要 3D 或动画时优先用原生 Canvas/WebGL/CSS 实现。') : '';
   if (generationPrompt && (!html.trim() || html.length < 500)) {
     const candidate = ctx && ctx.candidate;
     try {
       const config = await getCreateConfig();
       const options = { kind, save: true, touch: true, fullscreen: true, language: 'zh', device: 'auto', orientation: 'auto', theme: 'auto', sound: false, offline: true };
-      const messages = createMessages(config, options, generationPrompt);
+      const messages = existing ? createReworkMessages(config, options, generationPrompt, existing.html) : createMessages(config, options, generationPrompt);
       let raw = '';
       if (candidate && candidate.provider === 'custom' && candidate.baseUrl && candidate.key) {
-        try { raw = await callOpenAICompatible(candidate.baseUrl, candidate.key, candidate.model, messages, 16000); } catch (e) { console.error('agent custom generation error:', e.message); }
+        try { raw = await callOpenAICompatible(candidate.baseUrl, candidate.key, candidate.model, messages, 16000, progress.onDelta); } catch (e) { console.error('agent custom generation error:', e.message); }
       }
       const preferred = candidate && AI_MODELS.find(m => m.id === candidate.id && modelAvailable(m));
       const qualityOrder = ['groq-gpt-oss-120b', 'gemini-3.6-flash', 'openrouter-nemotron-3-ultra-free', 'glm-4.7-flash', 'glm-4-plus', 'glm-4-air', 'glm-4-flash'];
@@ -5703,7 +5786,8 @@ async function createToolFromAgent(username, args, ctx) {
         if (raw && String(raw).trim().length > 1500) break;
         try {
           const maxTokens = Math.max(12000, Number(config.modelMaxTokens && config.modelMaxTokens[spec.id]) || CREATE_DEFAULT_MAX_TOKENS);
-          const text = await callSiteCreateModel(spec, messages, maxTokens);
+          progress.reset('正在换用 ' + (spec.label || spec.id) + ' 生成');
+          const text = await callSiteCreateModel(spec, messages, maxTokens, progress.onDelta);
           if (text && String(text).trim().length > 500 && looksUsableToolHtml(text)) { raw = text; break; }
         } catch (e) { console.error('agent tool generation model error:', spec.id, e.message); }
       }
@@ -5712,10 +5796,24 @@ async function createToolFromAgent(username, args, ctx) {
       console.error('agent tool generation error:', e.message);
     }
   }
+  progress.flush();
   if (!title) return { error: '作品标题不能为空' };
   if (!html.trim()) return { error: 'HTML 内容为空' };
   if (generationPrompt && !looksUsableToolHtml(html)) return { error: '生成的作品内容不完整（检测到截断或占位内容），请重试' };
   if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { error: 'HTML 不能超过 2MB' };
+  const check = checkAgentFile('work.html', html);
+  const issues = check.supported ? check.issues.slice(0, 8) : [];
+  if (existing) {
+    const saved = await saveCreateItemHtml(username, existing, html);
+    if (saved.error) return saved;
+    const meta = await kvGet(`create_item_meta:${existing.id}`);
+    if (meta && (title || description)) {
+      if (title) meta.title = title;
+      if (description) meta.description = description;
+      await kvPut(`create_item_meta:${meta.id}`, meta);
+    }
+    return { ok: true, updated: true, itemId: existing.id, libraryId: existing.libraryId, title: (meta && meta.title) || existing.title, kind: existing.kind, url: '/create.html', issues, preview: html.slice(0, 8000) };
+  }
   let library = null;
   if (args.libraryId) library = await getCreateLibrary(username, String(args.libraryId));
   if (!library) {
@@ -5743,7 +5841,7 @@ async function createToolFromAgent(username, args, ctx) {
   await kvPut(`create_library_items:${library.id}`, [item, ...items].slice(0, 100));
   await mutateCreateLibrary(library, { updatedAt: Date.now() });
   await saveCreateSession(username, { html, title, kind, options: item.options, prompt: 'AI Agent 生成', model: 'agent' });
-  return { ok: true, itemId: id, libraryId: library.id, title, kind, url: '/create.html', preview: html.slice(0, 8000) };
+  return { ok: true, itemId: id, libraryId: library.id, title, kind, url: '/create.html', issues, preview: html.slice(0, 8000) };
 }
 
 function genCreateLibraryId() {
@@ -6140,7 +6238,8 @@ app.put('/api/create/agent-session', async (req, res) => {
   const messages = (Array.isArray(body.messages) ? body.messages : []).slice(-30).map(item => ({
     role: item && item.role === 'user' ? 'user' : 'assistant',
     content: String((item && item.content) || '').slice(0, 12000),
-  })).filter(item => item.content);
+    trace: item && item.role !== 'user' ? GBTrace.sanitize(item.trace) : undefined,
+  })).filter(item => item.content || item.trace);
   const html = typeof body.html === 'string' ? body.html.slice(0, 2 * 1024 * 1024) : '';
   const data = {
     messages,
@@ -6222,7 +6321,8 @@ app.put('/api/create/agent-sessions/:id', async (req, res) => {
   const messages = (Array.isArray(body.messages) ? body.messages : []).slice(-30).map(item => ({
     role: item && item.role === 'user' ? 'user' : 'assistant',
     content: String((item && item.content) || '').slice(0, 12000),
-  })).filter(item => item.content);
+    trace: item && item.role !== 'user' ? GBTrace.sanitize(item.trace) : undefined,
+  })).filter(item => item.content || item.trace);
   const firstUser = messages.find(m => m.role === 'user');
   const title = String(body.title || (firstUser && firstUser.content) || '新对话').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) || '新对话';
   const data = {
@@ -6700,6 +6800,7 @@ app.put('/api/chat/sessions/:id', async (req, res) => {
       content: String(m.content || '').slice(0, 8000),
       time: m.time || Date.now(),
       thought: m.thought ? String(m.thought).slice(0, 4000) : undefined,
+      trace: m.role === 'assistant' ? GBTrace.sanitize(m.trace) : undefined,
     }));
   }
   data.updatedAt = Date.now();
@@ -6829,7 +6930,17 @@ app.post('/api/chat/stream', async (req, res) => {
       sysPrompt += '\n\n' + (cfg.deepThinkPrompt || DEFAULT_CHAT_CONFIG.deepThinkPrompt);
     }
 
+    const currentItemId = String(body.itemId || '').replace(/[^\w-]/g, '').slice(0, 80);
+    if (currentItemId && (wantsWorkspace || wantsWeb)) {
+      const meta = await kvGet(`create_item_meta:${currentItemId}`);
+      if (meta && meta.username === username) {
+        const html = String((await kvGet(`create_item_content:${currentItemId}`)) || '');
+        sysPrompt += `\n\n用户当前打开的作品：《${String(meta.title || '').replace(/[<>]/g, '')}》（item_id: ${currentItemId}，共 ${html.split('\n').length} 行 / ${html.length} 字符）。修改它时先用 creation_search / creation_read 定位，再用 creation_edit 只改需要改的地方；不要重新输出整个 HTML，也不要为了小改动调用 create_tool。`;
+      }
+    }
+
     messages.unshift({ role: 'system', content: sysPrompt });
+    const traceRec = GBTrace.create();
 
     let providerRes = null;
     let usedModel = null;
@@ -6869,7 +6980,8 @@ app.post('/api/chat/stream', async (req, res) => {
       agentRun = await agentLoop.run({
         username, isAdmin, candidates: workspaceCandidates, messages, cfg,
         libraryId: String(body.libraryId || '').slice(0, 80),
-        send: obj => { if (!clientGone) res.write(`data: ${JSON.stringify(obj)}\n\n`); },
+        itemId: currentItemId,
+        send: obj => { traceRec.add(obj); if (!clientGone) res.write(`data: ${JSON.stringify(obj)}\n\n`); },
         begin: startSse,
         isAborted: () => clientGone,
       });
@@ -6922,10 +7034,12 @@ app.post('/api/chat/stream', async (req, res) => {
     for (const ev of (agentDone ? [] : toolEvents)) {
       const result = ev.result || {};
       const detail = result.error ? ('失败：' + result.error) : (result.content !== undefined ? ('读取 ' + String(result.content).length + ' 字符') : '完成');
+      traceRec.add({ type: 'tool', name: ev.name, detail, ok: !result.error });
       res.write(`data: ${JSON.stringify({ type: 'tool', name: ev.name, args: ev.args || {}, detail })}\n\n`);
     }
     const fileEvents = [];
     function sendFileEvents() {
+      for (const fileEvent of fileEvents) traceRec.add(fileEvent);
       for (const fileEvent of fileEvents) res.write(`data: ${JSON.stringify(fileEvent)}\n\n`);
     }
     if (directToolText) {
@@ -7027,10 +7141,13 @@ app.post('/api/chat/stream', async (req, res) => {
 
             if (!data.messages) data.messages = [];
             data.messages.push({ role: 'user', content: userMsg.content, time: Date.now() });
+            if (!agentDone && traceRec.length) traceRec.add({ content: fullResponse }); // 非 agent 路径：工具事件在前，文字在后
+            const tr = traceRec.snapshot({ interrupted: clientGone });
             data.messages.push({
               role: 'assistant',
               content: answer,
               thought: thought || undefined,
+              trace: tr && tr.some(s => s.t !== 'text') ? tr : undefined,
               time: Date.now(),
             });
             data.messages = data.messages.slice(-100);

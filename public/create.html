@@ -76,6 +76,20 @@
   .discuss-tool.running{border-color:var(--primary)}
   .discuss-tool.running span{color:var(--primary);animation:discussPulse 1s ease-in-out infinite}
   .discuss-tool.failed{border-color:#fecaca}.discuss-tool.failed span{color:#dc2626}
+  details.discuss-tool{display:block}
+  .discuss-tool summary{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;list-style:none;cursor:default}
+  .discuss-tool summary::-webkit-details-marker{display:none}
+  .discuss-tool.has-body summary{cursor:pointer}
+  .discuss-tool.has-body summary::after{content:'展开';margin-left:auto;font-size:.62rem;color:var(--primary)}
+  .discuss-tool.has-body[open] summary::after{content:'收起'}
+  .discuss-tool-body{display:flex;flex-direction:column;gap:3px;margin-top:6px}
+  .discuss-tool-label{font-size:.6rem;font-weight:800;letter-spacing:.04em}
+  .discuss-tool-body pre{margin:0;max-height:180px;overflow:auto;font:11px/1.5 ui-monospace,monospace;color:var(--text);background:rgba(127,127,127,.09);border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-all}
+  .discuss-tool-body pre.live{border-left:2px solid var(--primary)}
+  .discuss-tool-body .add{color:#16a34a}.discuss-tool-body .del{color:#dc2626}
+  .discuss-text{white-space:pre-wrap}
+  .discuss-file{font-size:.72rem;color:var(--primary-dark);margin:4px 0}
+  .discuss-wait{font-size:.7rem;color:var(--muted);margin:4px 0}
   @keyframes discussPulse{0%,100%{opacity:.45}50%{opacity:1}}
   .discuss-todos{display:flex;flex-direction:column;gap:3px;margin:8px 0;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg)}
   .discuss-todo{font-size:.74rem;color:var(--text);padding-left:14px;position:relative}
@@ -297,6 +311,7 @@
 
 <script src="/script.js"></script>
 <script src="/dialog.js"></script>
+<script src="/agent-trace.js"></script>
 <script>
 (function () {
   const token = localStorage.getItem('greenbox_token');
@@ -512,41 +527,93 @@
 
   // 创作前与 AI 讨论，确认方案后再生成
   let discussHistory = [];
-  let discussEvents = [];
-  let discussTodos = [];
   let discussBusy = false;
-  function discussExtraHtml() {
-    var parts = [];
-    if (discussTodos.length) {
-      parts.push('<div class="discuss-todos">' + discussTodos.map(function (t) {
-        return '<div class="discuss-todo ' + esc(t.status || 'pending') + '">' + esc(t.text || '') + '</div>';
-      }).join('') + '</div>');
+  const discussLive = {};   // 工具调用 id -> 正在生成的实时信息
+  const discussOpen = {};   // 工具调用 id -> 用户手动展开/收起的状态
+  const DISCUSS_KEY = 'gb_create_discuss_v1';
+  // 刷新页面后保留讨论内容（含工具调用记录）
+  function discussPersist() {
+    try { sessionStorage.setItem(DISCUSS_KEY, JSON.stringify(discussHistory.slice(-14).map(function (m) { return { role: m.role, content: m.content, trace: m.trace }; }))); } catch (e) {}
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DISCUSS_KEY) || '[]');
+    if (Array.isArray(saved)) discussHistory = saved.filter(function (m) { return m && (m.role === 'user' || m.role === 'assistant'); })
+      .map(function (m) { return { role: m.role, content: String(m.content || ''), trace: GBTrace.sanitize(m.trace) }; });
+  } catch (e) {}
+  function discussFmt(t, colorize) {
+    return esc(t).split('\n').map(function (l) {
+      if (!colorize) return l;
+      return l.indexOf('+ ') === 0 ? '<span class="add">' + l + '</span>' : (l.indexOf('- ') === 0 ? '<span class="del">' + l + '</span>' : l);
+    }).join('\n');
+  }
+  function discussToolHtml(s) {
+    const running = s.state === 'running';
+    const failed = s.state === 'failed';
+    const info = running ? discussLive[s.id] : null;
+    let detail = s.detail || (running ? '执行中…' : '完成');
+    let body = '';
+    if (info) {
+      detail = (info.hint || '正在生成') + '… ' + (info.chars || 0) + ' 字符';
+      if (info.preview) body = '<div class="discuss-tool-label">正在生成（实时）</div><pre class="live">' + esc(info.preview) + '</pre>';
+    } else {
+      const diff = /^(workspace|creation)_(edit|replace)$/.test(s.name || '');
+      if (s.input) body += '<div class="discuss-tool-label">输入</div><pre>' + discussFmt(s.input, diff) + '</pre>';
+      if (s.output) body += '<div class="discuss-tool-label">输出</div><pre>' + discussFmt(s.output, false) + '</pre>';
     }
-    if (discussEvents.length) {
-      parts.push('<div class="discuss-tools">' + discussEvents.map(function (e) {
-        return '<div class="discuss-tool ' + (e.status === 'running' ? 'running' : (e.ok === false ? 'failed' : '')) + '">' +
-          '<b>' + esc(e.name || 'tool') + '</b><span>' + esc(e.detail || (e.status === 'running' ? '执行中…' : '完成')) + '</span></div>';
-      }).join('') + '</div>');
-    }
-    return parts.join('');
+    const user = Object.prototype.hasOwnProperty.call(discussOpen, s.id);
+    const open = body && (user ? discussOpen[s.id] : ((running && info && info.preview) || failed));
+    return '<details class="discuss-tool ' + (running ? 'running' : (failed ? 'failed' : '')) + (body ? ' has-body' : '') + '" data-tid="' + esc(s.id || '') + '"' + (open ? ' open' : '') + '>' +
+      '<summary><b>' + esc(s.name || 'tool') + '</b><span>' + esc(detail) + '</span></summary>' + (body ? '<div class="discuss-tool-body">' + body + '</div>' : '') + '</details>';
+  }
+  function discussSegsHtml(segs) {
+    return segs.map(function (s) {
+      if (s.t === 'text') { const t = String(s.text || '').replace(/^\s+/, ''); return t ? '<div class="discuss-text">' + esc(t) + '</div>' : ''; }
+      if (s.t === 'tool') return discussToolHtml(s);
+      if (s.t === 'todo') return '<div class="discuss-todos">' + (s.todos || []).map(function (t) { return '<div class="discuss-todo ' + esc(t.status || 'pending') + '">' + esc(t.text || '') + '</div>'; }).join('') + '</div>';
+      if (s.t === 'file') return '<div class="discuss-file">' + (s.action === 'created' ? '已生成 ' : '已修改 ') + esc(s.path || '') + '</div>';
+      return '';
+    }).join('');
   }
   function discussRender() {
     const log = $('discussLog');
-    log.innerHTML = discussHistory.length ? discussHistory.map(function (m) {
-      return '<div class="discuss-msg ' + (m.role === 'user' ? 'user' : 'ai') + '"><span class="who">' + (m.role === 'user' ? '你' : 'AI') + '</span>' + esc(m.content) + '</div>';
+    log.innerHTML = discussHistory.length ? discussHistory.map(function (m, i) {
+      if (m.role === 'user') return '<div class="discuss-msg user"><span class="who">你</span>' + esc(m.content) + '</div>';
+      const segs = m._tb ? m._tb.segments() : (m.trace && m.trace.length ? m.trace : null);
+      const waiting = discussBusy && i === discussHistory.length - 1 && !(segs && segs.length) ? '<div class="discuss-wait">Agent 正在思考…</div>' : '';
+      return '<div class="discuss-msg ai"><span class="who">AI</span>' + (segs ? discussSegsHtml(segs) : esc(m.content)) + waiting + '</div>';
     }).join('') : '<div class="create-public">先描述你的想法，AI 会帮你把需求拆清楚。</div>';
-    log.insertAdjacentHTML('beforeend', discussExtraHtml());
     log.scrollTop = log.scrollHeight;
   }
-  function upsertDiscussEvent(data) {
-    const id = data.id || (data.name + ':' + discussEvents.length);
-    let event = discussEvents.find(function (e) { return e.id === id; });
-    if (!event) { event = { id: id, name: data.name || 'tool', status: 'running' }; discussEvents.push(event); }
-    event.name = data.name || event.name;
-    event.status = data.type === 'tool_start' ? 'running' : 'done';
-    event.detail = data.detail || event.detail || '';
-    event.ok = data.ok;
-    discussRender();
+  // 用户手动展开/收起过的工具，之后重绘时保持用户的选择
+  $('discussLog').addEventListener('click', function (e) {
+    const sum = e.target.closest && e.target.closest('summary');
+    const det = sum && sum.parentElement;
+    if (!det || !det.dataset.tid) return;
+    setTimeout(function () { discussOpen[det.dataset.tid] = det.open; }, 0);
+  });
+  // Agent 连续多次修改同一作品时合并刷新预览
+  let discussLoadTimer = null; let discussLoadId = '';
+  async function discussLoadItem(id) {
+    try {
+      const itemData = await api('/api/create/items/' + encodeURIComponent(id));
+      currentHtml = itemData.item.html;
+      currentItemId = itemData.item.id;
+      renderPreview(itemData.item.html);
+      showName(itemData.item.title);
+      $('reworkBtn').disabled = false;
+      $('saveStatus').textContent = 'Agent 已保存到创作中心：' + itemData.item.title;
+    } catch (e) {}
+  }
+  function discussQueueLoad(id) {
+    discussLoadId = id;
+    if (discussLoadTimer) clearTimeout(discussLoadTimer);
+    discussLoadTimer = setTimeout(function () { discussLoadTimer = null; const x = discussLoadId; discussLoadId = ''; if (x) discussLoadItem(x); }, 700);
+  }
+  async function discussFlushLoad() {
+    if (!discussLoadTimer) return;
+    clearTimeout(discussLoadTimer); discussLoadTimer = null;
+    const x = discussLoadId; discussLoadId = '';
+    if (x) await discussLoadItem(x);
   }
   async function discussSend() {
     if (discussBusy) return;
@@ -554,21 +621,20 @@
     if (!text) return;
     $('discussInput').value = '';
     discussHistory.push({ role: 'user', content: text });
-    discussEvents = [];
-    discussTodos = [];
-    discussRender();
     discussBusy = true;
     $('discussSend').disabled = true;
     $('discussStatus').textContent = 'Agent 正在分析并实时修改…';
-    const aiMsg = { role: 'assistant', content: '' };
+    const tb = GBTrace.create();
+    let failed = false;
+    const aiMsg = { role: 'assistant', content: '', _tb: tb };
     discussHistory.push(aiMsg);
     discussRender();
     try {
-      const current = String(currentHtml || '').slice(0, 60000);
       const system = '你是 GreenBox 创作中心 Agent，可以直接修改当前作品，而不是只给建议。' +
-        '如果用户要求修改、生成或继续完善工具/游戏，请生成完整单文件 HTML，并调用 create_tool 保存到创作中心；' +
-        '需要保留源码时可以同时用 workspace_write 写入工作区。修改已有作品时保留仍然可用的部分。' +
-        '不要声称没有权限，不要只输出讨论文字。\n\n当前作品 HTML：\n' + (current || '（暂无作品，请根据用户需求生成）');
+        '用户要生成全新的工具/游戏时调用 create_tool（只传标题和需求，由服务端生成完整 HTML）；' +
+        '用户已有作品并要求修改时，先用 creation_search / creation_read 定位，再用 creation_edit 只改需要改的部分，' +
+        '不要重新生成整个 HTML，也不要把完整代码贴到聊天里。需要保留源码时可以同时用 workspace_write 写入工作区。' +
+        '不要声称没有权限，不要只输出讨论文字。';
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
@@ -577,6 +643,7 @@
           useOwnKey: !!($('useOwnKey') && $('useOwnKey').checked),
           keyId: ($('ownKeySelect') && $('ownKeySelect').value) || null,
           workspaceTools: true,
+          itemId: currentItemId || undefined,
           messages: [
             { role: 'system', content: system },
             ...discussHistory.slice(0, -1).map(function (m) { return { role: m.role, content: m.content }; })
@@ -599,36 +666,33 @@
           const line = part.split('\n').find(function (l) { return l.startsWith('data:'); });
           if (!line) continue;
           let data; try { data = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
-          if (data.type === 'tool_start' || data.type === 'tool') { upsertDiscussEvent(data); continue; }
-          if (data.type === 'todo') { discussTodos = data.todos || []; discussRender(); continue; }
-          if (data.type === 'file') {
-            if (data.itemId) {
-              try {
-                const itemData = await api('/api/create/items/' + encodeURIComponent(data.itemId));
-                currentHtml = itemData.item.html;
-                currentItemId = itemData.item.id;
-                renderPreview(itemData.item.html);
-                showName(itemData.item.title);
-                $('reworkBtn').disabled = false;
-                $('saveStatus').textContent = 'Agent 已生成并保存到创作中心：' + itemData.item.title;
-              } catch (e) {}
-            }
-            continue;
-          }
+          tb.add(data);
+          if (data.type === 'tool_progress') { discussLive[data.id] = { chars: data.chars, hint: data.hint, preview: data.preview }; discussRender(); continue; }
+          if (data.type === 'tool_start' || data.type === 'tool') { if (!data.pending) delete discussLive[data.id]; discussRender(); continue; }
+          if (data.type === 'todo') { discussRender(); continue; }
+          if (data.type === 'file') { if (data.itemId) discussQueueLoad(data.itemId); discussRender(); continue; }
+          if (data.type === 'status') continue;
           if (data.content) { aiMsg.content += data.content; discussRender(); }
           if (data.type === 'error') throw new Error(data.error || 'AI 讨论失败');
         }
       }
-      if (!aiMsg.content) aiMsg.content = 'Agent 已完成修改，请查看预览或继续提出要求。';
-      discussRender();
+      await discussFlushLoad();
+      if (!aiMsg.content) { aiMsg.content = 'Agent 已完成修改，请查看预览或继续提出要求。'; tb.add({ content: aiMsg.content }); }
       $('discussStatus').textContent = 'Agent 已完成本轮修改，可以继续要求调整，或直接保存/发布。';
     } catch (e) {
-      aiMsg.content = aiMsg.content || ('讨论失败：' + e.message);
-      discussRender();
+      failed = true;
+      discussFlushLoad();
+      const note = '讨论失败：' + e.message;
+      aiMsg.content = aiMsg.content ? aiMsg.content + '\n\n（' + note + '）' : note;
+      tb.add({ content: '\n\n' + note });
       $('discussStatus').textContent = e.message;
     } finally {
+      aiMsg.trace = tb.snapshot({ interrupted: failed });
+      delete aiMsg._tb;
       discussBusy = false;
       $('discussSend').disabled = false;
+      discussRender();
+      discussPersist();
     }
   }
   $('discussBtn').addEventListener('click', function () {
