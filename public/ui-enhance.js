@@ -419,7 +419,7 @@
           '</div>' +
           '<div style="height:5px;background:var(--bg-alt,#eef3ef);border-radius:999px;overflow:hidden;margin:8px 0 6px;"><div style="height:100%;width:' + t.pct + '%;background:var(--primary,#16a34a);border-radius:999px;"></div></div>' +
           '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:.75rem;color:var(--muted,#64748b);"><span>' + esc(timeLabel(t.createdAt)) + (t.speed > 0 ? ' · 上次 ' + esc(formatTaskBytes(t.speed) + '/s') : '') + (t.eta > 0 ? ' · 剩余约 ' + t.eta + ' 秒' : '') + (t.hasFile ? ' · 原文件已保存到本机' : '') + '</span><div style="display:flex;gap:6px;">' +
-          '<button type="button" data-task-continue="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;">' + (t.hasFile ? '继续上传（无需重选）' : '继续上传') + '</button>' +
+          '<button type="button" data-task-continue="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;">' + (t.queued ? '查看队列' : (t.hasFile ? '继续上传（无需重选）' : '继续上传')) + '</button>' +
           '<button type="button" data-task-cancel="' + idx + '" class="btn-upload" style="width:auto;padding:5px 10px;font-size:.76rem;background:#dc2626;">' + (t.queued ? '移出队列' : '取消并清理') + '</button>' +
           '</div></div></div>';
       });
