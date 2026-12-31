@@ -16,6 +16,10 @@ const {
 const { getModerationState, checkModeration, applyModeration, revokeModeration } = require('./moderation');
 const trust = require('./trust');
 const { writeAudit } = require('./audit');
+const {
+  isBackupKey, computeBackupChecksum, createBackupKey, validateBackupPayload,
+  inspectBackupPayload, BACKUP_KEY_RE,
+} = require('./backup-tools');
 const { createAgent, checkFile: checkAgentFile } = require('./agent');
 const GBTrace = require('./public/agent-trace.js');
 const { createWebTools } = require('./webtools');
@@ -8004,17 +8008,6 @@ app.delete('/api/notifications', async (req, res) => {
 // ============================================================
 //  备份与恢复
 // ============================================================
-const BACKUP_EXCLUDE_PREFIXES = [
-  'session:', '__lock:', 'rl:', 'notif:rate:', 'notif:day:',
-  'feedback:rate:', 'tool_submit:', 'toolup:fail:', 'usertool:storage:rate:',
-  'chat_quota:', 'chat_limit:', 'gomoku:', 'presence:',
-];
-
-function isBackupKey(key) {
-  if (typeof key !== 'string' || !key || key.length > 512) return false;
-  return !BACKUP_EXCLUDE_PREFIXES.some(prefix => key.startsWith(prefix));
-}
-
 const BACKUP_RETENTION_DAYS = 14;
 async function listB2BackupObjects() {
   if (!process.env.B2_BUCKET_NAME) return [];
@@ -8070,18 +8063,20 @@ async function buildBackupPayload() {
     }
     keys[key] = value;
   }
-  return {
+  const payload = {
     format: 'greenbox-backup',
     version: 1,
     createdAt: new Date().toISOString(),
     keys,
   };
+  payload.keyCount = Object.keys(keys).length;
+  payload.checksum = computeBackupChecksum(keys);
+  return payload;
 }
 
 async function uploadBackupToB2(payload, source) {
   if (!process.env.B2_BUCKET_NAME) throw new Error('未配置 B2_BUCKET_NAME');
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const key = `backups/greenbox-${stamp}.json`;
+  const key = createBackupKey();
   const body = JSON.stringify(payload);
   await b2Client.send(new PutObjectCommand({
     Bucket: process.env.B2_BUCKET_NAME,
@@ -8095,7 +8090,72 @@ async function uploadBackupToB2(payload, source) {
   const list = Array.isArray(history) ? history : [];
   list.unshift(status);
   await kvPut('backup_history', list.slice(0, 30));
+  try { await pruneOldBackups(); } catch (e) { console.error('prune backups:', e.message); }
   return status;
+}
+
+function backupRequestError(message, statusCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode || 400;
+  return error;
+}
+
+async function readRemoteBackupPayload(key) {
+  if (!process.env.B2_BUCKET_NAME) throw backupRequestError('B2 存储尚未配置', 503);
+  if (!BACKUP_KEY_RE.test(key)) throw backupRequestError('云端备份 key 无效', 400);
+  const obj = await b2Client.send(new GetObjectCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: key }));
+  if (Number(obj.ContentLength) > 120 * 1024 * 1024) throw backupRequestError('备份内容过大', 413);
+  const text = await obj.Body.transformToString('utf8');
+  if (text.length > 120 * 1024 * 1024) throw backupRequestError('备份内容过大', 413);
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw backupRequestError('备份文件不是有效 JSON', 400);
+  }
+}
+
+async function inspectBackupWithExisting(payload) {
+  const existingKeys = new Set((await kvScan('*', 500)).filter(isBackupKey));
+  return inspectBackupPayload(payload, {
+    existingKeys,
+    now: Date.now(),
+    retentionDays: BACKUP_RETENTION_DAYS,
+  });
+}
+
+async function performBackupRestore(payload, sourceKey, actor) {
+  const checked = validateBackupPayload(payload);
+  return kvWithLock('backup_restore_operation', async () => {
+    let safetyBackup = null;
+    if (process.env.B2_BUCKET_NAME) {
+      const current = await buildBackupPayload();
+      const uploaded = await uploadBackupToB2(current, 'pre-restore');
+      safetyBackup = { key: uploaded.key, size: uploaded.size, keys: uploaded.keys };
+    }
+    if (Object.prototype.hasOwnProperty.call(payload.keys, 'push_vapid')) vapidCache = null;
+    let total = 0;
+    for (const [key, value] of checked.entries) {
+      total += Buffer.byteLength(value, 'utf8');
+      await kvPutRaw(key, value);
+    }
+    const detail = `从${sourceKey === 'upload' ? '上传文件' : '云端备份'}恢复：写入 ${checked.restorable} 个键，跳过 ${checked.skipped} 个（受保护 ${checked.skippedProtected}，无效 ${checked.skippedInvalid}）` +
+      (safetyBackup ? `；恢复前保护备份 ${safetyBackup.key}` : '；未配置 B2，未生成恢复前保护备份');
+    await writeAudit(actor || 'admin', 'backup:restore', sourceKey, detail);
+    return {
+      restored: checked.restorable,
+      skipped: checked.skipped,
+      skippedProtected: checked.skippedProtected,
+      skippedInvalid: checked.skippedInvalid,
+      totalBytes: total,
+      checksumVerified: checked.checksumVerified,
+      safetyBackup,
+    };
+  }, { ttlMs: 15 * 60 * 1000, attempts: 1, waitMs: 0 });
+}
+
+function backupRestoreErrorStatus(error) {
+  if (error && error.code === 'LOCK_TIMEOUT') return 409;
+  return (error && error.statusCode) || 500;
 }
 
 async function getBackupSchedule() {
@@ -8155,7 +8215,7 @@ app.get('/api/admin/backup/status', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const status = await kvGet('backup_status') || null;
   const history = await kvGet('backup_history') || [];
-  res.json({ success: true, status, history: Array.isArray(history) ? history : [], schedule: await getBackupSchedule(), configured: !!process.env.B2_BUCKET_NAME });
+  res.json({ success: true, status, history: Array.isArray(history) ? history : [], schedule: await getBackupSchedule(), configured: !!process.env.B2_BUCKET_NAME, retentionDays: BACKUP_RETENTION_DAYS });
 });
 
 app.get('/api/admin/backup/list', async (req, res) => {
@@ -8171,34 +8231,59 @@ app.get('/api/admin/backup/list', async (req, res) => {
   } catch (e) { res.status(502).json({ error: '读取云端备份列表失败：' + (e.message || '未知错误') }); }
 });
 
+app.post('/api/admin/backup/preflight-remote', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
+  const key = String((req.body && req.body.key) || '');
+  try {
+    const payload = await readRemoteBackupPayload(key);
+    const info = await inspectBackupWithExisting(payload);
+    res.json(Object.assign({ success: true, key, protectionBackupAvailable: true }, info));
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ error: '校验云端备份失败：' + (e.message || '未知错误') });
+  }
+});
+
+app.post('/api/admin/backup/preflight',
+  async (req, res, next) => {
+    if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+    next();
+  },
+  backupUpload.single('file'),
+  async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: '请选择备份 JSON 文件' });
+    if (req.file.size > 80 * 1024 * 1024) return res.status(413).json({ error: '备份文件不能超过 80MB' });
+    let payload;
+    try {
+      payload = JSON.parse(req.file.buffer.toString('utf8'));
+    } catch (e) {
+      return res.status(400).json({ error: '备份文件不是有效 JSON' });
+    }
+    try {
+      const info = await inspectBackupWithExisting(payload);
+      res.json(Object.assign({ success: true, protectionBackupAvailable: !!process.env.B2_BUCKET_NAME }, info));
+    } catch (e) {
+      res.status(e.statusCode || 500).json({ error: '校验备份文件失败：' + (e.message || '未知错误') });
+    }
+  }
+);
+
 app.post('/api/admin/backup/restore-remote', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   if (!process.env.B2_BUCKET_NAME) return res.status(503).json({ error: 'B2 存储尚未配置' });
   const key = String((req.body && req.body.key) || '');
-  if (!/^backups\/greenbox-[0-9T\-Z.]+\.json$/.test(key)) return res.status(400).json({ error: '云端备份 key 无效' });
+  if (!BACKUP_KEY_RE.test(key)) return res.status(400).json({ error: '云端备份 key 无效' });
   if (String((req.body && req.body.confirm) || '') !== 'RESTORE') return res.status(400).json({ error: '请输入 RESTORE 确认恢复' });
   try {
-    const obj = await b2Client.send(new GetObjectCommand({ Bucket: process.env.B2_BUCKET_NAME, Key: key }));
-    const text = await obj.Body.transformToString('utf8');
-    if (text.length > 120 * 1024 * 1024) return res.status(413).json({ error: '备份内容过大' });
-    const payload = JSON.parse(text);
-    if (!payload || payload.format !== 'greenbox-backup' || !payload.keys || typeof payload.keys !== 'object' || Array.isArray(payload.keys)) {
-      return res.status(400).json({ error: '不是 GreenBox 备份文件' });
-    }
-    const entries = Object.entries(payload.keys);
-    if (entries.length > 20000) return res.status(413).json({ error: '备份键数量过多' });
-    if (Object.prototype.hasOwnProperty.call(payload.keys, 'push_vapid')) vapidCache = null;
-    let restored = 0, skipped = 0, total = 0;
-    for (const [k, value] of entries) {
-      if (!isBackupKey(k) || typeof value !== 'string') { skipped += 1; continue; }
-      total += Buffer.byteLength(value, 'utf8');
-      if (total > 80 * 1024 * 1024) return res.status(413).json({ error: '备份内容超过 80MB' });
-      await kvPutRaw(k, value);
-      restored += 1;
-    }
-    await writeAudit((req.adminSession && req.adminSession.username) || 'admin', 'backup:restore', key, '从云端备份恢复：' + restored + ' 个键');
-    res.json({ success: true, restored, skipped, key });
-  } catch (e) { res.status(500).json({ error: '云端恢复失败：' + (e.message || '未知错误') }); }
+    const payload = await readRemoteBackupPayload(key);
+    const actor = (req.adminSession && req.adminSession.username) || 'admin';
+    const result = await performBackupRestore(payload, key, actor);
+    res.json(Object.assign({ success: true, key }, result));
+  } catch (e) {
+    const status = backupRestoreErrorStatus(e);
+    const message = status === 409 ? '已有备份恢复任务正在执行，请稍后重试' : '云端恢复失败：' + (e.message || '未知错误');
+    res.status(status).json({ error: message });
+  }
 });
 
 app.put('/api/admin/backup/schedule', async (req, res) => {
@@ -8259,25 +8344,15 @@ app.post('/api/admin/backup/restore',
   } catch (e) {
     return res.status(400).json({ error: '备份文件不是有效 JSON' });
   }
-  if (!payload || payload.format !== 'greenbox-backup' || !payload.keys || typeof payload.keys !== 'object' || Array.isArray(payload.keys)) {
-    return res.status(400).json({ error: '不是 GreenBox 备份文件' });
+  try {
+    const actor = (req.adminSession && req.adminSession.username) || 'admin';
+    const result = await performBackupRestore(payload, 'upload', actor);
+    res.json(Object.assign({ success: true }, result));
+  } catch (e) {
+    const status = backupRestoreErrorStatus(e);
+    const message = status === 409 ? '已有备份恢复任务正在执行，请稍后重试' : '恢复失败：' + (e.message || '未知错误');
+    res.status(status).json({ error: message });
   }
-
-  const entries = Object.entries(payload.keys);
-  if (entries.length > 20000) return res.status(413).json({ error: '备份键数量过多' });
-  if (Object.prototype.hasOwnProperty.call(payload.keys, 'push_vapid')) vapidCache = null;
-  let restored = 0;
-  let skipped = 0;
-  let total = 0;
-  for (const [key, value] of entries) {
-    if (!isBackupKey(key) || typeof value !== 'string') { skipped += 1; continue; }
-    total += Buffer.byteLength(value, 'utf8');
-    if (total > 80 * 1024 * 1024) return res.status(413).json({ error: '备份内容超过 80MB' });
-    await kvPutRaw(key, value);
-    restored += 1;
-  }
-  await writeAudit('admin', 'backup:restore', 'all', `写入 ${restored} 个键，跳过 ${skipped} 个`);
-  res.json({ success: true, restored, skipped });
 });
 
 // ============================================================
@@ -11921,6 +11996,9 @@ setTimeout(function () { migrateForumImageOptimization(); }, 8500);
 setTimeout(function () { cleanupExpiredResourceTrash().catch(function (e) { console.error('启动清理资源回收站失败:', e && e.message); }); }, 12000);
 setInterval(function () { cleanupExpiredResourceTrash().catch(function (e) { console.error('定时清理资源回收站失败:', e && e.message); }); }, 6 * 60 * 60 * 1000);
 app.use((err, req, res, next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: '上传文件过大' });
+  }
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: '请求体过大' });
   }

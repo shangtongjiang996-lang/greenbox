@@ -1151,7 +1151,7 @@
     <div id="tab-backup" class="tab-content">
       <div class="card">
         <h2>备份与恢复</h2>
-        <p style="color:#64748b;font-size:0.88rem;line-height:1.7;">导出包含用户、工具、通知、反馈、论坛、私信、头像等数据；不包含登录会话、棋局房间和限流计数。恢复为合并模式，不会删除现有键，恢复前请先下载当前备份。</p>
+        <p style="color:#64748b;font-size:0.88rem;line-height:1.7;">导出包含用户、工具、通知、反馈、论坛、私信、头像等数据；不包含登录会话、棋局房间、临时验证码和限流计数。恢复为合并模式，不会删除现有键。恢复前会校验格式、大小与 SHA-256 校验和；配置 B2 时会自动先生成一份“恢复前”保护备份。审计记录与备份治理数据不会被旧备份覆盖。</p>
         <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin:1rem 0;">
           <button class="btn btn-primary" type="button" onclick="exportBackup()">下载备份 JSON</button>
           <button class="btn btn-outline" type="button" onclick="runBackup()">立即备份到 B2</button>
@@ -1167,6 +1167,7 @@
         <div id="backupHistory" style="font-size:0.8rem;color:#64748b;margin-bottom:0.7rem;"></div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.7rem;">
           <select id="backupRemoteSelect" style="padding:0.42rem 0.5rem;border:1px solid #cbd5e1;border-radius:7px;max-width:100%;"><option value="">正在加载云端备份…</option></select>
+          <button class="btn btn-outline btn-sm" type="button" onclick="preflightRemoteBackup()">校验所选备份</button>
           <button class="btn btn-outline btn-sm" type="button" onclick="restoreRemoteBackup()">从云端备份恢复</button>
         </div>
         <div id="backupRemoteStatus" style="color:#64748b;font-size:0.78rem;margin-bottom:0.7rem;"></div>
@@ -1174,7 +1175,7 @@
         <div style="display:flex;flex-direction:column;gap:0.6rem;">
           <input type="file" id="backupFile" accept=".json,application/json">
           <input id="backupConfirm" placeholder="输入 RESTORE 确认恢复" maxlength="20" style="padding:0.5rem 0.65rem;border:1px solid #cbd5e1;border-radius:7px;font-family:inherit;">
-          <div><button class="btn btn-outline" type="button" onclick="importBackup()">恢复备份</button></div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><button class="btn btn-outline" type="button" onclick="preflightBackupFile()">校验文件</button><button class="btn btn-outline" type="button" onclick="importBackup()">恢复备份</button></div>
           <div id="backupStatus" style="color:#64748b;font-size:0.82rem;"></div>
         </div>
       </div>
@@ -3343,6 +3344,92 @@ window.reviewAppeal = async function (id, action) {
   } catch (e) { showToast(e.message, 'error'); }
 };
 
+function backupSourceLabel(source) {
+  if (source === 'scheduled') return '定时';
+  if (source === 'pre-restore') return '恢复前保护';
+  return '手动';
+}
+
+function backupSizeText(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function backupTimeLabel(value) {
+  const t = new Date(value).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleString('zh-CN') : '未知';
+}
+
+function backupPreflightHtml(info) {
+  const rows = [
+    ['创建时间', backupTimeLabel(info.createdAt)],
+    ['备份内容', (info.keyCount || 0) + ' 个键，可恢复 ' + (info.restorable || 0) + ' 个，跳过 ' + (info.skipped || 0) + ' 个'],
+    ['数据大小', backupSizeText(info.restorableBytes)],
+    ['恢复影响', '覆盖 ' + (info.overwriteCount || 0) + ' 个现有键，新增 ' + (info.newCount || 0) + ' 个键'],
+    ['完整性校验', info.checksumVerified ? '通过（SHA-256）' : (info.checksumPresent ? '未通过' : '备份不含校验和')],
+    ['保护性备份', info.protectionBackupAvailable ? '恢复前会自动生成当前数据保护备份' : '未配置 B2，不会生成恢复前保护备份']
+  ];
+  if (info.skippedProtected) rows.push(['受保护键', info.skippedProtected + ' 个（不会覆盖审计记录或备份治理数据）']);
+  if (info.skippedInvalid) rows.push(['跳过键', info.skippedInvalid + ' 个（临时数据或格式无效）']);
+  let html = '<div style="line-height:1.8;">' + rows.map(function (row) {
+    return '<b>' + escapeHtmlAdmin(row[0]) + '：</b>' + escapeHtmlAdmin(String(row[1]));
+  }).join('<br>');
+  const warnings = Array.isArray(info.warnings) ? info.warnings : [];
+  if (warnings.length) {
+    html += '<br><span style="color:#b45309;">注意：' + warnings.map(function (w) { return escapeHtmlAdmin(String(w)); }).join('；') + '</span>';
+  }
+  return html + '</div>';
+}
+
+function backupPreflightSummary(info) {
+  const lines = [];
+  lines.push('创建时间：' + backupTimeLabel(info.createdAt));
+  lines.push('可恢复 ' + (info.restorable || 0) + ' 个键（覆盖 ' + (info.overwriteCount || 0) + ' 个现有键，新增 ' + (info.newCount || 0) + ' 个），跳过 ' + (info.skipped || 0) + ' 个。');
+  lines.push('完整性校验：' + (info.checksumVerified ? 'SHA-256 通过' : (info.checksumPresent ? '未通过' : '备份不含校验和')));
+  if (info.skippedProtected) lines.push('审计记录和备份治理键不会被覆盖。');
+  const warnings = Array.isArray(info.warnings) ? info.warnings : [];
+  if (warnings.length) lines.push('注意：' + warnings.join('；'));
+  lines.push(info.protectionBackupAvailable ? '恢复前会自动备份当前数据。' : '未配置 B2，不会生成恢复前保护备份。');
+  return lines.join('\n');
+}
+
+function backupRestoreResultHtml(data, title) {
+  let html = '<b>' + escapeHtmlAdmin(title) + '：</b>写入 ' + Number(data.restored || 0) + ' 个键，跳过 ' + Number(data.skipped || 0) + ' 个（受保护 ' + Number(data.skippedProtected || 0) + '，无效 ' + Number(data.skippedInvalid || 0) + '）。';
+  if (data.checksumVerified) html += '<br>完整性校验：SHA-256 通过。';
+  if (data.safetyBackup && data.safetyBackup.key) {
+    html += '<br>恢复前保护备份：<code>' + escapeHtmlAdmin(String(data.safetyBackup.key)) + '</code>';
+  } else {
+    html += '<br>未配置 B2，未生成恢复前保护备份。';
+  }
+  return '<div style="line-height:1.8;">' + html + '</div>';
+}
+
+async function fetchRemoteBackupPreflight(key) {
+  const res = await fetch('/api/admin/backup/preflight-remote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+    body: JSON.stringify({ key: key })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '校验失败');
+  return data;
+}
+
+async function fetchLocalBackupPreflight(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/admin/backup/preflight', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}` },
+    body: fd
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '校验失败');
+  return data;
+}
+
 async function loadBackupStatus() {
   const el = document.getElementById('backupLast');
   if (!el) return;
@@ -3358,7 +3445,7 @@ async function loadBackupStatus() {
     loadBackupRemoteList();
     document.getElementById('backupHistory').innerHTML = hist.length
       ? '<b>最近备份记录</b>' + hist.slice(0, 10).map(function (h) {
-          return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #e2e8f0;"><span>' + new Date(h.lastAt).toLocaleString('zh-CN') + (h.source === 'scheduled' ? ' · 定时' : ' · 手动') + '</span><span>' + (h.size / 1024 / 1024).toFixed(2) + ' MB · ' + h.keys + ' 键</span></div>';
+          return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #e2e8f0;"><span>' + escapeHtmlAdmin(new Date(h.lastAt).toLocaleString('zh-CN')) + ' · ' + escapeHtmlAdmin(backupSourceLabel(h.source)) + '</span><span>' + (h.size / 1024 / 1024).toFixed(2) + ' MB · ' + h.keys + ' 键</span></div>';
         }).join('')
       : '还没有云端备份记录';
     if (!data.status) { el.textContent = data.configured ? '还没有执行过 B2 备份' : '未配置 B2_BUCKET_NAME，只能手动下载'; return; }
@@ -3383,19 +3470,38 @@ async function loadBackupRemoteList() {
   } catch (e) { if (sel) sel.innerHTML = '<option value="">读取云端备份失败</option>'; if (st) st.textContent = e.message || '读取失败'; }
 }
 
+window.preflightRemoteBackup = async function () {
+  const sel = document.getElementById('backupRemoteSelect');
+  const key = sel ? sel.value : '';
+  const st = document.getElementById('backupRemoteStatus');
+  if (!key) { showToast('请选择要校验的云端备份', 'error'); return; }
+  if (st) st.textContent = '正在下载并校验云端备份…';
+  try {
+    const info = await fetchRemoteBackupPreflight(key);
+    if (st) st.innerHTML = backupPreflightHtml(info);
+    showToast('备份校验通过', 'success');
+  } catch (e) {
+    if (st) st.textContent = e.message || '校验失败';
+    showToast(e.message || '校验失败', 'error');
+  }
+};
+
 window.restoreRemoteBackup = async function () {
   const sel = document.getElementById('backupRemoteSelect');
   const key = sel ? sel.value : '';
   if (!key) { showToast('请选择要恢复的云端备份', 'error'); return; }
-  if (!(await gbConfirm('将从备份 ' + key + ' 恢复，覆盖同名数据，确定继续？', { title: '云端恢复备份', danger: true, okText: '恢复' }))) return;
   const st = document.getElementById('backupRemoteStatus');
-  if (st) st.textContent = '正在从云端下载并恢复，请勿关闭页面…';
+  if (st) st.textContent = '正在下载并校验云端备份…';
   try {
+    const info = await fetchRemoteBackupPreflight(key);
+    if (st) st.innerHTML = backupPreflightHtml(info);
+    if (!(await gbConfirm('恢复前校验通过。\n\n' + backupPreflightSummary(info) + '\n\n确定继续？', { title: '云端恢复备份', danger: true, okText: '恢复' }))) return;
+    if (st) st.innerHTML = '<div style="line-height:1.8;">正在恢复，请勿关闭页面…</div>';
     const res = await fetch('/api/admin/backup/restore-remote', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify({ key: key, confirm: 'RESTORE' }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '恢复失败');
     showToast('恢复完成：' + data.restored + ' 个键', 'success');
-    if (st) st.textContent = '恢复完成：' + data.restored + ' 个键，跳过 ' + data.skipped + ' 个。';
+    if (st) st.innerHTML = backupRestoreResultHtml(data, '恢复完成');
     loadBackupStatus();
   } catch (e) { if (st) st.textContent = e.message || '恢复失败'; showToast(e.message || '恢复失败', 'error'); }
 }
@@ -3460,6 +3566,22 @@ async function exportBackup() {
   }
 }
 
+window.preflightBackupFile = async function () {
+  const fileInput = document.getElementById('backupFile');
+  const status = document.getElementById('backupStatus');
+  const file = fileInput.files[0];
+  if (!file) { status.textContent = '请选择备份 JSON 文件'; return; }
+  status.textContent = '正在校验备份文件…';
+  try {
+    const info = await fetchLocalBackupPreflight(file);
+    status.innerHTML = backupPreflightHtml(info);
+    showToast('备份校验通过', 'success');
+  } catch (e) {
+    status.textContent = '校验失败：' + e.message;
+    showToast('校验失败：' + e.message, 'error');
+  }
+};
+
 async function importBackup() {
   const fileInput = document.getElementById('backupFile');
   const confirmInput = document.getElementById('backupConfirm');
@@ -3468,11 +3590,20 @@ async function importBackup() {
   const confirmText = confirmInput.value.trim();
   if (!file) { status.textContent = '请选择备份 JSON 文件'; return; }
   if (confirmText !== 'RESTORE') { status.textContent = '请输入 RESTORE 确认恢复'; return; }
-  if (!(await gbConfirm('恢复会覆盖同名的现有数据，确定继续？', { title: '恢复备份', danger: true, okText: '恢复' }))) return;
+  status.textContent = '正在校验备份文件…';
+  let info;
+  try {
+    info = await fetchLocalBackupPreflight(file);
+    status.innerHTML = backupPreflightHtml(info);
+  } catch (e) {
+    status.textContent = '校验失败：' + e.message;
+    return;
+  }
+  if (!(await gbConfirm('恢复前校验通过。\n\n' + backupPreflightSummary(info) + '\n\n确定继续？', { title: '恢复备份', danger: true, okText: '恢复' }))) return;
   const fd = new FormData();
   fd.append('file', file);
   fd.append('confirm', confirmText);
-  status.textContent = '正在恢复，请勿关闭页面...';
+  status.innerHTML = '<div style="line-height:1.8;">正在恢复，请勿关闭页面…</div>';
   try {
     const res = await fetch('/api/admin/backup/restore', {
       method: 'POST',
@@ -3481,8 +3612,9 @@ async function importBackup() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '恢复失败');
-    status.textContent = `恢复完成：写入 ${data.restored} 个键，跳过 ${data.skipped} 个。`;
+    status.innerHTML = backupRestoreResultHtml(data, '恢复完成');
     showToast('备份恢复完成', 'success');
+    loadBackupStatus();
   } catch (e) {
     status.textContent = '恢复失败：' + e.message;
   }
