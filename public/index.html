@@ -3773,6 +3773,19 @@
       search.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(applyToolFilters, 160); });
       typeEl.addEventListener('change', applyToolFilters);
       sortEl.addEventListener('change', applyToolFilters);
+      document.addEventListener('keydown', function (e) {
+        var key = String(e.key || '').toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && key === 'k') {
+          e.preventDefault();
+          search.focus();
+          search.select();
+        } else if (key === 'escape' && document.activeElement === search && search.value) {
+          search.value = '';
+          applyToolFilters();
+        }
+      });
+      search.setAttribute('aria-keyshortcuts', 'Control+K Meta+K');
+      search.title = '按 Ctrl/⌘ + K 快速搜索；按 Esc 清空';
       grid.addEventListener('click', function (e) {
         if (e.target.closest('.favorite-btn')) return;
         var card = e.target.closest('.tool-card');

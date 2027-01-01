@@ -1734,3 +1734,95 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
   .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .stat-box { padding: .8rem .25rem; }
 }
+
+
+/* Home hero heading: keep the first-screen message balanced on phones. */
+@media (max-width: 768px) {
+  .hero h1 {
+    font-size: clamp(1.45rem, 5.8vw, 1.7rem) !important;
+    line-height: 1.25;
+    letter-spacing: -.025em;
+  }
+  .hero { padding-top: 1.55rem; padding-bottom: 1.45rem; }
+}
+
+/* Recently used tools on the home page. */
+#gbRecentTools {
+  margin: 12px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
+}
+#gbRecentTools .gb-recent-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 9px;
+}
+#gbRecentTools .gb-recent-title { margin: 0; font-size: .92rem; font-weight: 750; }
+#gbRecentTools .gb-recent-clear {
+  border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: .74rem; cursor: pointer; padding: 5px 7px;
+}
+#gbRecentTools .gb-recent-list {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+#gbRecentTools .gb-recent-link {
+  display: flex; align-items: center; min-width: 0; min-height: 42px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px;
+  color: var(--text); background: var(--bg-alt); text-decoration: none;
+  font-size: .8rem; font-weight: 650; overflow-wrap: anywhere;
+  transition: border-color .18s ease, background .18s ease, transform .18s ease;
+}
+#gbRecentTools .gb-recent-link:hover {
+  border-color: var(--primary); background: var(--primary-light); transform: translateY(-1px);
+}
+#gbRecentTools .gb-recent-empty { color: var(--muted); font-size: .78rem; padding: 4px 0; }
+@media (max-width: 390px) {
+  #gbRecentTools .gb-recent-list { grid-template-columns: 1fr; }
+}
+
+
+/* Keep the signed-in avatar circular and fully visible in the compact navbar. */
+@media (max-width: 768px) {
+  .navbar-right { min-width: 0; }
+  .user-area {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: visible;
+    gap: 5px;
+  }
+  .user-area .user-avatar-mini,
+  .user-area img.user-avatar-mini,
+  .user-area .user-avatar-mini-fallback {
+    box-sizing: border-box !important;
+    display: block !important;
+    flex: 0 0 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    max-width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    max-height: 30px !important;
+    aspect-ratio: 1 / 1;
+    border-radius: 50% !important;
+    object-fit: cover !important;
+    overflow: hidden;
+    margin: 0 !important;
+  }
+  .user-area > a,
+  .user-area > button {
+    flex-shrink: 1;
+  }
+}
+@media (max-width: 430px) {
+  .user-area .user-name { display: none !important; }
+  .user-area .btn-outline,
+  .user-area .btn-primary-sm,
+  .user-area .btn-danger-outline {
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: .7rem;
+  }
+}
