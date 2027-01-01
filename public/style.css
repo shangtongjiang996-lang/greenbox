@@ -1734,3 +1734,50 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
   .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .stat-box { padding: .8rem .25rem; }
 }
+
+
+/* Home hero heading: keep the first-screen message balanced on phones. */
+@media (max-width: 768px) {
+  .hero h1 {
+    font-size: clamp(1.45rem, 5.8vw, 1.7rem) !important;
+    line-height: 1.25;
+    letter-spacing: -.025em;
+  }
+  .hero { padding-top: 1.55rem; padding-bottom: 1.45rem; }
+}
+
+/* Recently used tools on the home page. */
+#gbRecentTools {
+  margin: 12px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
+}
+#gbRecentTools .gb-recent-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 9px;
+}
+#gbRecentTools .gb-recent-title { margin: 0; font-size: .92rem; font-weight: 750; }
+#gbRecentTools .gb-recent-clear {
+  border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: .74rem; cursor: pointer; padding: 5px 7px;
+}
+#gbRecentTools .gb-recent-list {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+#gbRecentTools .gb-recent-link {
+  display: flex; align-items: center; min-width: 0; min-height: 42px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px;
+  color: var(--text); background: var(--bg-alt); text-decoration: none;
+  font-size: .8rem; font-weight: 650; overflow-wrap: anywhere;
+  transition: border-color .18s ease, background .18s ease, transform .18s ease;
+}
+#gbRecentTools .gb-recent-link:hover {
+  border-color: var(--primary); background: var(--primary-light); transform: translateY(-1px);
+}
+#gbRecentTools .gb-recent-empty { color: var(--muted); font-size: .78rem; padding: 4px 0; }
+@media (max-width: 390px) {
+  #gbRecentTools .gb-recent-list { grid-template-columns: 1fr; }
+}
