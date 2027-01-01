@@ -973,7 +973,7 @@
 
 
   function setupHomeWorkspace() {
-    if (!/^\\/(?:index\\.html)?$/.test(location.pathname)) return;
+    if (!/^\/(?:index\.html)?$/.test(location.pathname)) return;
     var section = document.createElement('section');
     section.id = 'gbHomeWorkspace';
     section.setAttribute('aria-label', '个性化首页工作区');
