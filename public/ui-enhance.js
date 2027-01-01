@@ -919,6 +919,58 @@
     }
   }
 
+
+  function setupHomeRecentTools() {
+    if (!/^\\/(?:index\\.html)?$/.test(location.pathname)) return;
+    var storageKey = 'gb_recent_tools_v1';
+    var section = document.createElement('section');
+    section.id = 'gbRecentTools';
+    section.setAttribute('aria-label', '最近使用的工具');
+    section.innerHTML = '<div class="gb-recent-head"><h2 class="gb-recent-title">最近使用</h2><button type="button" class="gb-recent-clear">清空记录</button></div><div class="gb-recent-list"></div>';
+    var dock = document.getElementById('gbHomeQuickDock');
+    var hero = document.querySelector('main .hero');
+    if (dock && dock.parentNode) dock.parentNode.insertBefore(section, dock.nextSibling);
+    else if (hero && hero.parentNode) hero.parentNode.insertBefore(section, hero.nextSibling);
+    else return;
+    var listEl = section.querySelector('.gb-recent-list');
+    var clearBtn = section.querySelector('.gb-recent-clear');
+    function read() {
+      try {
+        var value = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        return Array.isArray(value) ? value.filter(function (x) { return x && typeof x.url === 'string' && x.url; }).slice(0, 4) : [];
+      } catch (e) { return []; }
+    }
+    function render() {
+      var items = read();
+      listEl.textContent = '';
+      if (!items.length) {
+        var empty = document.createElement('div');
+        empty.className = 'gb-recent-empty';
+        empty.textContent = '你打开过的工具会显示在这里，方便下次快速继续。';
+        listEl.appendChild(empty);
+        clearBtn.hidden = true;
+        return;
+      }
+      clearBtn.hidden = false;
+      items.forEach(function (item) {
+        var link = document.createElement('a');
+        link.className = 'gb-recent-link';
+        link.href = item.url;
+        link.textContent = item.name || item.url;
+        link.title = item.name || item.url;
+        listEl.appendChild(link);
+      });
+    }
+    clearBtn.addEventListener('click', function () {
+      try { localStorage.removeItem(storageKey); } catch (e) {}
+      render();
+    });
+    window.addEventListener('storage', function (event) {
+      if (!event.key || event.key === storageKey) render();
+    });
+    render();
+  }
+
   function boot() {
     injectStyle();
     setupScrollLock();
@@ -929,6 +981,7 @@
     setupSettingsEntry();
     setupFavoritesPanel();
     setupHomeQuickPanels();
+    setupHomeRecentTools();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
