@@ -1834,3 +1834,36 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
     display: none !important;
   }
 }
+
+
+/* Personal tool workbench */
+#gbToolWorkbench {
+  margin: 0 0 18px; padding: 16px; border: 1px solid var(--border);
+  border-radius: 18px; background: var(--card-bg); box-shadow: var(--shadow);
+}
+#gbToolWorkbench .gb-workbench-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+#gbToolWorkbench h2 { margin:0; font-size:1.08rem; }
+#gbToolWorkbench p { margin:4px 0 0; color:var(--muted); font-size:.8rem; }
+.gb-workbench-hint { color:var(--muted); font-size:.7rem; white-space:nowrap; }
+.gb-workbench-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:14px 0; }
+.gb-workbench-stats > div { display:flex; flex-direction:column; gap:2px; padding:9px 11px; border-radius:12px; background:var(--bg-alt); }
+.gb-workbench-stats strong { font-size:1.12rem; line-height:1.2; }
+.gb-workbench-stats span { color:var(--muted); font-size:.72rem; }
+.gb-workbench-items { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
+.gb-workbench-item { display:flex; min-width:0; flex-direction:column; gap:6px; padding:11px 12px; border:1px solid var(--border); border-radius:12px; color:var(--text); background:var(--bg-alt); text-decoration:none; transition:border-color .18s,transform .18s,background .18s; cursor:grab; }
+.gb-workbench-item strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.82rem; }
+.gb-workbench-item span { color:var(--muted); font-size:.7rem; }
+.gb-workbench-item:hover,.gb-workbench-item.is-drop-target { border-color:var(--primary); background:var(--primary-light); transform:translateY(-1px); }
+.gb-workbench-item.is-dragging { opacity:.4; }
+.gb-workbench-empty { grid-column:1/-1; padding:12px 4px; color:var(--muted); font-size:.8rem; }
+.gb-pin-tool-btn { position:absolute; right:12px; bottom:10px; z-index:2; border:1px solid var(--border); border-radius:999px; padding:5px 9px; color:var(--text); background:var(--card-bg); font:inherit; font-size:.68rem; cursor:pointer; }
+.gb-pin-tool-btn.active { color:var(--primary-dark); border-color:var(--primary); background:var(--primary-light); }
+#all-tools .tool-card { position:relative; padding-bottom:42px; }
+@media (max-width:700px) {
+  .gb-workbench-items { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #gbToolWorkbench { padding:13px; }
+}
+@media (max-width:380px) {
+  .gb-workbench-items { grid-template-columns:1fr; }
+  .gb-workbench-hint { white-space:normal; text-align:right; }
+}
