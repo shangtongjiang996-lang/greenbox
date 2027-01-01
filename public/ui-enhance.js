@@ -921,7 +921,7 @@
 
 
   function setupHomeRecentTools() {
-    if (!/^\\/(?:index\\.html)?$/.test(location.pathname)) return;
+    if (!/^\/(?:index\.html)?$/.test(location.pathname)) return;
     var storageKey = 'gb_recent_tools_v1';
     var section = document.createElement('section');
     section.id = 'gbRecentTools';
