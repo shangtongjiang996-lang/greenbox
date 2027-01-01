@@ -1572,3 +1572,13 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
   #gbMobileNav .gb-mobile-nav-item .gb-mobile-label { font-size: 9.5px; }
   #gbMobileNav .gb-mobile-nav-item svg { width: 20px; height: 20px; }
 }
+
+@media (max-width: 768px) {
+  .ai-chat-btn {
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important;
+    right: 16px;
+  }
+  body.gb-scroll-locked #gbMobileNav {
+    display: none !important;
+  }
+}
