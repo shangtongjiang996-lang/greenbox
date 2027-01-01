@@ -1064,6 +1064,70 @@
     renderTodos();
   }
 
+
+  function setupGrowthDashboard() {
+    if (!/^\/(?:index\.html)?$/.test(location.pathname)) return;
+    var token = '';
+    try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
+    if (!token) return;
+    var root = document.createElement('section');
+    root.id = 'gbGrowthDashboard';
+    root.setAttribute('aria-label', 'GreenBox 成长中心');
+    root.innerHTML = '<div class="gb-growth-head"><div><span class="gb-growth-kicker">GREENBOX GROWTH</span><h2>成长中心</h2><p>每天一点点，让你的 GreenBox 旅程持续成长。</p></div><span class="gb-growth-leaf" aria-hidden="true">🌱</span></div>' +
+      '<div class="gb-growth-summary"><div class="gb-growth-level"><span class="gb-growth-label">当前等级</span><strong id="gbGrowthLevel">—</strong><span id="gbGrowthLevelName">加载中</span></div><div><span class="gb-growth-label">累计经验</span><strong id="gbGrowthXp">—</strong><span>XP</span></div><div><span class="gb-growth-label">连续签到</span><strong id="gbGrowthStreak">—</strong><span>天</span></div></div>' +
+      '<div class="gb-growth-progress"><div><span id="gbGrowthProgressText">等级进度</span><strong id="gbGrowthProgressValue">—</strong></div><div class="gb-growth-track"><span id="gbGrowthProgressBar"></span></div></div>' +
+      '<div class="gb-growth-actions"><button type="button" id="gbGrowthCheckin">每日签到 +10 XP</button><span id="gbGrowthCheckinStatus" role="status"></span></div>' +
+      '<div class="gb-growth-bottom"><div><h3>成就徽章</h3><div id="gbGrowthBadges" class="gb-growth-badges"></div></div><div><h3>成长排行榜</h3><ol id="gbGrowthRanking" class="gb-growth-ranking"><li>正在加载…</li></ol><p id="gbGrowthMyRank" class="gb-growth-my-rank"></p></div></div>';
+    var hero = document.querySelector('main .hero');
+    if (!hero || !hero.parentNode) return;
+    hero.parentNode.insertBefore(root, hero.nextSibling);
+    var headers = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
+    function text(id, value) { var el = root.querySelector('#' + id); if (el) el.textContent = value; }
+    function render(data) {
+      text('gbGrowthLevel', 'Lv.' + data.level.level);
+      text('gbGrowthLevelName', data.level.name);
+      text('gbGrowthXp', String(data.xp));
+      text('gbGrowthStreak', String(data.streak));
+      text('gbGrowthProgressText', data.level.nextXp ? '距离下一级还差 ' + (data.level.nextXp - data.xp) + ' XP' : '已达到最高等级');
+      text('gbGrowthProgressValue', data.level.progress + '%');
+      var bar = root.querySelector('#gbGrowthProgressBar');
+      if (bar) bar.style.width = data.level.progress + '%';
+      var badges = root.querySelector('#gbGrowthBadges');
+      badges.textContent = '';
+      data.achievements.forEach(function (item) {
+        var badge = document.createElement('span');
+        badge.className = 'gb-growth-badge' + (item.unlocked ? ' unlocked' : '');
+        badge.title = item.desc;
+        badge.textContent = (item.unlocked ? '🏅 ' : '🔒 ') + item.title;
+        badges.appendChild(badge);
+      });
+      var button = root.querySelector('#gbGrowthCheckin');
+      if (button) { button.disabled = !!data.checkedInToday; button.textContent = data.checkedInToday ? '今日已签到' : '每日签到 +10 XP'; }
+    }
+    fetch('/api/user/growth', { headers: headers }).then(function (r) { if (!r.ok) throw new Error('growth'); return r.json(); }).then(render).catch(function () {
+      text('gbGrowthLevelName', '成长数据暂时无法加载');
+      var btn = root.querySelector('#gbGrowthCheckin'); if (btn) btn.disabled = true;
+    });
+    fetch('/api/leaderboard/growth', { headers: headers }).then(function (r) { if (!r.ok) throw new Error('ranking'); return r.json(); }).then(function (data) {
+      var list = root.querySelector('#gbGrowthRanking'); list.textContent = '';
+      if (!data.entries.length) { var empty = document.createElement('li'); empty.textContent = '还没有上榜记录，来完成首次签到吧。'; list.appendChild(empty); }
+      data.entries.forEach(function (item, index) {
+        var li = document.createElement('li');
+        var name = document.createElement('span'); name.textContent = (index + 1) + '. ' + (item.displayName || item.username);
+        var score = document.createElement('strong'); score.textContent = item.xp + ' XP';
+        li.appendChild(name); li.appendChild(score); list.appendChild(li);
+      });
+      text('gbGrowthMyRank', data.myRank ? '我的排名：第 ' + data.myRank + ' 名' : '完成签到即可加入排行榜');
+    }).catch(function () { var list = root.querySelector('#gbGrowthRanking'); if (list) list.textContent = '排行榜暂时不可用'; });
+    root.querySelector('#gbGrowthCheckin').addEventListener('click', function () {
+      var button = this; button.disabled = true; text('gbGrowthCheckinStatus', '正在签到…');
+      fetch('/api/user/growth/checkin', { method: 'POST', headers: headers, body: '{}' }).then(function (r) { return r.json().then(function (data) { if (!r.ok) throw new Error(data.error || '签到失败'); return data; }); }).then(function (data) {
+        render(data);
+        text('gbGrowthCheckinStatus', data.awardedXp ? '签到成功，获得 +' + data.awardedXp + ' XP！' : '今天已经签到过了。');
+      }).catch(function (error) { button.disabled = false; text('gbGrowthCheckinStatus', error.message || '签到失败，请稍后重试'); });
+    });
+  }
+
   function boot() {
     injectStyle();
     setupScrollLock();
@@ -1076,6 +1140,7 @@
     setupHomeQuickPanels();
     setupHomeRecentTools();
     setupHomeWorkspace();
+    setupGrowthDashboard();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
