@@ -1867,3 +1867,37 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
   .gb-workbench-items { grid-template-columns:1fr; }
   .gb-workbench-hint { white-space:normal; text-align:right; }
 }
+
+
+/* Personalized home workspace: private local todos and module preferences. */
+#gbHomeWorkspace {
+  margin: 12px 0 18px; padding: 15px; border: 1px solid var(--border);
+  border-radius: 18px; background: var(--card-bg); box-shadow: var(--shadow);
+}
+.gb-home-workspace-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:13px; }
+.gb-home-workspace-head h2 { margin:0; font-size:1.02rem; }
+.gb-home-workspace-head p { margin:4px 0 0; color:var(--muted); font-size:.78rem; }
+.gb-home-workspace-head > span { flex:0 0 auto; color:var(--muted); font-size:.7rem; }
+.gb-home-workspace-grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr); gap:12px; }
+.gb-home-todo,.gb-home-layout { min-width:0; padding:12px; border:1px solid var(--border); border-radius:13px; background:var(--bg-alt); }
+.gb-home-todo h3,.gb-home-layout h3 { margin:0 0 9px; font-size:.88rem; }
+.gb-home-todo-form { display:flex; gap:7px; }
+.gb-home-todo-form input { min-width:0; flex:1; width:100%; padding:9px 10px; border:1px solid var(--border); border-radius:9px; color:var(--text); background:var(--card-bg); font:inherit; font-size:.78rem; }
+.gb-home-todo-form button { flex:0 0 auto; padding:8px 12px; border:0; border-radius:9px; color:white; background:var(--primary); font:inherit; font-size:.78rem; cursor:pointer; }
+.gb-home-todo-list { display:grid; gap:6px; margin:10px 0 0; padding:0; list-style:none; }
+.gb-home-todo-item { display:flex; align-items:center; gap:8px; min-width:0; font-size:.78rem; }
+.gb-home-todo-item input { flex:0 0 auto; accent-color:var(--primary); }
+.gb-home-todo-item span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.gb-home-todo-item.is-done span { color:var(--muted); text-decoration:line-through; }
+.gb-home-todo-item button { flex:0 0 auto; border:0; padding:4px 5px; color:var(--muted); background:transparent; font:inherit; font-size:.7rem; cursor:pointer; }
+.gb-home-todo-empty,.gb-home-todo-foot { color:var(--muted); font-size:.72rem; }
+.gb-home-todo-foot { margin-top:8px; }
+.gb-home-layout > p { margin:-4px 0 9px; color:var(--muted); font-size:.73rem; }
+.gb-home-layout-options { display:grid; gap:9px; }
+.gb-home-layout-option { display:flex; align-items:center; gap:8px; font-size:.78rem; cursor:pointer; }
+.gb-home-layout-option input { accent-color:var(--primary); }
+.gb-home-module-hidden { display:none !important; }
+@media (max-width:650px) {
+  .gb-home-workspace-grid { grid-template-columns:minmax(0,1fr); }
+  #gbHomeWorkspace { padding:12px; }
+}
