@@ -9032,6 +9032,103 @@ app.get('/api/user/moderation', async (req, res) => {
   res.json(await getModerationState(session.username));
 });
 
+
+// ===== GreenBox 用户成长系统（服务端记分，防止客户端伪造） =====
+function growthDayKey(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+function growthLevel(xp) {
+  const levels = [
+    { level: 1, name: '新芽', xp: 0 },
+    { level: 2, name: '萌芽', xp: 50 },
+    { level: 3, name: '绿叶', xp: 150 },
+    { level: 4, name: '成长者', xp: 350 },
+    { level: 5, name: '探索家', xp: 700 },
+    { level: 6, name: '创造者', xp: 1200 },
+    { level: 7, name: 'GreenBox 达人', xp: 2000 },
+  ];
+  let current = levels[0];
+  for (const item of levels) if (xp >= item.xp) current = item;
+  const next = levels.find(item => item.xp > xp) || null;
+  return { ...current, nextXp: next ? next.xp : null, progress: next ? Math.max(0, Math.min(100, Math.round((xp - current.xp) / (next.xp - current.xp) * 100))) : 100 };
+}
+function growthAchievements(state) {
+  const defs = [
+    { id: 'first-checkin', title: '初次签到', desc: '完成第一次每日签到', ok: state.totalCheckins >= 1 },
+    { id: 'week-streak', title: '坚持一周', desc: '连续签到 7 天', ok: state.streak >= 7 },
+    { id: 'month-streak', title: '习惯养成', desc: '连续签到 30 天', ok: state.streak >= 30 },
+    { id: 'xp-100', title: '积少成多', desc: '累计获得 100 经验', ok: state.xp >= 100 },
+    { id: 'xp-500', title: '持续成长', desc: '累计获得 500 经验', ok: state.xp >= 500 },
+  ];
+  return defs.map(item => ({ ...item, unlocked: item.ok }));
+}
+async function getGrowthState(username) {
+  const state = await kvGet('user_growth:' + username) || {};
+  const safe = {
+    xp: Math.max(0, Number(state.xp) || 0),
+    streak: Math.max(0, Number(state.streak) || 0),
+    totalCheckins: Math.max(0, Number(state.totalCheckins) || 0),
+    lastCheckin: state.lastCheckin || null,
+  };
+  return { ...safe, level: growthLevel(safe.xp), achievements: growthAchievements(safe) };
+}
+app.get('/api/user/growth', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const state = await getGrowthState(session.username);
+  const today = growthDayKey();
+  res.json({ success: true, ...state, checkedInToday: state.lastCheckin === today });
+});
+app.post('/api/user/growth/checkin', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  if (session.username === 'admin') return res.status(403).json({ error: '管理员账号不参与成长积分' });
+  const today = growthDayKey();
+  try {
+    const state = await kvWithLock('user_growth:' + session.username, async () => {
+      const key = 'user_growth:' + session.username;
+      const old = await kvGet(key) || {};
+      if (old.lastCheckin === today) return { ...old, alreadyCheckedIn: true };
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const next = {
+        xp: Math.max(0, Number(old.xp) || 0) + 10,
+        streak: old.lastCheckin === yesterday ? (Number(old.streak) || 0) + 1 : 1,
+        totalCheckins: (Number(old.totalCheckins) || 0) + 1,
+        lastCheckin: today,
+        updatedAt: Date.now(),
+      };
+      await kvPut(key, next);
+      return next;
+    });
+    const safe = await getGrowthState(session.username);
+    res.json({ success: true, alreadyCheckedIn: !!state.alreadyCheckedIn, awardedXp: state.alreadyCheckedIn ? 0 : 10, ...safe, checkedInToday: true });
+  } catch (error) {
+    res.status(503).json({ error: '签到暂时不可用，请稍后重试' });
+  }
+});
+app.get('/api/leaderboard/growth', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  try {
+    const keys = await kvScan('user_growth:*', 200);
+    const rows = [];
+    for (const key of keys.slice(0, 500)) {
+      const username = key.slice('user_growth:'.length);
+      if (!username || username === 'admin') continue;
+      const state = await kvGet(key) || {};
+      const xp = Math.max(0, Number(state.xp) || 0);
+      if (!xp) continue;
+      const profile = await getPublicProfile(username);
+      rows.push({ username, displayName: profile.displayName, hasAvatar: profile.hasAvatar, xp, level: growthLevel(xp).level, streak: Math.max(0, Number(state.streak) || 0) });
+    }
+    rows.sort((x, y) => y.xp - x.xp || x.username.localeCompare(y.username));
+    const top = rows.slice(0, 20);
+    res.json({ success: true, entries: top, myRank: rows.findIndex(item => item.username === session.username) + 1 || null });
+  } catch (error) {
+    res.status(503).json({ error: '排行榜暂时不可用' });
+  }
+});
+
 // ===== 账号信誉分 =====
 app.get('/api/user/trust', async (req, res) => {
   const session = await getSession(getBearerToken(req));
