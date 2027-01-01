@@ -54,6 +54,8 @@
     try { token = localStorage.getItem('greenbox_token') || ''; } catch (e) {}
     if (!token) return;
     function setBadges(total) {
+      window.__gbUnreadTotal = Math.max(0, Number(total) || 0);
+      if (typeof window.gbSetMobileUnread === 'function') window.gbSetMobileUnread(window.__gbUnreadTotal);
       var links = document.querySelectorAll('a[href*="messages.html"]');
       for (var i = 0; i < links.length; i++) {
         var a = links[i];
@@ -110,37 +112,157 @@
   }
   function setupMobileBottomNav() {
     if (document.getElementById('gbMobileNav')) return;
-    var style = document.createElement('style');
-    style.id = 'gbMobileNavStyle';
-    style.textContent = '#gbMobileNav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:10050;background:var(--card-bg,#fff);border-top:1px solid var(--border,#dbe7dc);box-shadow:0 -6px 18px rgba(15,23,42,.08);padding:5px 4px calc(5px + env(safe-area-inset-bottom,0px));}#gbMobileNav button{flex:1;min-width:0;border:0;background:transparent;color:var(--muted,#64748b);font:inherit;font-size:11px;line-height:1.2;padding:6px 1px;border-radius:8px;cursor:pointer;white-space:nowrap;}#gbMobileNav button.gb-mobile-active{color:var(--primary-dark,#0f5e2c);font-weight:800;background:var(--primary-light,#e8f5ec);}@media(max-width:768px){#gbMobileNav{display:flex}body{padding-bottom:64px!important}#gbOfflineBanner{bottom:76px!important;}}';
-    document.head.appendChild(style);
+
     var nav = document.createElement('nav');
     nav.id = 'gbMobileNav';
-    nav.setAttribute('aria-label', '移动端导航');
-    var items = [['home', '首页', '#/'], ['tools', '工具', '#/tools'], ['create', '创作', '#/create'], ['forum', '论坛', '#/forum'], ['messages', '消息', '#/messages'], ['resources', '资源', '#/resources'], ['profile', '我的', '#/profile']];
+    nav.setAttribute('aria-label', '主要导航');
+
+    var items = [
+      { view: 'home', label: '首页', icon: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/>' },
+      { view: 'tools', label: '工具', icon: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>' },
+      { view: 'create', label: '创作', icon: '<path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5z"/><path d="m13.8 6.7 3.5 3.5"/>' },
+      { view: 'forum', label: '论坛', icon: '<path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.8-4.3A8 8 0 1 1 21 11.5z"/><path d="M8 11h8M8 15h5"/>' },
+      { view: 'messages', label: '消息', icon: '<path d="M4 5.5h16v11H9l-5 3z"/><path d="M8 10h8M8 13.5h5"/>' },
+      { view: 'more', label: '更多', icon: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>' }
+    ];
+
+    var navItems = document.createElement('div');
+    navItems.className = 'gb-mobile-nav-items';
     items.forEach(function (item) {
-      var b = document.createElement('button');
-      b.type = 'button'; b.textContent = item[1]; b.setAttribute('data-gb-mobile-view', item[0]);
-      b.addEventListener('click', function () {
-        var hash = item[2];
-        if (window.__gbSpaRouter || /^\/(?:index\.html)?$/.test(location.pathname)) location.hash = hash;
-        else location.href = '/index.html' + hash;
-        setTimeout(updateMobileNavActive, 80);
-      });
-      nav.appendChild(b);
-    });
-    document.body.appendChild(nav);
-    function updateMobileNavActive() {
-      var view = 'home';
-      if (window.__gbSpaRouter) {
-        view = document.documentElement.getAttribute('data-gb-view') || 'home';
-        if (view === '') view = 'home';
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'gb-mobile-nav-item';
+      button.setAttribute('data-gb-mobile-view', item.view);
+      button.setAttribute('aria-label', item.label);
+      if (item.view === 'more') {
+        button.setAttribute('aria-haspopup', 'menu');
+        button.setAttribute('aria-expanded', 'false');
+        button.title = '更多入口';
       }
-      nav.querySelectorAll('[data-gb-mobile-view]').forEach(function (b) { b.classList.toggle('gb-mobile-active', b.getAttribute('data-gb-mobile-view') === view); });
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + item.icon + '</svg><span class="gb-mobile-label">' + item.label + '</span>';
+      navItems.appendChild(button);
+    });
+    nav.appendChild(navItems);
+
+    var menu = document.createElement('div');
+    menu.id = 'gbMobileMoreMenu';
+    menu.className = 'gb-mobile-more-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', '更多功能入口');
+    menu.innerHTML =
+      '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-view="resources"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v10H3z"/><path d="M3 7V5h7l2 2"/></svg>资源中心</button>' +
+      '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-view="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>个人中心</button>' +
+      '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-action="favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.2.9-4.5 4.4 1.1 6.2-5.5-2.9-5.5 2.9 1.1-6.2-4.5-4.4 6.2-.9z"/></svg>我的收藏</button>' +
+      '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-action="uploads"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 15v5h16v-5"/></svg>上传任务</button>' +
+      '<a class="gb-mobile-more-item" role="menuitem" href="/ai-media.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 16 .9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9z"/></svg>AI 图像 / 视频</a>' +
+      '<a class="gb-mobile-more-item" role="menuitem" href="/notifications.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>通知中心</a>' +
+      '<a class="gb-mobile-more-item" role="menuitem" href="/mystorage.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M7 7V4h10v3M8 12h8"/></svg>云存储</a>' +
+      '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-action="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5v.1a2 2 0 1 1-4 0V19a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3 1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>主题设置</button>' +
+      '<a class="gb-mobile-more-item" role="menuitem" href="/feedback.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 3z"/><path d="M8 9h8M8 12.5h5"/></svg>意见反馈</a>';
+    nav.appendChild(menu);
+    document.body.appendChild(nav);
+
+    function setMoreOpen(open) {
+      nav.classList.toggle('gb-more-open', !!open);
+      var more = nav.querySelector('[data-gb-mobile-view="more"]');
+      if (more) more.setAttribute('aria-expanded', open ? 'true' : 'false');
     }
-    window.addEventListener('hashchange', function () { setTimeout(updateMobileNavActive, 80); });
-    setInterval(updateMobileNavActive, 700);
-    updateMobileNavActive();
+
+    function navigateView(view) {
+      var hash = view === 'home' ? '#/' : '#/' + view;
+      if (window.__gbSpaRouter || /^\/(?:index\.html)?$/.test(location.pathname)) {
+        location.hash = hash;
+      } else {
+        location.href = '/index.html' + hash;
+      }
+      setMoreOpen(false);
+    }
+
+    function currentView() {
+      var view = document.documentElement.getAttribute('data-gb-view') || '';
+      if (window.__gbSpaRouter && view) return view;
+      var match = /^#\/([A-Za-z0-9_-]+)/.exec(location.hash || '');
+      if (match && ['tools', 'create', 'forum', 'messages', 'resources', 'profile'].indexOf(match[1]) >= 0) return match[1];
+      var pathViews = {
+        '/': 'home', '/index.html': 'home',
+        '/tools.html': 'tools', '/create.html': 'create',
+        '/forum.html': 'forum', '/messages.html': 'messages',
+        '/resources.html': 'resources', '/profile.html': 'profile'
+      };
+      return pathViews[location.pathname] || 'more';
+    }
+
+    function updateActive() {
+      var view = currentView();
+      nav.querySelectorAll('[data-gb-mobile-view]').forEach(function (button) {
+        var key = button.getAttribute('data-gb-mobile-view');
+        var active = key === view || (key === 'more' && ['resources', 'profile', 'more'].indexOf(view) >= 0);
+        button.classList.toggle('is-active', active);
+        if (active && key !== 'more') button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+    }
+
+    nav.addEventListener('click', function (event) {
+      var viewButton = event.target && event.target.closest ? event.target.closest('[data-gb-mobile-view]') : null;
+      if (viewButton) {
+        var view = viewButton.getAttribute('data-gb-mobile-view');
+        if (view === 'more') setMoreOpen(!nav.classList.contains('gb-more-open'));
+        else navigateView(view);
+        return;
+      }
+
+      var menuView = event.target && event.target.closest ? event.target.closest('[data-gb-more-view]') : null;
+      if (menuView) {
+        navigateView(menuView.getAttribute('data-gb-more-view'));
+        return;
+      }
+
+      var actionButton = event.target && event.target.closest ? event.target.closest('[data-gb-more-action]') : null;
+      if (actionButton) {
+        var action = actionButton.getAttribute('data-gb-more-action');
+        if (action === 'favorites' && window.gbOpenFavoritesPanel) window.gbOpenFavoritesPanel();
+        if (action === 'uploads' && window.gbOpenUploadTasks) window.gbOpenUploadTasks();
+        if (action === 'settings' && window.gbOpenSettingsPanel) window.gbOpenSettingsPanel();
+        setMoreOpen(false);
+        return;
+      }
+
+      if (event.target && event.target.closest && event.target.closest('a.gb-mobile-more-item')) setMoreOpen(false);
+    });
+
+    document.addEventListener('click', function (event) {
+      if (!nav.contains(event.target)) setMoreOpen(false);
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') setMoreOpen(false);
+    });
+
+    window.addEventListener('hashchange', updateActive);
+    window.addEventListener('popstate', updateActive);
+    window.addEventListener('pageshow', updateActive);
+    var routeObserver = new MutationObserver(updateActive);
+    routeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-gb-view'] });
+
+    window.gbSetMobileUnread = function (total) {
+      var button = nav.querySelector('[data-gb-mobile-view="messages"]');
+      if (!button) return;
+      var badge = button.querySelector('.gb-mobile-unread-badge');
+      total = Math.max(0, Number(total) || 0);
+      if (total > 0) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'gb-mobile-unread-badge';
+          button.appendChild(badge);
+        }
+        badge.textContent = total > 99 ? '99+' : String(total);
+        badge.setAttribute('aria-label', total + ' 条未读消息');
+      } else if (badge) {
+        badge.remove();
+      }
+    };
+    window.gbSetMobileUnread(window.__gbUnreadTotal || 0);
+    updateActive();
   }
 
   function setupPwaEnhancements() {
