@@ -3328,6 +3328,18 @@
         <a href="/feedback.html" style="padding:0.45rem 1rem;border:1px solid var(--border);border-radius:8px;text-decoration:none;color:var(--text);">意见反馈</a>
       </div>
     </div>
+    <section id="gbToolWorkbench" aria-label="我的工具工作台">
+      <div class="gb-workbench-top">
+        <div><h2>我的工具工作台</h2><p>把常用工具置顶，拖动卡片即可调整顺序。</p></div>
+        <span class="gb-workbench-hint">仅保存在当前浏览器</span>
+      </div>
+      <div class="gb-workbench-stats">
+        <div><strong id="gbPinnedCount">0</strong><span>已置顶</span></div>
+        <div><strong id="gbUsageTotal">0</strong><span>累计打开</span></div>
+        <div><strong id="gbRecentCount">0</strong><span>最近使用</span></div>
+      </div>
+      <div id="gbWorkbenchItems" class="gb-workbench-items"><div class="gb-workbench-empty">正在整理你的常用工具…</div></div>
+    </section>
     <div id="toolsControls" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 1rem;">
       <input id="toolsSearch" type="search" maxlength="80" placeholder="搜索工具名称或简介" style="flex:1 1 220px;min-width:170px;border:1px solid var(--border);border-radius:9px;background:var(--card-bg);color:var(--text);padding:8px 10px;font:inherit;font-size:.85rem;">
       <select id="toolsType" aria-label="工具类型" style="border:1px solid var(--border);border-radius:9px;background:var(--card-bg);color:var(--text);padding:8px 9px;font:inherit;font-size:.82rem;"><option value="all">全部类型</option><option value="tool">工具</option><option value="game">游戏</option></select>
@@ -3715,7 +3727,133 @@
     function readRecentTools() {
       try { var l = JSON.parse(localStorage.getItem('gb_recent_tools_v1') || '[]'); return Array.isArray(l) ? l.filter(function (x) { return x && x.url; }) : []; } catch (e) { return []; }
     }
+    var gbToolWorkbenchState = { dragging: null };
+    function gbReadPinnedTools() {
+      try { var v = JSON.parse(localStorage.getItem('gb_pinned_tools_v1') || '[]'); return Array.isArray(v) ? v.filter(function (x) { return typeof x === 'string'; }) : []; } catch (e) { return []; }
+    }
+    function gbWritePinnedTools(items) {
+      try { localStorage.setItem('gb_pinned_tools_v1', JSON.stringify(items.slice(0, 30))); } catch (e) {}
+    }
+    function gbReadToolUsage() {
+      try { var v = JSON.parse(localStorage.getItem('gb_tool_usage_v1') || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; }
+    }
+    function gbRenderWorkbench() {
+      var panel = document.getElementById('gbToolWorkbench');
+      var list = document.getElementById('gbWorkbenchItems');
+      var grid = document.getElementById('all-tools');
+      if (!panel || !list || !grid) return;
+      var cards = Array.prototype.slice.call(grid.querySelectorAll('.tool-card'));
+      var byUrl = {};
+      cards.forEach(function (card) { var url = card.getAttribute('data-tool-url') || card.getAttribute('href'); if (url) byUrl[url] = card; });
+      var rawPinned = gbReadPinnedTools();
+      var pinned = rawPinned.filter(function (url) { return !!byUrl[url]; });
+      if (pinned.length !== rawPinned.length) gbWritePinnedTools(pinned);
+      var usage = gbReadToolUsage();
+      var recent = readRecentTools();
+      var total = Object.keys(usage).reduce(function (sum, key) { return sum + (Number(usage[key]) || 0); }, 0);
+      var pinnedCount = document.getElementById('gbPinnedCount');
+      var usageTotal = document.getElementById('gbUsageTotal');
+      var recentCount = document.getElementById('gbRecentCount');
+      if (pinnedCount) pinnedCount.textContent = String(pinned.length);
+      if (usageTotal) usageTotal.textContent = String(total);
+      if (recentCount) recentCount.textContent = String(recent.length);
+      list.textContent = '';
+      if (!pinned.length) {
+        var empty = document.createElement('div');
+        empty.className = 'gb-workbench-empty';
+        empty.textContent = '还没有置顶工具。点击下方工具卡片上的「＋ 置顶」即可添加。';
+        list.appendChild(empty);
+        return;
+      }
+      pinned.forEach(function (url) {
+        var card = byUrl[url];
+        var link = document.createElement('a');
+        link.className = 'gb-workbench-item';
+        link.href = card.getAttribute('href') || url;
+        link.draggable = true;
+        link.setAttribute('data-workbench-url', url);
+        var name = card.getAttribute('data-tool-name') || (card.querySelector('h3') || {}).textContent || url;
+        var title = document.createElement('strong');
+        title.textContent = name;
+        var count = document.createElement('span');
+        count.textContent = '打开 ' + (Number(usage[url]) || 0) + ' 次';
+        link.appendChild(title);
+        link.appendChild(count);
+        link.addEventListener('click', function () {
+          var u = gbReadToolUsage(); u[url] = (Number(u[url]) || 0) + 1;
+          try { localStorage.setItem('gb_tool_usage_v1', JSON.stringify(u)); } catch (e) {}
+        });
+        link.addEventListener('dragstart', function (e) {
+          gbToolWorkbenchState.dragging = url;
+          link.classList.add('is-dragging');
+          if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', url); }
+        });
+        link.addEventListener('dragend', function () {
+          gbToolWorkbenchState.dragging = null;
+          link.classList.remove('is-dragging');
+          list.querySelectorAll('.gb-workbench-item').forEach(function (el) { el.classList.remove('is-drop-target'); });
+        });
+        link.addEventListener('dragover', function (e) { e.preventDefault(); link.classList.add('is-drop-target'); });
+        link.addEventListener('dragleave', function () { link.classList.remove('is-drop-target'); });
+        link.addEventListener('drop', function (e) {
+          e.preventDefault();
+          link.classList.remove('is-drop-target');
+          var from = gbToolWorkbenchState.dragging || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+          if (!from || from === url) return;
+          var order = gbReadPinnedTools().filter(function (x) { return x !== from; });
+          var target = order.indexOf(url);
+          order.splice(target < 0 ? order.length : target, 0, from);
+          gbWritePinnedTools(order);
+          gbRenderWorkbench();
+        });
+        list.appendChild(link);
+      });
+    }
+    function gbPaintPinButtons() {
+      var pinned = gbReadPinnedTools();
+      document.querySelectorAll('#all-tools .tool-card').forEach(function (card) {
+        var url = card.getAttribute('data-tool-url') || card.getAttribute('href');
+        if (!url) return;
+        var btn = card.querySelector('.gb-pin-tool-btn');
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'gb-pin-tool-btn';
+          btn.addEventListener('click', function (e) {
+            e.preventDefault(); e.stopPropagation();
+            var targetUrl = card.getAttribute('data-tool-url') || card.getAttribute('href');
+            var current = gbReadPinnedTools();
+            if (current.indexOf(targetUrl) >= 0) current = current.filter(function (x) { return x !== targetUrl; });
+            else current.unshift(targetUrl);
+            gbWritePinnedTools(current);
+            gbPaintPinButtons();
+            gbRenderWorkbench();
+          });
+          card.appendChild(btn);
+        }
+        var active = pinned.indexOf(url) >= 0;
+        btn.textContent = active ? '已置顶' : '＋ 置顶';
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.title = active ? '从工作台取消置顶' : '添加到我的工作台';
+      });
+    }
     function rememberToolUse(card) {
+      if (!card) return;
+      var url = card.getAttribute('data-tool-url') || card.getAttribute('href');
+      var name = card.getAttribute('data-tool-name') || url;
+      if (!url) return;
+      try {
+        var l = readRecentTools().filter(function (x) { return x.url !== url; });
+        l.unshift({ url: url, name: name, at: Date.now() });
+        localStorage.setItem('gb_recent_tools_v1', JSON.stringify(l.slice(0, 20)));
+        var usage = gbReadToolUsage();
+        usage[url] = (Number(usage[url]) || 0) + 1;
+        localStorage.setItem('gb_tool_usage_v1', JSON.stringify(usage));
+      } catch (e) {}
+      gbRenderWorkbench();
+    }
+    function applyToolFilters() {
       if (!card) return;
       var url = card.getAttribute('data-tool-url');
       var name = card.getAttribute('data-tool-name') || url;
@@ -3786,8 +3924,10 @@
       });
       search.setAttribute('aria-keyshortcuts', 'Control+K Meta+K');
       search.title = '按 Ctrl/⌘ + K 快速搜索；按 Esc 清空';
+      gbPaintPinButtons();
+      gbRenderWorkbench();
       grid.addEventListener('click', function (e) {
-        if (e.target.closest('.favorite-btn')) return;
+        if (e.target.closest('.favorite-btn, .gb-pin-tool-btn')) return;
         var card = e.target.closest('.tool-card');
         if (card) rememberToolUse(card);
       });
