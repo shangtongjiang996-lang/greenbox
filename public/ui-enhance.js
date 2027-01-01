@@ -971,6 +971,99 @@
     render();
   }
 
+
+  function setupHomeWorkspace() {
+    if (!/^\/(?:index\.html)?$/.test(location.pathname)) return;
+    var section = document.createElement('section');
+    section.id = 'gbHomeWorkspace';
+    section.setAttribute('aria-label', '个性化首页工作区');
+    section.innerHTML = '<div class="gb-home-workspace-head"><div><h2>我的首页工作区</h2><p>整理今天要做的事，也可以自定义首页模块。</p></div><span>本地保存</span></div>' +
+      '<div class="gb-home-workspace-grid"><div class="gb-home-todo"><h3>今日待办</h3><form class="gb-home-todo-form"><input type="text" maxlength="80" placeholder="添加一件待办事项…" aria-label="待办事项内容"><button type="submit">添加</button></form><ul class="gb-home-todo-list"></ul><div class="gb-home-todo-foot"></div></div>' +
+      '<div class="gb-home-layout"><h3>首页模块</h3><p>打开或隐藏你常用的内容区域。</p><div class="gb-home-layout-options"></div></div></div>';
+    var recent = document.getElementById('gbRecentTools');
+    var dock = document.getElementById('gbHomeQuickDock');
+    var hero = document.querySelector('main .hero');
+    var anchor = recent || dock || hero;
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(section, anchor.nextSibling);
+    else return;
+
+    var todoKey = 'gb_home_todos_v1';
+    var layoutKey = 'gb_home_layout_v1';
+    var form = section.querySelector('.gb-home-todo-form');
+    var input = form.querySelector('input');
+    var todoList = section.querySelector('.gb-home-todo-list');
+    var todoFoot = section.querySelector('.gb-home-todo-foot');
+    var moduleOptions = section.querySelector('.gb-home-layout-options');
+    var modules = [
+      { selector: '.ai-media-entry', label: 'AI 图像 / 视频' },
+      { selector: '.featured-tools', label: '热门工具' },
+      { selector: '.online-rooms', label: '在线五子棋' },
+      { selector: '.latest-changelog', label: '最新更新' }
+    ];
+    function readTodos() {
+      try { var v = JSON.parse(localStorage.getItem(todoKey) || '[]'); return Array.isArray(v) ? v.filter(function (x) { return x && typeof x.text === 'string'; }).slice(0, 30) : []; } catch (e) { return []; }
+    }
+    function saveTodos(items) { try { localStorage.setItem(todoKey, JSON.stringify(items.slice(0, 30))); } catch (e) {} }
+    function renderTodos() {
+      var items = readTodos();
+      todoList.textContent = '';
+      if (!items.length) {
+        var empty = document.createElement('li');
+        empty.className = 'gb-home-todo-empty';
+        empty.textContent = '还没有待办事项，添加一件今天要完成的事吧。';
+        todoList.appendChild(empty);
+      }
+      items.forEach(function (item, index) {
+        var li = document.createElement('li');
+        li.className = 'gb-home-todo-item' + (item.done ? ' is-done' : '');
+        var check = document.createElement('input');
+        check.type = 'checkbox'; check.checked = !!item.done;
+        check.setAttribute('aria-label', '完成：' + item.text);
+        check.addEventListener('change', function () { var next = readTodos(); if (next[index]) next[index].done = check.checked; saveTodos(next); renderTodos(); });
+        var label = document.createElement('span'); label.textContent = item.text;
+        var remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除'; remove.setAttribute('aria-label', '删除：' + item.text);
+        remove.addEventListener('click', function () { saveTodos(readTodos().filter(function (_, i) { return i !== index; })); renderTodos(); });
+        li.appendChild(check); li.appendChild(label); li.appendChild(remove); todoList.appendChild(li);
+      });
+      var done = items.filter(function (x) { return x.done; }).length;
+      todoFoot.textContent = items.length ? done + ' / ' + items.length + ' 项已完成' : '最多保存 30 项，内容仅保存在当前浏览器。';
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var value = input.value.trim();
+      if (!value) { input.focus(); return; }
+      var items = readTodos();
+      if (items.length >= 30) { todoFoot.textContent = '待办事项已达 30 项上限，请先删除一些。'; return; }
+      items.push({ text: value, done: false, createdAt: Date.now() });
+      saveTodos(items); input.value = ''; renderTodos(); input.focus();
+    });
+    function readLayout() {
+      try { var v = JSON.parse(localStorage.getItem(layoutKey) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
+    }
+    function applyLayout() {
+      var prefs = readLayout();
+      modules.forEach(function (item) {
+        var target = document.querySelector(item.selector);
+        if (target) target.classList.toggle('gb-home-module-hidden', prefs[item.selector] === false);
+      });
+    }
+    modules.forEach(function (item) {
+      var label = document.createElement('label');
+      label.className = 'gb-home-layout-option';
+      var check = document.createElement('input');
+      check.type = 'checkbox'; check.checked = readLayout()[item.selector] !== false;
+      check.addEventListener('change', function () {
+        var prefs = readLayout(); prefs[item.selector] = check.checked;
+        try { localStorage.setItem(layoutKey, JSON.stringify(prefs)); } catch (e) {}
+        applyLayout();
+      });
+      var textNode = document.createElement('span'); textNode.textContent = item.label;
+      label.appendChild(check); label.appendChild(textNode); moduleOptions.appendChild(label);
+    });
+    applyLayout();
+    renderTodos();
+  }
+
   function boot() {
     injectStyle();
     setupScrollLock();
@@ -982,6 +1075,7 @@
     setupFavoritesPanel();
     setupHomeQuickPanels();
     setupHomeRecentTools();
+    setupHomeWorkspace();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
