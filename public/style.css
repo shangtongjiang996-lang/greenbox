@@ -1647,3 +1647,90 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
   .profile-body { padding: 1.1rem; }
   .tool-card { min-width: 0; }
 }
+
+
+
+/* ===== GreenBox content polish: home, tools and profile ===== */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(2.4rem, 6vw, 4.6rem) 2rem;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 88% 16%, color-mix(in srgb, var(--accent) 36%, transparent), transparent 30%),
+    linear-gradient(135deg, var(--card-bg), var(--bg-alt));
+  box-shadow: var(--shadow);
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 220px;
+  height: 220px;
+  right: -78px;
+  bottom: -130px;
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, transparent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 24px color-mix(in srgb, var(--primary) 5%, transparent), 0 0 0 48px color-mix(in srgb, var(--primary) 3%, transparent);
+}
+.hero h1 { max-width: 14ch; line-height: 1.12; letter-spacing: -.035em; }
+.hero p { max-width: 54ch; color: var(--muted); margin: .9rem 0 1.35rem; }
+.hero .btn-primary { min-height: 44px; border-radius: 12px; box-shadow: 0 7px 18px color-mix(in srgb, var(--primary) 18%, transparent); }
+#gbHomeQuickDock {
+  border-radius: 16px !important;
+  padding: 10px 12px !important;
+  box-shadow: var(--shadow);
+}
+#gbHomeQuickDock > span { flex: 0 0 auto; }
+#gbHomeQuickDock > button {
+  min-height: 36px;
+  border-radius: 999px !important;
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+#gbHomeQuickDock > button:hover { border-color: var(--primary) !important; background: var(--primary-light) !important; transform: translateY(-1px); }
+
+#toolsControls {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
+}
+#toolsControls input, #toolsControls select {
+  min-height: 42px;
+  border-radius: 10px !important;
+}
+#toolsControls input:focus, #toolsControls select:focus {
+  outline: 0;
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+#toolsCount { flex: 0 0 auto; padding: 4px 8px; border-radius: 999px; background: var(--bg-alt); }
+#all-tools .tool-card { min-height: 116px; }
+#all-tools .tool-card:focus-visible { outline: 3px solid var(--primary-glow); outline-offset: 3px; }
+
+.profile-wrap { max-width: 760px; }
+.profile-card { overflow: hidden; border-radius: 22px; box-shadow: var(--shadow-lg); }
+.profile-hero { padding: clamp(1.8rem, 5vw, 3rem) 1.5rem 2rem; }
+.profile-body { padding: clamp(1rem, 4vw, 2rem); }
+.profile-stats { gap: 10px; }
+.stat-box { transition: transform .18s ease, border-color .18s ease; }
+.stat-box:hover { transform: translateY(-2px); border-color: var(--primary); }
+.profile-field input, .profile-field textarea, .profile-field select { min-height: 44px; }
+.pbtn { min-height: 42px; }
+@media (max-width: 768px) {
+  .hero { padding: 2rem 1.15rem; border-radius: 18px; }
+  .hero h1 { font-size: clamp(2rem, 9vw, 2.7rem); }
+  #toolsControls { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px !important; }
+  #toolsControls #toolsSearch { grid-column: 1 / -1; min-width: 0 !important; width: 100%; }
+  #toolsControls #toolsCount { align-self: center; justify-self: start; }
+  .profile-wrap { max-width: 100%; }
+}
+@media (max-width: 390px) {
+  #toolsControls { grid-template-columns: minmax(0, 1fr); }
+  #toolsControls #toolsSearch { grid-column: auto; }
+  .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .stat-box { padding: .8rem .25rem; }
+}
