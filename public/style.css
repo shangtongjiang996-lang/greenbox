@@ -1781,3 +1781,48 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
 @media (max-width: 390px) {
   #gbRecentTools .gb-recent-list { grid-template-columns: 1fr; }
 }
+
+
+/* Keep the signed-in avatar circular and fully visible in the compact navbar. */
+@media (max-width: 768px) {
+  .navbar-right { min-width: 0; }
+  .user-area {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: visible;
+    gap: 5px;
+  }
+  .user-area .user-avatar-mini,
+  .user-area img.user-avatar-mini,
+  .user-area .user-avatar-mini-fallback {
+    box-sizing: border-box !important;
+    display: block !important;
+    flex: 0 0 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    max-width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    max-height: 30px !important;
+    aspect-ratio: 1 / 1;
+    border-radius: 50% !important;
+    object-fit: cover !important;
+    overflow: hidden;
+    margin: 0 !important;
+  }
+  .user-area > a,
+  .user-area > button {
+    flex-shrink: 1;
+  }
+}
+@media (max-width: 430px) {
+  .user-area .user-name { display: none !important; }
+  .user-area .btn-outline,
+  .user-area .btn-primary-sm,
+  .user-area .btn-danger-outline {
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: .7rem;
+  }
+}
