@@ -149,6 +149,7 @@
       '<a class="gb-mobile-more-item" role="menuitem" href="/notifications.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/></svg>通知中心</a>'+
       '<a class="gb-mobile-more-item" role="menuitem" href="/mystorage.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v13H3z"/></svg>云存储</a>'+
       '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-action="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/></svg>主题设置</button>'+
+      '<button type="button" class="gb-mobile-more-item" role="menuitem" data-gb-more-action="install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>安装应用</button>'+
       '<a class="gb-mobile-more-item" role="menuitem" href="/feedback.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 3z"/></svg>意见反馈</a>';
     nav.appendChild(menu); document.body.appendChild(nav);
     var moreButton=nav.querySelector('[data-gb-mobile-view="more"]');
@@ -194,6 +195,7 @@
         if(action==='favorites'&&window.gbOpenFavoritesPanel)window.gbOpenFavoritesPanel();
         if(action==='uploads'&&window.gbOpenUploadTasks)window.gbOpenUploadTasks();
         if(action==='settings'&&window.gbOpenSettingsPanel)window.gbOpenSettingsPanel();
+        if(action==='install'){var install=document.getElementById('gbInstallPwaBtn');if(install&&install.style.display!=='none')install.click();}
         setMoreOpen(false);return;
       }
       if(event.target.closest&&event.target.closest('a.gb-mobile-more-item'))setMoreOpen(false);
