@@ -9062,6 +9062,36 @@ function growthAchievements(state) {
   ];
   return defs.map(item => ({ ...item, unlocked: item.ok }));
 }
+// 社区行为经验：每个内容事件只奖励一次，并限制每日社区经验上限。
+const GROWTH_ACTION_DAILY_CAP = 30;
+async function awardGrowthAction(username, eventId, baseXp, reason) {
+  if (!username || username === 'admin' || !eventId) return { awardedXp: 0, reason: 'ineligible' };
+  try {
+    return await kvWithLock('user_growth:' + username, async () => {
+      const rewardKey = 'growth_reward:' + username + ':' + eventId;
+      if (await kvGet(rewardKey)) return { awardedXp: 0, duplicate: true };
+      const today = growthDayKey();
+      const key = 'user_growth:' + username;
+      const old = await kvGet(key) || {};
+      const dailyUsed = old.actionXpDay === today ? Math.max(0, Number(old.actionXpToday) || 0) : 0;
+      const awardedXp = Math.max(0, Math.min(Number(baseXp) || 0, GROWTH_ACTION_DAILY_CAP - dailyUsed));
+      if (!awardedXp) return { awardedXp: 0, capped: true };
+      const next = {
+        ...old,
+        xp: Math.max(0, Number(old.xp) || 0) + awardedXp,
+        actionXpDay: today,
+        actionXpToday: dailyUsed + awardedXp,
+        updatedAt: Date.now(),
+      };
+      await kvPut(key, next);
+      await kvPut(rewardKey, { xp: awardedXp, reason: String(reason || '').slice(0, 60), at: Date.now() }, { expirationTtl: 365 * 24 * 3600 });
+      return { awardedXp, duplicate: false, capped: awardedXp < Number(baseXp) };
+    });
+  } catch (error) {
+    console.error('社区成长积分发放失败:', error && error.message);
+    return { awardedXp: 0, error: true };
+  }
+}
 async function getGrowthState(username) {
   const state = await kvGet('user_growth:' + username) || {};
   const safe = {
@@ -10374,6 +10404,10 @@ app.post('/api/forum/posts', upload.array('images', 3), async (req, res) => {
   await saveForumIndex(index);
 
   await trust.adjustTrust(session.username, trust.SCORE_RULES.forumPost, '发布论坛帖子', { actor: session.username });
+  await awardGrowthAction(session.username, 'forum-post:' + post.id, 15, '发布论坛帖子');
+  if (postResource && postResource.uploader === session.username) {
+    await awardGrowthAction(session.username, 'resource-share:' + post.id, 5, '分享自己的资源');
+  }
   const userScore = (await kvGet(`forum_score:${session.username}`)) || 0;
   await kvPut(`forum_score:${session.username}`, userScore + 10);
   await notifyMentionedUsers(cleanContent, session.username, post.authorDisplay, post.title, post.id);
@@ -10589,6 +10623,7 @@ app.post('/api/forum/posts/:id/comments', upload.array('images', 2), async (req,
   const userScore = (await kvGet(`forum_score:${session.username}`)) || 0;
   await kvPut(`forum_score:${session.username}`, userScore + 2);
   await trust.adjustTrust(session.username, trust.SCORE_RULES.forumComment, '发表论坛评论', { actor: session.username });
+  await awardGrowthAction(session.username, 'forum-comment:' + comment.id, 3, '发表论坛评论');
   await notifyMentionedUsers(comment.content, session.username, comment.authorDisplay, post.title, post.id);
   const mentionedAuthors = extractMentionedUsers(comment.content, session.username);
   if (post.author && post.author !== session.username && !mentionedAuthors.includes(post.author)) {
