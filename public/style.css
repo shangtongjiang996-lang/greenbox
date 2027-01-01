@@ -1826,3 +1826,11 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
     font-size: .7rem;
   }
 }
+
+/* Both links are already available in the bottom "More" menu on narrow screens. */
+@media (max-width: 480px) {
+  .navbar-right > #gb-feedback-link,
+  .navbar-right > #settings-link {
+    display: none !important;
+  }
+}
