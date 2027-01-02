@@ -480,6 +480,18 @@ app.get('/sitemap.xml', async (req, res) => {
         '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + gbLocalePath('zh-CN', page)) + '" />\n  </url>';
     });
   });
+  const resourceKeys = await kvScan('resource:*', 500);
+  for (const key of resourceKeys) {
+    const record = await kvGet(key);
+    if (!record || !/^res_[a-zA-Z0-9]+$/.test(String(record.id || ''))) continue;
+    const resourcePath = '/resource.html?id=' + encodeURIComponent(record.id);
+    const localized = GB_LOCALES.map(locale => ({ locale, url: baseUrl + gbLocalePath(locale, '/resource.html') + '?id=' + encodeURIComponent(record.id) }));
+    localized.forEach(entry => {
+      xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>\n' +
+        localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') +
+        '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + resourcePath) + '" />\n  </url>';
+    });
+  }
   xml += '\n</urlset>';
   res.send(xml);
 });
