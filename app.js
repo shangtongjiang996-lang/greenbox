@@ -349,6 +349,7 @@ function gbLocalizeHtml(html, locale, page) {
   if (/<meta\s+property=['"]og:url['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:url['"][^>]*>/i, ogUrl); else out = out.replace(/<\/head>/i, ogUrl + '\n</head>');
   if (!out.includes('/i18n.js')) out = out.replace(/<\/head>/i, '<script src="/i18n.js" defer></script>\n</head>');
   if (locale !== 'zh-CN') out = out.replace("location.replace('/index.html#/", "location.replace('/" + locale + "/index.html#/");
+  if (locale !== 'zh-CN' && page === '/resources.html') out = out.replace(/<script data-gb-legacy-redirect>[\s\S]*?<\/script>/i, '');
   return out.replace(/<head\b[^>]*>/i, function (tag) { return tag + '\n' + bootstrap; });
 }
 app.use(async (req, res, next) => {
