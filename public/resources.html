@@ -1567,7 +1567,7 @@
           <video class="video-thumb" data-thumb-src="${playUrl}" muted playsinline preload="metadata"></video>
           <span class="video-thumb-overlay">${PLAYER_ICONS.play}<span>进入详情观看</span></span>
         </a>`;
-    }else if (kind === 'audio') {
+    } else if (kind === 'audio') {
       previewHtml = `<div class="res-preview-box"><span class="file-ext">${esc(ext)} Audio</span><audio src="${playUrl}" controls preload="metadata" style="width:90%; margin-top:5px;"></audio></div>`;
     } else if (kind === 'image') {
       previewHtml = `<img class="res-img" src="${playUrl}" alt="${title}" loading="lazy" decoding="async">`;
