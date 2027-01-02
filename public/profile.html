@@ -701,6 +701,7 @@
         loadGrowth();
         loadPrivacy();
         loadPublicWorks(data.username);
+        loadTrust();
       } catch (e) {
         console.error(e);
         document.getElementById('notLoggedIn').style.display = 'block';
@@ -1268,7 +1269,11 @@
           return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:.75rem;padding:6px 8px;border-radius:8px;background:var(--bg-alt);"><span>' + trustEsc(h.reason || '分值变动') + '</span><b style="flex:none;color:' + (delta < 0 ? '#dc2626' : '#16a34a') + ';">' + (delta > 0 ? '+' : '') + delta + ' → ' + trustEsc(h.score) + '</b></div>';
         }).join('') : '<div class="hint" style="text-align:left;">暂无信誉记录</div>';
       } catch (e) {
-        statusEl.textContent = e.message || '加载失败';
+        scoreEl.textContent = '—';
+        statusEl.textContent = e.message || '信誉分暂时无法加载，请稍后刷新';
+        recoveryEl.textContent = '';
+        rulesEl.textContent = '';
+        historyEl.innerHTML = '<div class="hint" style="text-align:left;">信誉记录暂时不可用</div>';
       }
     }
 
