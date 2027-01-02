@@ -71,7 +71,7 @@
     select.addEventListener('change', function () {
       var next = select.value;
       try { localStorage.setItem('gb_locale', next); } catch (e) {}
-      location.href = localizedPath(next);
+      location.href = localizedPath(next) + location.search + location.hash;
     });
     wrap.appendChild(select);
     right.appendChild(wrap);
