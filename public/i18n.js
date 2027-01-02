@@ -139,7 +139,12 @@
   }
   function addSwitcher(lang) {
     var right = document.querySelector('.navbar-right');
-    if (!right || document.getElementById('gb-language-select')) return;
+    if (document.getElementById('gb-language-select')) return;
+    if (!right) {
+      right = document.createElement('div');
+      right.className = 'gb-language-float';
+      document.body.appendChild(right);
+    }
     var wrap = document.createElement('label');
     wrap.className = 'gb-language-wrap';
     var select = document.createElement('select');
@@ -147,7 +152,7 @@
     select.setAttribute('aria-label', 'Language');
     select.title = 'Language';
     var style = document.createElement('style');
-    style.textContent = '.gb-language-wrap{display:inline-flex;align-items:center;margin-inline:4px}.gb-language-wrap select{max-width:145px;min-height:34px;padding:5px 24px 5px 9px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--card-bg,#fff);color:var(--text,#111827);font:inherit;font-size:12px;cursor:pointer}.gb-language-wrap select:focus-visible{outline:2px solid var(--primary,#16a34a);outline-offset:2px}@media(max-width:520px){.gb-language-wrap select{max-width:112px;font-size:11px;padding-inline:5px}}';
+    style.textContent = '.gb-language-wrap{display:inline-flex;align-items:center;margin-inline:4px}.gb-language-float{position:fixed;top:12px;right:12px;z-index:10000}.gb-language-float select{box-shadow:0 3px 14px rgba(0,0,0,.12)}html[dir=rtl] .gb-language-float{right:auto;left:12px}.gb-language-wrap select{max-width:145px;min-height:34px;padding:5px 24px 5px 9px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--card-bg,#fff);color:var(--text,#111827);font:inherit;font-size:12px;cursor:pointer}.gb-language-wrap select:focus-visible{outline:2px solid var(--primary,#16a34a);outline-offset:2px}@media(max-width:520px){.gb-language-wrap select{max-width:112px;font-size:11px;padding-inline:5px}}';
     document.head.appendChild(style);
     LANGS.forEach(function (entry) {
       var option = document.createElement('option');
