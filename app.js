@@ -3744,7 +3744,7 @@ async function runOfflineDownloadTask(task) {
     const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
     const record = {
       id: resourceId, objectKey, playUrl,
-      title: cleanTitle(task.title || nameFromUrl.replace(/\\.[^.]+$/, '')),
+      title: cleanTitle(task.title || nameFromUrl.replace(/\.[^.]+$/, '')),
       category: task.category, fileSize: size, uploader: task.username, type: 'file',
       storageId: storage.id, storageName: storage.name, createdAt: Date.now(),
     };
