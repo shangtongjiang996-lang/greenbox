@@ -106,7 +106,10 @@
   function currentLocale() {
     var m = location.pathname.match(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?:\/|$)/i);
     if (m) return m[1].toLowerCase() === 'pt-br' ? 'pt-BR' : m[1].toLowerCase();
-    try { return localStorage.getItem('gb_locale') || 'zh-CN'; } catch (e) { return 'zh-CN'; }
+    try {
+      var saved = localStorage.getItem('gb_locale') || 'zh-CN';
+      return LANGS.some(function (entry) { return entry[0] === saved; }) ? saved : 'zh-CN';
+    } catch (e) { return 'zh-CN'; }
   }
   function basePath() {
     return location.pathname.replace(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\/|$)/i, '') || '/';
