@@ -280,9 +280,40 @@ function gbLocalePath(locale, page) {
   const normalized = page === '/index.html' ? '/' : (page || '/');
   return locale === 'zh-CN' ? normalized : '/' + locale + (normalized.charAt(0) === '/' ? normalized : '/' + normalized);
 }
+const GB_PAGE_TITLES = {
+  '/tools.html': ['在线工具', 'Online Tools', 'Herramientas', 'Outils', 'Werkzeuge', 'オンラインツール', '온라인 도구', 'Ferramentas online', 'الأدوات'],
+  '/changelog.html': ['更新日志', 'Changelog', 'Registro de cambios', 'Journal des mises à jour', 'Änderungsprotokoll', '更新履歴', '변경 로그', 'Registro de alterações', 'سجل التغييرات'],
+  '/forum.html': ['社区论坛', 'Community Forum', 'Foro comunitario', 'Forum communautaire', 'Community-Forum', 'コミュニティフォーラム', '커뮤니티 포럼', 'Fórum da comunidade', 'منتدى المجتمع'],
+  '/gomoku-online.html': ['在线五子棋', 'Online Gomoku', 'Gomoku en línea', 'Gomoku en ligne', 'Online-Gomoku', 'オンライン五目並べ', '온라인 오목', 'Gomoku online', 'غوموكو عبر الإنترنت'],
+  '/gomoku-ai.html': ['五子棋 AI 对局', 'Gomoku vs AI', 'Gomoku contra IA', 'Gomoku contre IA', 'Gomoku gegen KI', 'AI五目並べ', 'AI 오목', 'Gomoku vs IA', 'غوموكو ضد الذكاء الاصطناعي'],
+  '/gomoku-rankings.html': ['五子棋排行榜', 'Gomoku Rankings', 'Clasificación de Gomoku', 'Classement Gomoku', 'Gomoku-Rangliste', '五目並べランキング', '오목 랭킹', 'Ranking de Gomoku', 'تصنيف غوموكو'],
+  '/gomoku-replay.html': ['棋谱回放', 'Game Replay', 'Repetición de partidas', 'Relecture de partie', 'Spielwiederholung', '棋譜再生', '대국 리플레이', 'Replay de partidas', 'إعادة المباريات'],
+  '/function-plotter.html': ['函数图像工具', 'Function Plotter', 'Graficador de funciones', 'Traceur de fonctions', 'Funktionsplotter', '関数グラフ', '함수 그래프', 'Gráfico de funções', 'راسم الدوال'],
+  '/other.html': ['关于与帮助', 'About & Help', 'Acerca de y ayuda', 'À propos et aide', 'Über uns & Hilfe', '概要とヘルプ', '소개 및 도움말', 'Sobre e ajuda', 'حول ومساعدة'],
+  '/feedback.html': ['意见反馈', 'Feedback', 'Comentarios', 'Commentaires', 'Feedback', 'フィードバック', '피드백', 'Feedback', 'الملاحظات'],
+  '/submit-tool.html': ['提交工具', 'Submit a Tool', 'Enviar herramienta', 'Soumettre un outil', 'Tool einreichen', 'ツールを投稿', '도구 제출', 'Enviar ferramenta', 'إرسال أداة'],
+  '/status.html': ['运行状态', 'Service Status', 'Estado del servicio', 'État du service', 'Dienststatus', 'サービス状況', '서비스 상태', 'Status do serviço', 'حالة الخدمة'],
+  '/login.html': ['登录', 'Sign in', 'Iniciar sesión', 'Connexion', 'Anmelden', 'ログイン', '로그인', 'Entrar', 'تسجيل الدخول'],
+  '/register.html': ['注册账号', 'Create an Account', 'Crear cuenta', 'Créer un compte', 'Konto erstellen', 'アカウント登録', '계정 만들기', 'Criar conta', 'إنشاء حساب']
+};
+const GB_LOCALE_DESCRIPTIONS = {
+  'zh-CN': '在 GreenBox 探索免费在线工具、游戏和社区功能。',
+  en: 'Explore free online tools, games and community features on GreenBox.',
+  es: 'Explora herramientas gratuitas, juegos y funciones comunitarias en GreenBox.',
+  fr: 'Découvrez des outils gratuits, des jeux et des fonctions communautaires sur GreenBox.',
+  de: 'Entdecke kostenlose Tools, Spiele und Community-Funktionen auf GreenBox.',
+  ja: 'GreenBoxの無料オンラインツール、ゲーム、コミュニティ機能をご利用ください。',
+  ko: 'GreenBox에서 무료 온라인 도구, 게임 및 커뮤니티 기능을 이용하세요.',
+  'pt-BR': 'Explore ferramentas online gratuitas, jogos e recursos da comunidade no GreenBox.',
+  ar: 'اكتشف الأدوات المجانية والألعاب وميزات المجتمع على GreenBox.'
+};
 function gbSeoFor(page, locale) {
-  const entries = GB_SEO[page] || GB_SEO['/'];
-  return entries[locale] || entries.en || entries['zh-CN'];
+  const entries = GB_SEO[page];
+  if (entries) return entries[locale] || entries.en || entries['zh-CN'];
+  const index = GB_LOCALES.indexOf(locale);
+  const labels = GB_PAGE_TITLES[page];
+  const label = labels ? labels[Math.max(0, index)] : 'GreenBox';
+  return [label + ' | GreenBox', GB_LOCALE_DESCRIPTIONS[locale] || GB_LOCALE_DESCRIPTIONS.en];
 }
 function gbLocalizeHtml(html, locale, page) {
   const seo = gbSeoFor(page, locale);
@@ -291,7 +322,7 @@ function gbLocalizeHtml(html, locale, page) {
     '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
   const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) +
     ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);' +
-    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):"";' +
+    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):"";if(m&&!saved){try{localStorage.setItem("gb_locale",active);}catch(e){}}' +
     'function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-cn")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}' +
     'if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=saved||pick(langs[0]);' +
     'if(active!=="zh-CN"){location.replace("/"+active+(p==="/"?"/":p)+location.search+location.hash);return;}}' +
@@ -310,9 +341,12 @@ function gbLocalizeHtml(html, locale, page) {
   else out = out.replace(/<\/head>/i, canon + '\n</head>');
   out = out.replace(/<link\s+rel=['"]alternate['"][^>]*>\s*/gi, '');
   out = out.replace(/<\/head>/i, alternates + '\n</head>');
-  out = out.replace(/<meta\s+property=['"]og:title['"][^>]*>/i, '<meta property="og:title" content="' + gbEscapeHtml(seo[0]) + '">');
-  out = out.replace(/<meta\s+property=['"]og:description['"][^>]*>/i, '<meta property="og:description" content="' + gbEscapeHtml(seo[1]) + '">');
-  out = out.replace(/<meta\s+property=['"]og:url['"][^>]*>/i, '<meta property="og:url" content="' + canonical + '">');
+  const ogTitle = '<meta property="og:title" content="' + gbEscapeHtml(seo[0]) + '">';
+  const ogDescription = '<meta property="og:description" content="' + gbEscapeHtml(seo[1]) + '">';
+  const ogUrl = '<meta property="og:url" content="' + canonical + '">';
+  if (/<meta\s+property=['"]og:title['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:title['"][^>]*>/i, ogTitle); else out = out.replace(/<\/head>/i, ogTitle + '\n</head>');
+  if (/<meta\s+property=['"]og:description['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:description['"][^>]*>/i, ogDescription); else out = out.replace(/<\/head>/i, ogDescription + '\n</head>');
+  if (/<meta\s+property=['"]og:url['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:url['"][^>]*>/i, ogUrl); else out = out.replace(/<\/head>/i, ogUrl + '\n</head>');
   if (!out.includes('/i18n.js')) out = out.replace(/<\/head>/i, '<script src="/i18n.js" defer></script>\n</head>');
   if (locale !== 'zh-CN') out = out.replace("location.replace('/index.html#/", "location.replace('/" + locale + "/index.html#/");
   return out.replace(/<head\b[^>]*>/i, function (tag) { return tag + '\n' + bootstrap; });
