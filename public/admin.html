@@ -625,6 +625,7 @@
       <button class="tab-btn active" data-tab="tools">工具管理</button>
       <button class="tab-btn" data-tab="changelog">更新日志</button>
       <button class="tab-btn" data-tab="users">用户管理</button>
+      <button class="tab-btn" data-tab="analytics">数据报表</button>
       <button class="tab-btn" data-tab="files">文件管理</button>
       <button class="tab-btn" data-tab="storage">存储</button>
       <button class="tab-btn" data-tab="rooms">房间管理</button>
@@ -785,6 +786,37 @@
         <div id="users-list"><p style="color:#94a3b8;">加载中...</p></div>
         <button class="btn btn-primary" onclick="loadUsers()">刷新列表</button>
       </div>
+    </div>
+
+
+    <!-- 运营数据报表 -->
+    <div id="tab-analytics" class="tab-content">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.8rem;flex-wrap:wrap;">
+          <div><h2 style="margin-bottom:0.35rem;">运营数据报表</h2><p style="color:#64748b;font-size:0.86rem;">统计真实用户注册、资源上传与存储数据；不会用模拟数字填充。</p></div>
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+            <select id="operations-report-days" onchange="loadOperationsReport()" style="padding:0.55rem;border:1px solid #cbd5e1;border-radius:8px;background:#fff;">
+              <option value="7">最近 7 天</option><option value="30" selected>最近 30 天</option><option value="90">最近 90 天</option>
+            </select>
+            <button class="btn btn-outline" type="button" onclick="loadOperationsReport()">刷新</button>
+            <button class="btn btn-primary" type="button" onclick="exportOperationsReportCsv()">导出 CSV</button>
+          </div>
+        </div>
+        <div id="operations-report-updated" style="font-size:0.78rem;color:#94a3b8;margin-top:0.65rem;">等待加载...</div>
+        <div id="operations-report-error" role="status" style="color:#dc2626;margin-top:0.7rem;"></div>
+        <div id="operations-report-metrics" class="stats" style="margin-top:1rem;">
+          <div class="stat-item"><div class="number">—</div><div class="label">用户总数</div></div>
+          <div class="stat-item"><div class="number">—</div><div class="label">新增用户</div></div>
+          <div class="stat-item"><div class="number">—</div><div class="label">资源总数</div></div>
+          <div class="stat-item"><div class="number">—</div><div class="label">新增资源</div></div>
+          <div class="stat-item"><div class="number">—</div><div class="label">资源存储量</div></div>
+          <div class="stat-item"><div class="number">—</div><div class="label">管理员 / 普通用户</div></div>
+        </div>
+      </div>
+      <div class="card"><h2>每日增长趋势</h2><div id="operations-report-chart" style="display:grid;gap:0.65rem;"><p style="color:#94a3b8;">加载中...</p></div></div>
+      <div class="card"><h2>资源分类分布</h2><div id="operations-report-categories"><p style="color:#94a3b8;">加载中...</p></div></div>
+      <div class="card"><h2>上传贡献榜</h2><div id="operations-report-uploaders"><p style="color:#94a3b8;">加载中...</p></div></div>
+      <div class="card"><h2>统计口径说明</h2><p style="color:#64748b;font-size:0.86rem;line-height:1.8;">下载次数尚未有统一的服务端事件记录，社区活跃与互动数据也尚未接入统一统计，因此暂不显示这些指标，避免误导。当前存储量按资源记录中的文件大小汇总，不等同于对象存储供应商账单用量。</p></div>
     </div>
 
     <!-- 文件管理 -->
@@ -1551,6 +1583,7 @@ function setupTabs() {
       const tabId = this.dataset.tab;
       document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
       document.getElementById(`tab-${tabId}`).classList.add('active');
+      if (tabId === 'analytics') { loadOperationsReport(); }
       if (tabId === 'rooms') { loadAdminRooms(); updateRoomCount(); }
       if (tabId === 'files') { loadFiles(); loadTrash(); }
       if (tabId === 'chat') { loadChatLimits(); loadChatConfig(); }
@@ -1735,6 +1768,79 @@ async function loadDashboardStats() {
     set('openapi-count', data.activeApiKeys || 0);
     set('pending-count', (data.pendingSubmissions || 0) + (data.pendingReports || 0) + (data.pendingFeedback || 0));
   } catch (e) {}
+}
+
+
+let latestOperationsReport = null;
+
+function formatOperationsBytes(bytes) {
+  const value = Math.max(0, Number(bytes) || 0);
+  if (value < 1024) return value.toLocaleString() + ' B';
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+  let size = value / 1024, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return size.toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + units[unit];
+}
+
+async function loadOperationsReport() {
+  const daysEl = document.getElementById('operations-report-days');
+  const errorEl = document.getElementById('operations-report-error');
+  if (!daysEl || !errorEl) return;
+  errorEl.textContent = '';
+  try {
+    const days = [7, 30, 90].includes(Number(daysEl.value)) ? Number(daysEl.value) : 30;
+    const res = await fetch('/api/admin/dashboard/reports?days=' + days, { headers: { 'Authorization': 'Bearer ' + token }, cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '报表加载失败');
+    latestOperationsReport = data;
+    const t = data.totals || {};
+    const metrics = [
+      ['用户总数', Number(t.users) || 0], ['新增用户', Number(t.newUsers) || 0],
+      ['资源总数', Number(t.resources) || 0], ['新增资源', Number(t.newResources) || 0],
+      ['资源存储量', formatOperationsBytes(t.totalStorageBytes)],
+      ['管理员 / 普通用户', (Number(t.admins) || 0) + ' / ' + (Number(t.regularUsers) || 0)],
+    ];
+    document.getElementById('operations-report-metrics').innerHTML = metrics.map(([label, value]) =>
+      '<div class="stat-item"><div class="number" style="font-size:1.55rem;">' + value + '</div><div class="label">' + label + '</div></div>'
+    ).join('');
+    document.getElementById('operations-report-updated').textContent = '统计范围：最近 ' + days + ' 天 · 更新于 ' + new Date(data.generatedAt).toLocaleString();
+    const chartRows = (Array.isArray(data.daily) ? data.daily : []).slice(-30);
+    const maxValue = Math.max(1, ...chartRows.map(x => Math.max(Number(x.users) || 0, Number(x.resources) || 0)));
+    document.getElementById('operations-report-chart').innerHTML = chartRows.length ? chartRows.map(x => {
+      const usersWidth = Math.max(0, (Number(x.users) || 0) / maxValue * 100);
+      const resourcesWidth = Math.max(0, (Number(x.resources) || 0) / maxValue * 100);
+      return '<div style="display:grid;grid-template-columns:90px minmax(0,1fr) 82px;gap:0.6rem;align-items:center;font-size:0.8rem;">' +
+        '<span style="color:#64748b;">' + x.date + '</span><div style="display:grid;gap:4px;">' +
+        '<div style="height:7px;background:#e2e8f0;border-radius:8px;overflow:hidden;"><div style="height:100%;width:' + usersWidth + '%;background:#2563eb;border-radius:8px;"></div></div>' +
+        '<div style="height:7px;background:#e2e8f0;border-radius:8px;overflow:hidden;"><div style="height:100%;width:' + resourcesWidth + '%;background:#16a34a;border-radius:8px;"></div></div>' +
+        '</div><span style="text-align:right;color:#64748b;">' + (Number(x.users) || 0) + ' / ' + (Number(x.resources) || 0) + '</span></div>';
+    }).join('') + '<div style="font-size:0.76rem;color:#64748b;">蓝色：新增用户 · 绿色：新增资源 · 右侧数字：用户 / 资源</div>' : '<p style="color:#94a3b8;">暂无趋势数据</p>';
+    const categories = Array.isArray(data.categories) ? data.categories : [];
+    document.getElementById('operations-report-categories').innerHTML = categories.length
+      ? '<div style="display:flex;flex-wrap:wrap;gap:0.55rem;">' + categories.map(x =>
+          '<span style="padding:0.45rem 0.7rem;background:#f1f5f9;border-radius:999px;font-size:0.84rem;">' +
+          String(x.category || '其他').replace(/[&<>"]/g, '') + ' · ' + (Number(x.count) || 0) + '</span>'
+        ).join('') + '</div>' : '<p style="color:#94a3b8;">暂无资源分类数据</p>';
+    const uploaders = Array.isArray(data.topUploaders) ? data.topUploaders : [];
+    document.getElementById('operations-report-uploaders').innerHTML = uploaders.length
+      ? uploaders.map((x, i) => '<div style="display:flex;justify-content:space-between;gap:1rem;padding:0.55rem 0;border-bottom:1px solid #f1f5f9;">' +
+          '<span>' + (i + 1) + '. ' + String(x.username || '').replace(/[&<>"]/g, '') + '</span><b>' + (Number(x.count) || 0) + '</b></div>'
+        ).join('') : '<p style="color:#94a3b8;">暂无上传记录</p>';
+  } catch (e) { errorEl.textContent = e.message || '报表加载失败'; }
+}
+
+function exportOperationsReportCsv() {
+  if (!latestOperationsReport) { showToast('请先加载报表', 'warning'); return; }
+  const data = latestOperationsReport;
+  const rows = [['date', 'new_users', 'new_resources', 'new_resource_bytes']];
+  (data.daily || []).forEach(x => rows.push([x.date, x.users, x.resources, x.storageBytes]));
+  const csv = '\uFEFF' + rows.map(row => row.map(value => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'greenbox-operations-' + (data.rangeDays || 30) + 'd.csv';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function renderTools() {
@@ -3219,7 +3325,7 @@ async function applyAdminTabPermissions() {
     const data = await res.json();
     if (data.super || (data.permissions || []).includes('*')) return;
     const map = {
-      tools: 'tools', review: 'review', changelog: 'changelog', users: 'users',
+      tools: 'tools', review: 'review', changelog: 'changelog', users: 'users', analytics: 'analytics',
       files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings', proxy: 'settings', appeals: 'moderation',
       notify: 'notify', feedback: 'feedback', moderation: 'moderation',
       backup: 'backup', security: 'security', settings: 'settings', admins: 'security'
