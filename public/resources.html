@@ -793,8 +793,10 @@
         }
       } catch (e) {}
     }
+    let remoteStatusAvailable = false;
     try {
       const remote = await api(`/api/resource/multipart/status?key=${encodeURIComponent(uploadState.key)}&uploadId=${encodeURIComponent(uploadState.uploadId)}&storageId=${encodeURIComponent(uploadState.storageId || 'default')}`);
+      remoteStatusAvailable = true;
       uploadState.uploaded = Array.from(new Set(remote.parts || [])).sort(function (a, b) { return a - b; });
       saveUploadState();
       const uploadedBytes = Number(remote.uploadedBytes) || bytesOfParts(uploadState.uploaded, uploadState.partSize || MP_PART_SIZE, uploadState.size);
@@ -806,8 +808,9 @@
     } catch (e) {
       setUploadStatus('暂时无法核对服务器进度：' + e.message + '。原上传记录仍保留，可稍后重试。');
     }
-    if (restored) setUploadStatus('已找回本机文件和服务器进度，点击“继续上传”即可接着传');
-    else setUploadStatus('上传记录已保留，请重新选择同一个文件后继续；已上传部分不会重复传输');
+    if (restored && remoteStatusAvailable) setUploadStatus('已找回原文件和服务器进度，点击“继续上传”即可接着传');
+    else if (restored) setUploadStatus('原文件已恢复，但暂时无法核对服务器进度；点击继续时会重新查询');
+    else if (remoteStatusAvailable) setUploadStatus('上传记录已保留，请重新选择同一个原文件后继续；已上传部分不会重复传输');
   }
   async function abortState() {
     if (!uploadState) return;
@@ -1015,11 +1018,6 @@
       if (file.name !== uploadState.name || file.size !== uploadState.size ||
           (uploadState.lastModified && Number(file.lastModified) !== Number(uploadState.lastModified))) {
         alert('请选择与上次相同的原文件（文件名、大小和修改时间需要一致）');
-        inputEl.value = '';
-        return;
-      }
-      if (uploadState.lastModified && Number(file.lastModified) !== Number(uploadState.lastModified)) {
-        alert('请选择之前上传的原文件，文件内容或修改时间不一致');
         inputEl.value = '';
         return;
       }
