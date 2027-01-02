@@ -273,36 +273,57 @@ const GB_SEO = {
     ar: ['مكتبة الموارد - تصفح وتنزيل | GreenBox', 'اكتشف الملفات ومقاطع الفيديو والموسيقى والبرامج التي يشاركها المجتمع.']
   }
 };
-function gbEscapeHtml(value) { return String(value).replace(/&/g, '&amp;').replace(/\"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-function gbLocalePath(locale, page) { const normalized = page === '/index.html' ? '/' : (page || '/'); return locale === 'zh-CN' ? normalized : '/' + locale + (normalized.charAt(0) === '/' ? normalized : '/' + normalized); }
-function gbSeoFor(page, locale, html) { const entries = GB_SEO[page] || GB_SEO['/']; if (entries[locale]) return entries[locale]; return entries.en || entries['zh-CN']; }
+function gbEscapeHtml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function gbLocalePath(locale, page) {
+  const normalized = page === '/index.html' ? '/' : (page || '/');
+  return locale === 'zh-CN' ? normalized : '/' + locale + (normalized.charAt(0) === '/' ? normalized : '/' + normalized);
+}
+function gbSeoFor(page, locale) {
+  const entries = GB_SEO[page] || GB_SEO['/'];
+  return entries[locale] || entries.en || entries['zh-CN'];
+}
 function gbLocalizeHtml(html, locale, page) {
-  const seo = gbSeoFor(page, locale, html);
+  const seo = gbSeoFor(page, locale);
   const canonical = 'https://greenboxhweb.com' + gbLocalePath(locale, page);
-  const alternates = GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, page) + '">').join('\n') + '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
-  const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) + ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):(saved||"");function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-cn")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=pick(langs[0]);if(active!=="zh-CN"){location.replace("/"+active+(p==="/"?"/":p)+location.search+location.hash);return;}}window.GB_LOCALE=active;document.documentElement.lang=active;document.documentElement.dir=active==="ar"?"rtl":"ltr";}catch(e){window.GB_LOCALE="zh-CN";}})();</script>';
-  let out = html.replace(/<html\\b([^>]*)>/i, function (_, attrs) { attrs = attrs.replace(/\\s+lang=(['\"]).*?\\1/i, '').replace(/\\s+dir=(['\"]).*?\\1/i, ''); return '<html' + attrs + ' lang="' + locale + '" dir="' + (locale === 'ar' ? 'rtl' : 'ltr') + '>'; });
-  out = out.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>/i, '<title>' + gbEscapeHtml(seo[0]) + '</title>');
+  const alternates = GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, page) + '">').join('\n') +
+    '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
+  const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) +
+    ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);' +
+    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):(saved||"");' +
+    'function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-cn")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}' +
+    'if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=pick(langs[0]);' +
+    'if(active!=="zh-CN"){location.replace("/"+active+(p==="/"?"/":p)+location.search+location.hash);return;}}' +
+    'window.GB_LOCALE=active;document.documentElement.lang=active;document.documentElement.dir=active==="ar"?"rtl":"ltr";' +
+    '}catch(e){window.GB_LOCALE="zh-CN";}})();</script>';
+  let out = html.replace(/<html\b([^>]*)>/i, function (_, attrs) {
+    attrs = attrs.replace(/\s+lang=(['"]).*?\1/i, '').replace(/\s+dir=(['"]).*?\1/i, '');
+    return '<html' + attrs + ' lang="' + locale + '" dir="' + (locale === 'ar' ? 'rtl' : 'ltr') + '>';
+  });
+  out = out.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, '<title>' + gbEscapeHtml(seo[0]) + '</title>');
   const desc = '<meta name="description" content="' + gbEscapeHtml(seo[1]) + '">';
-  if (/<meta\\s+name=['\"]description['\"][^>]*>/i.test(out)) out = out.replace(/<meta\\s+name=['\"]description['\"][^>]*>/i, desc); else out = out.replace(/<\\/head>/i, desc + '\\n</head>');
+  if (/<meta\s+name=['"]description['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+name=['"]description['"][^>]*>/i, desc);
+  else out = out.replace(/<\/head>/i, desc + '\n</head>');
   const canon = '<link rel="canonical" href="' + canonical + '">';
-  if (/<link\\s+rel=['\"]canonical['\"][^>]*>/i.test(out)) out = out.replace(/<link\\s+rel=['\"]canonical['\"][^>]*>/i, canon); else out = out.replace(/<\\/head>/i, canon + '\\n</head>');
-  out = out.replace(/<link\\s+rel=['\"]alternate['\"][^>]*>\\s*/gi, '');
-  out = out.replace(/<\\/head>/i, alternates + '\\n</head>');
-  out = out.replace(/<meta\\s+property=['\"]og:title['\"][^>]*>/i, '<meta property="og:title" content="' + gbEscapeHtml(seo[0]) + '">');
-  out = out.replace(/<meta\\s+property=['\"]og:description['\"][^>]*>/i, '<meta property="og:description" content="' + gbEscapeHtml(seo[1]) + '">');
-  out = out.replace(/<meta\\s+property=['\"]og:url['\"][^>]*>/i, '<meta property="og:url" content="' + canonical + '">');
-  if (!out.includes('/i18n.js')) out = out.replace(/<\\/head>/i, '<script src="/i18n.js" defer></script>\\n</head>');
+  if (/<link\s+rel=['"]canonical['"][^>]*>/i.test(out)) out = out.replace(/<link\s+rel=['"]canonical['"][^>]*>/i, canon);
+  else out = out.replace(/<\/head>/i, canon + '\n</head>');
+  out = out.replace(/<link\s+rel=['"]alternate['"][^>]*>\s*/gi, '');
+  out = out.replace(/<\/head>/i, alternates + '\n</head>');
+  out = out.replace(/<meta\s+property=['"]og:title['"][^>]*>/i, '<meta property="og:title" content="' + gbEscapeHtml(seo[0]) + '">');
+  out = out.replace(/<meta\s+property=['"]og:description['"][^>]*>/i, '<meta property="og:description" content="' + gbEscapeHtml(seo[1]) + '">');
+  out = out.replace(/<meta\s+property=['"]og:url['"][^>]*>/i, '<meta property="og:url" content="' + canonical + '">');
+  if (!out.includes('/i18n.js')) out = out.replace(/<\/head>/i, '<script src="/i18n.js" defer></script>\n</head>');
   if (locale !== 'zh-CN') out = out.replace("location.replace('/index.html#/", "location.replace('/" + locale + "/index.html#/");
-  return out.replace(/<head\\b[^>]*>/i, function (tag) { return tag + '\\n' + bootstrap; });
+  return out.replace(/<head\b[^>]*>/i, function (tag) { return tag + '\n' + bootstrap; });
 }
 app.use(async (req, res, next) => {
   if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/socket.io/') || req.path.startsWith('/tool/') || req.path.startsWith('/usertool/')) return next();
-  const match = req.path.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)(.*)$/i);
-  const locale = match ? (match[1].toLowerCase() === 'pt-br' ? 'pt-BR' : match[1]) : 'zh-CN';
+  const match = req.path.match(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\/|$)(.*)$/i);
+  const locale = match ? (match[1].toLowerCase() === 'pt-br' ? 'pt-BR' : match[1].toLowerCase()) : 'zh-CN';
   let page = match ? (match[2] || '/') : req.path;
-  if (page !== '/' && !/\\.html?$/i.test(page)) return next();
-  const relative = page === '/' || page === '/index.html' ? 'index.html' : page.replace(/^\\/+/, '');
+  if (page !== '/' && !/\.html?$/i.test(page)) return next();
+  const relative = page === '/' || page === '/index.html' ? 'index.html' : page.replace(/^\/+/, '');
   const root = path.resolve(__dirname, 'public');
   const filePath = path.resolve(root, relative);
   if (filePath !== path.join(root, 'index.html') && !filePath.startsWith(root + path.sep)) return next();
@@ -311,8 +332,12 @@ app.use(async (req, res, next) => {
     const seoPage = page === '/index.html' ? '/' : page;
     res.setHeader('Cache-Control', 'no-cache');
     res.type('html').send(gbLocalizeHtml(source, locale, seoPage));
-  } catch (error) { if (error && error.code === 'ENOENT') return next(); next(error); }
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return next();
+    next(error);
+  }
 });
+
 app.use(express.static('public', {
   maxAge: '1h',
   setHeaders(res, filePath) {
