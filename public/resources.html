@@ -423,7 +423,13 @@
   }
 
   async function init() {
-    if (!token) return;
+    const quotaDisplay = document.getElementById('quotaDisplay');
+    const quotaFill = document.getElementById('quotaFill');
+    if (!token) {
+      if (quotaDisplay) quotaDisplay.textContent = '登录后可查看个人存储配额';
+      if (quotaFill) quotaFill.style.width = '0%';
+      return;
+    }
     try {
       const user = await api('/api/verify');
       if (user.valid) {
@@ -458,7 +464,14 @@
           }, 350);
         }
       }
-    } catch (e) {}
+    } else {
+      if (quotaDisplay) quotaDisplay.textContent = '登录后可查看个人存储配额';
+      if (quotaFill) quotaFill.style.width = '0%';
+    }
+    } catch (e) {
+      if (quotaDisplay) quotaDisplay.textContent = '登录状态验证失败，请重新登录';
+      if (quotaFill) quotaFill.style.width = '0%';
+    }
   }
 
   async function loadQuota() {
