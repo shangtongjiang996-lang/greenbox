@@ -320,11 +320,12 @@ function gbSeoFor(page, locale) {
   const label = labels ? labels[Math.max(0, index)] : 'GreenBox';
   return [label + ' | GreenBox', GB_LOCALE_DESCRIPTIONS[locale] || GB_LOCALE_DESCRIPTIONS.en];
 }
-function gbLocalizeHtml(html, locale, page) {
-  const seo = gbSeoFor(page, locale);
-  const canonical = 'https://greenboxhweb.com' + gbLocalePath(locale, page);
-  const alternates = GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, page) + '">').join('\n') +
-    '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
+function gbLocalizeHtml(html, locale, page, dynamicSeo) {
+  const seo = dynamicSeo ? [dynamicSeo.title, dynamicSeo.description] : gbSeoFor(page, locale);
+  const query = dynamicSeo && dynamicSeo.query ? dynamicSeo.query : '';
+  const canonical = 'https://greenboxhweb.com' + gbLocalePath(locale, page) + query;
+  const alternates = GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, page) + query + '">').join('\n') +
+    '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + query + '">';
   const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) +
     ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);' +
     'var saved=localStorage.getItem("gb_locale");if(L.indexOf(saved)<0)saved="";var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1].toLowerCase()):"";if(m){try{localStorage.setItem("gb_locale",active);}catch(e){}}' +
@@ -358,10 +359,16 @@ function gbLocalizeHtml(html, locale, page) {
   return out.replace(/<head\b[^>]*>/i, function (tag) { return tag + '\n' + bootstrap; });
 }
 app.use(async (req, res, next) => {
-  if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/socket.io/') || req.path.startsWith('/tool/') || req.path.startsWith('/usertool/')) return next();
+  if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) return next();
   const match = req.path.match(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\/|$)(.*)$/i);
   const locale = match ? (match[1].toLowerCase() === 'pt-br' ? 'pt-BR' : match[1].toLowerCase()) : 'zh-CN';
   let page = match ? (match[2] || '/') : req.path;
+  if (/^\/(?:tool|usertool)\/[a-zA-Z0-9_-]+\/?$/.test(page)) {
+    req.gbLocale = locale;
+    if (match) req.url = req.url.slice(match[0].length) || '/';
+    return next();
+  }
+  if (page.startsWith('/usertool-raw/')) return next();
   if (page !== '/' && !/\.html?$/i.test(page)) return next();
   const relative = page === '/' || page === '/index.html' ? 'index.html' : page.replace(/^\/+/, '');
   const root = path.resolve(__dirname, 'public');
@@ -370,8 +377,21 @@ app.use(async (req, res, next) => {
   try {
     const source = await fs.promises.readFile(filePath, 'utf8');
     const seoPage = page === '/index.html' ? '/' : page;
+    let dynamicSeo = null;
+    if (seoPage === '/resource.html') {
+      const resourceId = String(req.query.id || '');
+      if (/^res_[a-zA-Z0-9]+$/.test(resourceId)) {
+        const record = await kvGet('resource:' + resourceId);
+        if (record) {
+          const title = String(record.title || 'GreenBox Resource').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+          const suppliedDescription = String(record.description || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 240);
+          const descriptions = { 'zh-CN': '社区分享的资源。', en: 'A resource shared with the GreenBox community.', es: 'Un recurso compartido con la comunidad de GreenBox.', fr: 'Une ressource partagée avec la communauté GreenBox.', de: 'Eine Ressource, die mit der GreenBox-Community geteilt wurde.', ja: 'GreenBoxコミュニティで共有されたリソースです。', ko: 'GreenBox 커뮤니티에서 공유한 자료입니다.', 'pt-BR': 'Um recurso compartilhado com a comunidade GreenBox.', ar: 'مورد تمت مشاركته مع مجتمع GreenBox.' };
+          dynamicSeo = { title: title + ' | GreenBox', description: suppliedDescription || descriptions[locale] || descriptions.en, query: '?id=' + encodeURIComponent(resourceId) };
+        }
+      }
+    }
     res.setHeader('Cache-Control', 'no-cache');
-    res.type('html').send(gbLocalizeHtml(source, locale, seoPage));
+    res.type('html').send(gbLocalizeHtml(source, locale, seoPage, dynamicSeo));
   } catch (error) {
     if (error && error.code === 'ENOENT') return next();
     next(error);
@@ -452,7 +472,26 @@ app.get('/sitemap.xml', async (req, res) => {
       xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>' + (page === '/' ? 'daily' : 'weekly') + '</changefreq>\n    <priority>' + (page === '/' ? '1.0' : '0.8') + '</priority>\n' + localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') + '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + page) + '" />\n  </url>';
     });
   });
-  toolPages.forEach(page => { xml += '\n  <url><loc>' + escXml(baseUrl + page) + '</loc><lastmod>' + today + '</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>'; });
+  toolPages.forEach(page => {
+    const localized = GB_LOCALES.map(locale => ({ locale, url: baseUrl + gbLocalePath(locale, page) }));
+    localized.forEach(entry => {
+      xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n' +
+        localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') +
+        '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + gbLocalePath('zh-CN', page)) + '" />\n  </url>';
+    });
+  });
+  const resourceKeys = await kvScan('resource:*', 500);
+  for (const key of resourceKeys) {
+    const record = await kvGet(key);
+    if (!record || !/^res_[a-zA-Z0-9]+$/.test(String(record.id || ''))) continue;
+    const resourcePath = '/resource.html?id=' + encodeURIComponent(record.id);
+    const localized = GB_LOCALES.map(locale => ({ locale, url: baseUrl + gbLocalePath(locale, '/resource.html') + '?id=' + encodeURIComponent(record.id) }));
+    localized.forEach(entry => {
+      xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>\n' +
+        localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') +
+        '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + resourcePath) + '" />\n  </url>';
+    });
+  }
   xml += '\n</urlset>';
   res.send(xml);
 });
@@ -3273,7 +3312,7 @@ function escapeSeo(value) {
   }[c]));
 }
 
-async function getToolShareMeta(id, path) {
+async function getToolShareMeta(id, path, locale) {
   const data = (await kvGet('site_data')) || { tools: [] };
   const tools = Array.isArray(data.tools) ? data.tools : [];
   let entry = tools.find(t => t && (t.url === path || t.url === `/usertool/${id}` || t.url === `/tool/${id}`));
@@ -3291,7 +3330,9 @@ async function getToolShareMeta(id, path) {
     name: String(name).slice(0, 60),
     description: String(description).slice(0, 180),
     image,
-    url: 'https://greenboxhweb.com' + path,
+    path,
+    locale: locale || 'zh-CN',
+    url: 'https://greenboxhweb.com' + gbLocalePath(locale || 'zh-CN', path),
   };
 }
 
@@ -3314,6 +3355,8 @@ function buildToolMetaTags(meta) {
   <meta name="twitter:description" content="${desc}">
   <meta name="twitter:image" content="${image}">
   <link rel="canonical" href="${url}">
+  ${GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, meta.path || '/') + '">').join('\n')}
+  <link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com${gbLocalePath('zh-CN', meta.path || '/')}">
   <script type="application/ld+json">${JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
@@ -3345,7 +3388,7 @@ app.get('/usertool/:id', async (req, res) => {
   let html = await kvGet(`tool_content:${id}`);
   if (!html) html = await kvGet(`tool_sub_content:${id}`);
   if (!html) return res.status(404).send('工具不存在');
-  const shareMeta = await getToolShareMeta(id, `/usertool/${id}`);
+  const shareMeta = await getToolShareMeta(id, `/usertool/${id}`, req.gbLocale || 'zh-CN');
   const bridge = `<script>
 (function () {
   'use strict';
@@ -3667,10 +3710,10 @@ app.post('/api/changelog/quick-upload', async (req, res) => {
 app.get('/tool/:id', async (req, res) => {
   const id = String(req.params.id || '');
   // 用户投稿工具必须走沙箱入口，不能通过 /tool 直接以同源页面运行
-  if (id.startsWith('ts_')) return res.redirect(`/usertool/${encodeURIComponent(id)}`);
+  if (id.startsWith('ts_')) return res.redirect(gbLocalePath(req.gbLocale || 'zh-CN', `/usertool/${encodeURIComponent(id)}`));
   let html = await kvGet(`tool_content:${id}`);
   if (!html) return res.status(404).send('工具不存在');
-  const shareMeta = await getToolShareMeta(id, `/tool/${id}`);
+  const shareMeta = await getToolShareMeta(id, `/tool/${id}`, req.gbLocale || 'zh-CN');
   html = injectToolMeta(html, shareMeta);
   if (!html.includes('/presence.js')) {
     const tag = '<script src="/presence.js"></script>';
