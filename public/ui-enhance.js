@@ -1236,18 +1236,13 @@
       var available = container.clientWidth - pad;
       var required = elementWidth(logo) + linksWidth() + elementWidth(right) + gap * 2;
       var single = required <= available + 0.5;
-      var wasSingle = navbar.classList.contains('gb-nav-single');
-      var wasWrapped = navbar.classList.contains('gb-nav-wrapped');
       navbar.classList.toggle('gb-nav-single', single);
       navbar.classList.toggle('gb-nav-wrapped', !single);
       if (single && container.scrollWidth > container.clientWidth + 1) {
-        single = false;
         navbar.classList.remove('gb-nav-single');
         navbar.classList.add('gb-nav-wrapped');
       }
-      if (wasSingle !== single || wasWrapped !== !single) {
-        window.dispatchEvent(new Event('resize'));
-      }
+      if (typeof window.gbRefreshNavIndicator === 'function') window.gbRefreshNavIndicator();
     }
     function schedule() {
       if (scheduled) return;
