@@ -17,7 +17,7 @@
   };
   function currentLocale() {
     var m = location.pathname.match(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?:\/|$)/i);
-    if (m) return m[1].toLowerCase() === 'pt-br' ? 'pt-BR' : m[1];
+    if (m) return m[1].toLowerCase() === 'pt-br' ? 'pt-BR' : m[1].toLowerCase();
     return localStorage.getItem('gb_locale') || 'zh-CN';
   }
   function basePath() {
