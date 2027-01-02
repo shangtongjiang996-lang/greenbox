@@ -3689,27 +3689,20 @@ app.put('/api/admin/storage-default', async (req, res) => {
   res.json({ success: true, id });
 });
 
-app.post('/api/resource/offline', async (req, res) => {
-  const session = await getSession(getBearerToken(req));
-  if (!session) return res.status(401).json({ error: '请先登录' });
-  const rawUrl = String((req.body && req.body.url) || '').trim();
-  const titleInput = String((req.body && req.body.title) || '').trim();
-  const category = ['movie', 'music', 'software', 'other'].includes(req.body && req.body.category) ? req.body.category : 'other';
-  const storage = await getStorageAccount(req.body && req.body.storageId);
-  if (!storage || !storage.bucket) return res.status(400).json({ error: '存储分区不存在或未启用' });
-  let target = await validateProxyTarget(rawUrl);
-  if (!target) return res.status(400).json({ error: '下载地址不允许访问' });
-  if (session.role !== 'admin') {
-    const used = await usedQuota(session.username);
-    if (used >= USER_TOTAL_LIMIT) return res.status(429).json({ error: '空间已满，总容量 512MB' });
-  }
+async function runOfflineDownloadTask(task) {
+  const key = 'offline_download:' + task.id;
   const fs = require('fs');
   const os = require('os');
   const { Readable } = require('stream');
   const { pipeline } = require('stream/promises');
   const tempFile = `${os.tmpdir()}/greenbox-offline-${crypto.randomUUID()}`;
-  let response;
   try {
+    await kvPut(key, { ...task, status: 'downloading', startedAt: Date.now(), updatedAt: Date.now() });
+    const storage = await getStorageAccount(task.storageId);
+    if (!storage || !storage.bucket) throw new Error('存储分区不存在或未启用');
+    let target = await validateProxyTarget(task.url);
+    if (!target) throw new Error('下载地址不允许访问');
+    let response;
     for (let i = 0; i < 5; i++) {
       response = await fetch(target.toString(), {
         redirect: 'manual',
@@ -3731,17 +3724,17 @@ app.post('/api/resource/offline', async (req, res) => {
     }
     if (!response || !response.ok || !response.body) throw new Error(`下载失败 HTTP ${response ? response.status : 0}`);
     const expected = Number(response.headers.get('content-length') || 0);
-    if (session.role !== 'admin' && expected > USER_TOTAL_LIMIT) throw new Error('文件超过个人总容量 512MB');
+    if (task.role !== 'admin' && expected > USER_TOTAL_LIMIT) throw new Error('文件超过个人总容量 512MB');
     await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tempFile));
     const size = (await fs.promises.stat(tempFile)).size;
     if (!size) throw new Error('下载文件为空');
-    if (session.role !== 'admin') {
-      const used = await usedQuota(session.username);
+    if (task.role !== 'admin') {
+      const used = await usedQuota(task.username);
       if (used + size > USER_TOTAL_LIMIT) throw new Error('空间不足，个人总容量 512MB');
     }
     const nameFromUrl = decodeURIComponent((target.pathname.split('/').pop() || '').replace(/[?#].*$/, '')) || 'download.bin';
     const ext = String(nameFromUrl.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'bin';
-    const objectKey = `resources/${session.username}/${crypto.randomUUID()}.${ext}`;
+    const objectKey = `resources/${task.username}/${crypto.randomUUID()}.${ext}`;
     const contentType = response.headers.get('content-type') || 'application/octet-stream';
     await getStorageClient(storage).send(new PutObjectCommand({
       Bucket: storage.bucket, Key: objectKey, Body: fs.createReadStream(tempFile),
@@ -3751,27 +3744,60 @@ app.post('/api/resource/offline', async (req, res) => {
     const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
     const record = {
       id: resourceId, objectKey, playUrl,
-      title: cleanTitle(titleInput || nameFromUrl.replace(/\.[^.]+$/, '')),
-      category, fileSize: size, uploader: session.username, type: 'file',
+      title: cleanTitle(task.title || nameFromUrl.replace(/\\.[^.]+$/, '')),
+      category: task.category, fileSize: size, uploader: task.username, type: 'file',
       storageId: storage.id, storageName: storage.name, createdAt: Date.now(),
     };
     await kvPut(`resource:${resourceId}`, record);
-    const indexKey = `resource_index:${category}`;
+    const indexKey = `resource_index:${task.category}`;
     const index = (await kvGet(indexKey)) || [];
     index.unshift(resourceId);
     await kvPut(indexKey, index.slice(0, 500));
-    if (session.role !== 'admin') {
-      const used = await usedQuota(session.username);
-      await kvPut(`upload_quota:${session.username}`, used + size);
+    if (task.role !== 'admin') {
+      const used = await usedQuota(task.username);
+      await kvPut(`upload_quota:${task.username}`, used + size);
     }
-    res.json({ success: true, resourceId, playUrl, fileSize: size, storageName: storage.name });
+    await kvPut(key, { ...task, status: 'completed', resourceId, fileSize: size, storageName: storage.name, completedAt: Date.now(), updatedAt: Date.now(), url: undefined });
   } catch (e) {
-    res.status(400).json({ error: e.message || '离线下载失败' });
+    await kvPut(key, { ...task, status: 'failed', error: String(e && e.message || '离线下载失败').slice(0, 240), failedAt: Date.now(), updatedAt: Date.now(), url: undefined }).catch(() => {});
   } finally {
     try { await fs.promises.unlink(tempFile); } catch (e) {}
   }
+}
+
+app.post('/api/resource/offline', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const rawUrl = String((req.body && req.body.url) || '').trim();
+  const title = String((req.body && req.body.title) || '').trim().slice(0, 160);
+  const category = ['movie', 'music', 'software', 'other'].includes(req.body && req.body.category) ? req.body.category : 'other';
+  const storage = await getStorageAccount(req.body && req.body.storageId);
+  if (!storage || !storage.bucket) return res.status(400).json({ error: '存储分区不存在或未启用' });
+  const target = await validateProxyTarget(rawUrl);
+  if (!target) return res.status(400).json({ error: '下载地址不允许访问' });
+  if (session.role !== 'admin') {
+    const used = await usedQuota(session.username);
+    if (used >= USER_TOTAL_LIMIT) return res.status(429).json({ error: '空间已满，总容量 512MB' });
+  }
+  const task = {
+    id: 'od_' + Date.now().toString(36) + crypto.randomBytes(6).toString('hex'),
+    username: session.username, role: session.role, url: target.toString(), title,
+    category, storageId: storage.id, status: 'queued', createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  await kvPut('offline_download:' + task.id, task);
+  // The worker is deliberately detached from the HTTP response so closing the page does not abort it.
+  setImmediate(() => { runOfflineDownloadTask(task).catch(() => {}); });
+  res.status(202).json({ success: true, taskId: task.id, status: task.status });
 });
 
+app.get('/api/resource/offline/:taskId', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const task = await kvGet('offline_download:' + String(req.params.taskId || '').slice(0, 80));
+  if (!task || task.username !== session.username) return res.status(404).json({ error: '下载任务不存在' });
+  const { url, username, role, storageId, ...safeTask } = task;
+  res.json(safeTask);
+});
 app.post('/api/resource/upload-url', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
