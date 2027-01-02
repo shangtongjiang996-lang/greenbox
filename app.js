@@ -3710,7 +3710,7 @@ app.post('/api/changelog/quick-upload', async (req, res) => {
 app.get('/tool/:id', async (req, res) => {
   const id = String(req.params.id || '');
   // 用户投稿工具必须走沙箱入口，不能通过 /tool 直接以同源页面运行
-  if (id.startsWith('ts_')) return res.redirect(`/usertool/${encodeURIComponent(id)}`);
+  if (id.startsWith('ts_')) return res.redirect(gbLocalePath(req.gbLocale || 'zh-CN', `/usertool/${encodeURIComponent(id)}`));
   let html = await kvGet(`tool_content:${id}`);
   if (!html) return res.status(404).send('工具不存在');
   const shareMeta = await getToolShareMeta(id, `/tool/${id}`, req.gbLocale || 'zh-CN');
