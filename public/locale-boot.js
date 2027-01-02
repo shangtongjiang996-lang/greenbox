@@ -3,7 +3,7 @@
   try {
     var supported = ['zh-CN', 'en', 'es', 'fr', 'de', 'ja', 'ko', 'pt-BR', 'ar'];
     var path = location.pathname;
-    var match = path.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);
+    var match = path.match(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\/|$)/i);
     var saved = '';
     try {
       saved = localStorage.getItem('gb_locale') || '';
