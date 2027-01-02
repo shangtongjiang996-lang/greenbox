@@ -294,7 +294,12 @@ const GB_PAGE_TITLES = {
   '/submit-tool.html': ['提交工具', 'Submit a Tool', 'Enviar herramienta', 'Soumettre un outil', 'Tool einreichen', 'ツールを投稿', '도구 제출', 'Enviar ferramenta', 'إرسال أداة'],
   '/status.html': ['运行状态', 'Service Status', 'Estado del servicio', 'État du service', 'Dienststatus', 'サービス状況', '서비스 상태', 'Status do serviço', 'حالة الخدمة'],
   '/login.html': ['登录', 'Sign in', 'Iniciar sesión', 'Connexion', 'Anmelden', 'ログイン', '로그인', 'Entrar', 'تسجيل الدخول'],
-  '/register.html': ['注册账号', 'Create an Account', 'Crear cuenta', 'Créer un compte', 'Konto erstellen', 'アカウント登録', '계정 만들기', 'Criar conta', 'إنشاء حساب']
+  '/register.html': ['注册账号', 'Create an Account', 'Crear cuenta', 'Créer un compte', 'Konto erstellen', 'アカウント登録', '계정 만들기', 'Criar conta', 'إنشاء حساب'],
+  '/create.html': ['创作中心', 'Creator Studio', 'Estudio creativo', 'Studio de création', 'Kreativstudio', 'クリエイタースタジオ', '크리에이터 스튜디오', 'Estúdio de criação', 'استوديو الإبداع'],
+  '/messages.html': ['消息与私信', 'Messages & Inbox', 'Mensajes y bandeja', 'Messages et boîte de réception', 'Nachrichten & Posteingang', 'メッセージと受信箱', '메시지 및 받은 편지함', 'Mensagens e caixa de entrada', 'الرسائل وصندوق الوارد'],
+  '/profile.html': ['个人中心', 'My Profile', 'Mi perfil', 'Mon profil', 'Mein Profil', 'マイプロフィール', '내 프로필', 'Meu perfil', 'ملفي الشخصي'],
+  '/user.html': ['用户主页', 'User Profile', 'Perfil de usuario', 'Profil utilisateur', 'Benutzerprofil', 'ユーザープロフィール', '사용자 프로필', 'Perfil do usuário', 'ملف المستخدم'],
+  '/resource.html': ['资源详情', 'Resource Details', 'Detalles del recurso', 'Détails de la ressource', 'Ressourcendetails', 'リソース詳細', '자료 상세정보', 'Detalhes do recurso', 'تفاصيل المورد']
 };
 const GB_LOCALE_DESCRIPTIONS = {
   'zh-CN': '在 GreenBox 探索免费在线工具、游戏和社区功能。',
