@@ -4317,7 +4317,7 @@ app.get('/api/resource/:id/download', async (req, res) => {
     });
     const url = await getSignedUrl(storage.client, command, { expiresIn: 15 * 60 });
     res.set('Cache-Control', 'no-store');
-    res.json({ url, filename });
+    return res.redirect(302, url);
   } catch (e) {
     console.error('资源下载签名失败:', id, e.message);
     res.status(500).json({ error: '下载链接生成失败' });
