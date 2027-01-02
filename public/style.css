@@ -1968,3 +1968,9 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
 }
 .navbar .nav-links a { white-space: nowrap; }
 main h1, main h2, main h3, .card h2, .card h3 { overflow-wrap: anywhere; }
+
+/* Prefer system fonts with complete glyph coverage for localized scripts. */
+html[lang="ja"] body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, "Noto Sans JP", system-ui, sans-serif; }
+html[lang="ko"] body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+html[lang="ar"] body { font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; }
+html[lang="ar"] :is(p, h1, h2, h3, label, button, a) { unicode-bidi: plaintext; }
