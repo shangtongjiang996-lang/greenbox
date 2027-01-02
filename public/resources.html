@@ -1153,13 +1153,57 @@
   });
 
   document.getElementById('discardBtn').addEventListener('click', discardUpload);
+  const offlineTaskStorageKey = 'greenbox_offline_download_tasks_v1';
+  let offlinePollTimer = null;
+  function readOfflineTaskIds() {
+    try { return JSON.parse(localStorage.getItem(offlineTaskStorageKey) || '[]').filter(x => typeof x === 'string').slice(-10); }
+    catch (e) { return []; }
+  }
+  function saveOfflineTaskId(id) {
+    const ids = readOfflineTaskIds().filter(x => x !== id);
+    ids.push(id);
+    localStorage.setItem(offlineTaskStorageKey, JSON.stringify(ids.slice(-10)));
+  }
+  async function refreshOfflineTasks() {
+    const status = document.getElementById('offlineStatus');
+    const ids = readOfflineTaskIds();
+    if (!ids.length) return;
+    const results = await Promise.all(ids.map(async id => {
+      try { return { id, data: await api('/api/resource/offline/' + encodeURIComponent(id)) }; }
+      catch (e) { return { id, error: e.message }; }
+    }));
+    const active = [];
+    const messages = [];
+    results.forEach(item => {
+      if (item.error) { messages.push('任务 ' + item.id.slice(-6) + '：暂时无法读取状态'); active.push(item.id); return; }
+      const task = item.data;
+      if (task.status === 'queued' || task.status === 'downloading') {
+        active.push(item.id);
+        messages.push('任务 ' + item.id.slice(-6) + '：' + (task.status === 'queued' ? '等待服务器处理' : '服务器正在下载并转存'));
+      } else if (task.status === 'completed') {
+        messages.push('任务 ' + item.id.slice(-6) + '：已完成，' + formatSize(task.fileSize || 0) + ' · ' + (task.storageName || '存储完成'));
+        loadResources(currentCategory);
+        loadQuota();
+      } else if (task.status === 'failed') {
+        messages.push('任务 ' + item.id.slice(-6) + '：失败 - ' + (task.error || '未知错误'));
+      }
+    });
+    localStorage.setItem(offlineTaskStorageKey, JSON.stringify(active.slice(-10)));
+    status.textContent = messages.length ? messages.join('；') : '';
+    if (!active.length && offlinePollTimer) { clearInterval(offlinePollTimer); offlinePollTimer = null; }
+  }
+  function startOfflineTaskPolling() {
+    if (offlinePollTimer) clearInterval(offlinePollTimer);
+    refreshOfflineTasks().catch(() => {});
+    if (readOfflineTaskIds().length) offlinePollTimer = setInterval(() => refreshOfflineTasks().catch(() => {}), 5000);
+  }
   document.getElementById('offlineStart').addEventListener('click', async function () {
     const url = document.getElementById('offlineUrl').value.trim();
     const status = document.getElementById('offlineStatus');
     const btn = document.getElementById('offlineStart');
     if (!url) { status.textContent = '请先粘贴文件直链'; return; }
     btn.disabled = true;
-    status.textContent = '服务器正在下载，完成后会直接转存 B2，请勿关闭页面...';
+    status.textContent = '正在创建后台下载任务…创建成功后可关闭浏览器，服务器会继续处理。';
     try {
       const data = await api('/api/resource/offline', {
         method: 'POST',
@@ -1170,15 +1214,16 @@
           storageId: document.getElementById('offlineStorage').value || 'default'
         }
       });
-      status.textContent = `已保存：${formatSize(data.fileSize || 0)} · ${data.storageName || ''}`;
+      saveOfflineTaskId(data.taskId);
       document.getElementById('offlineUrl').value = '';
       document.getElementById('offlineTitle').value = '';
-      loadResources(currentCategory);
-      loadQuota();
+      status.textContent = '后台任务已创建，关闭浏览器也会继续下载。任务编号：' + data.taskId.slice(-8);
+      startOfflineTaskPolling();
     } catch (e) {
-      status.textContent = '离线下载失败：' + e.message;
+      status.textContent = '离线下载任务创建失败：' + e.message;
     } finally { btn.disabled = false; }
   });
+  startOfflineTaskPolling();
   document.getElementById('cancelUploadBtn').addEventListener('click', discardUpload);
 
   window.addLink = async function(event) {
