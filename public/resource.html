@@ -115,7 +115,7 @@
   }
   function render(r) {
     var shareTitle = encodeURIComponent(r.title || '资源分享');
-    var sharingSettings = r.canManageSharing ? '<section class="rd-card"><h2 style="font-size:1rem;margin:0 0 .65rem;">分享权限</h2><div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;"><select id="rdVisibility" style="padding:.5rem .65rem;border:1px solid var(--border);border-radius:8px;background:var(--card-bg);color:var(--text);"><option value="public"' + ((r.visibility || 'public') === 'public' ? ' selected' : '') + '>公开 · 出现在资源列表和搜索</option><option value="unlisted"' + (r.visibility === 'unlisted' ? ' selected' : '') + '>仅链接可见 · 不出现在列表和搜索</option><option value="private"' + (r.visibility === 'private' ? ' selected' : '') + '>仅自己可见 · 其他用户无法访问</option></select><button type="button" id="rdSaveVisibility">保存权限</button><span id="rdShareStatus" class="rd-note" style="margin:0;"></span></div></section>' : '';
+    var sharingSettings = r.canManageSharing ? '<section class="rd-card"><h2 style="font-size:1rem;margin:0 0 .65rem;">分享权限</h2><div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;"><select id="rdVisibility" style="padding:.5rem .65rem;border:1px solid var(--border);border-radius:8px;background:var(--card-bg);color:var(--text);"><option value="public"' + ((r.visibility || 'public') === 'public' ? ' selected' : '') + '>公开 · 出现在资源列表和搜索</option><option value="unlisted"' + (r.visibility === 'unlisted' ? ' selected' : '') + '>仅链接可见 · 不出现在列表和搜索</option><option value="private"' + (r.visibility === 'private' ? ' selected' : '') + '>仅自己可见 · 其他用户无法访问</option></select><button type="button" id="rdSaveVisibility">保存权限</button><span id="rdShareStatus" class="rd-note" style="margin:0;"></span></div><p class="rd-note">注意：已发出的对象存储直链在自身过期前仍可能有效；切换权限不会撤回已下载的副本。</p></section>' : '';
     var shareForum = '/forum.html?shareResource=' + encodeURIComponent(r.id) + '&shareTitle=' + shareTitle;
     var shareDM = '/messages.html?shareResource=' + encodeURIComponent(r.id) + '&shareTitle=' + shareTitle;
     var downloadLabel = r.type === 'link' ? '打开外链' : '下载文件';
@@ -212,7 +212,7 @@
     content.innerHTML = '<div class="rd-error">资源不存在</div>';
     return;
   }
-  fetch('/api/resource/' + encodeURIComponent(id), { cache: 'no-store' })
+  fetch('/api/resource/' + encodeURIComponent(id), { cache: 'no-store', headers: { 'Authorization': 'Bearer ' + (localStorage.getItem('greenbox_token') || '') } })
     .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
     .then(function (res) {
       if (!res.ok) throw new Error(res.data.error || '资源不存在');
