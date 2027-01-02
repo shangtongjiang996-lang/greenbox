@@ -1199,12 +1199,81 @@
     });
   }
 
+  // ===== 自适应导航栏：按实际内容宽度决定单行或两行 =====
+  function setupAdaptiveNavbar() {
+    var navbar = document.querySelector('body > nav.navbar') || document.querySelector('nav.navbar');
+    if (!navbar) return;
+    var container = navbar.querySelector(':scope > .container');
+    var logo = container && container.querySelector(':scope > .logo');
+    var links = container && container.querySelector(':scope > .nav-links');
+    var right = container && container.querySelector(':scope > .navbar-right');
+    if (!container || !logo || !links || !right) return;
+    var scheduled = false;
+    function elementWidth(el) {
+      if (!el) return 0;
+      var style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return 0;
+      return el.getBoundingClientRect().width;
+    }
+    function linksWidth() {
+      var items = links.children, total = 0, visible = 0;
+      var gap = parseFloat(getComputedStyle(links).columnGap) || 0;
+      for (var i = 0; i < items.length; i++) {
+        var w = elementWidth(items[i]);
+        if (w > 0) { total += w; visible++; }
+      }
+      return total + (visible > 1 ? gap * (visible - 1) : 0);
+    }
+    function sync() {
+      scheduled = false;
+      if (window.innerWidth < 769) {
+        navbar.classList.remove('gb-nav-single', 'gb-nav-wrapped');
+        return;
+      }
+      var style = getComputedStyle(container);
+      var pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      var gap = parseFloat(style.columnGap) || 0;
+      var available = container.clientWidth - pad;
+      var required = elementWidth(logo) + linksWidth() + elementWidth(right) + gap * 2;
+      var single = required <= available + 0.5;
+      navbar.classList.toggle('gb-nav-single', single);
+      navbar.classList.toggle('gb-nav-wrapped', !single);
+      if (single && container.scrollWidth > container.clientWidth + 1) {
+        navbar.classList.remove('gb-nav-single');
+        navbar.classList.add('gb-nav-wrapped');
+      }
+    }
+    function schedule() {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(sync);
+    }
+    window.addEventListener('resize', schedule);
+    window.addEventListener('orientationchange', schedule);
+    window.addEventListener('load', schedule);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule).catch(function () {});
+    if (window.ResizeObserver) {
+      try {
+        var ro = new ResizeObserver(schedule);
+        ro.observe(container);
+        ro.observe(links);
+        ro.observe(right);
+      } catch (e) {}
+    }
+    try {
+      var mo = new MutationObserver(schedule);
+      mo.observe(container, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'] });
+    } catch (e) {}
+    schedule();
+  }
+
   function boot() {
     injectStyle();
     setupScrollLock();
     setupUnreadBadge();
     setupUploadTaskCenter();
     setupMobileBottomNav();
+    setupAdaptiveNavbar();
     setupPwaEnhancements();
     setupSettingsEntry();
     setupFavoritesPanel();

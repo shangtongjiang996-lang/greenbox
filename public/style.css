@@ -2121,3 +2121,14 @@ footer.gb-site-footer .container { max-width: 1120px; }
   .gb-footer-base { flex-direction: column; align-items: center; justify-content: center; gap: .7rem; text-align: center; }
   .gb-hosting-credit { font-size: .84rem; padding: .4rem .85rem .4rem .66rem; }
 }
+
+
+/* Adaptive header: show one row when it fits, otherwise let the navigation take its own row. */
+@media (min-width: 769px) {
+  .navbar.gb-nav-single .container { flex-wrap: nowrap !important; row-gap: 0 !important; }
+  .navbar.gb-nav-single .navbar-right { order: 0 !important; margin-left: 0 !important; }
+  .navbar.gb-nav-single .nav-links { order: 0 !important; flex: 0 0 auto !important; justify-content: flex-start !important; }
+  .navbar.gb-nav-wrapped .container { flex-wrap: wrap !important; row-gap: 6px !important; }
+  .navbar.gb-nav-wrapped .navbar-right { order: 2 !important; margin-left: auto !important; }
+  .navbar.gb-nav-wrapped .nav-links { order: 3 !important; flex: 0 0 100% !important; justify-content: center !important; }
+}
