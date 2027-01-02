@@ -322,8 +322,8 @@ function gbLocalizeHtml(html, locale, page) {
     '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
   const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) +
     ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);' +
-    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):"";if(m&&!saved){try{localStorage.setItem("gb_locale",active);}catch(e){}}' +
-    'function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-cn")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}' +
+    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1].toLowerCase()):"";if(m&&!saved){try{localStorage.setItem("gb_locale",active);}catch(e){}}' +
+    'function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}' +
     'if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=saved||pick(langs[0]);' +
     'if(active!=="zh-CN"){location.replace("/"+active+(p==="/"?"/":p)+location.search+location.hash);return;}}' +
     'window.GB_LOCALE=active;document.documentElement.lang=active;document.documentElement.dir=active==="ar"?"rtl":"ltr";' +
@@ -349,7 +349,7 @@ function gbLocalizeHtml(html, locale, page) {
   if (/<meta\s+property=['"]og:url['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:url['"][^>]*>/i, ogUrl); else out = out.replace(/<\/head>/i, ogUrl + '\n</head>');
   if (!out.includes('/i18n.js')) out = out.replace(/<\/head>/i, '<script src="/i18n.js" defer></script>\n</head>');
   if (locale !== 'zh-CN') out = out.replace("location.replace('/index.html#/", "location.replace('/" + locale + "/index.html#/");
-  if (locale !== 'zh-CN' && page === '/resources.html') out = out.replace(/<script data-gb-legacy-redirect>[\s\S]*?<\/script>/i, '');
+  if (locale !== 'zh-CN') out = out.replace(/<script data-gb-legacy-redirect>[\s\S]*?<\/script>/gi, '');
   return out.replace(/<head\b[^>]*>/i, function (tag) { return tag + '\n' + bootstrap; });
 }
 app.use(async (req, res, next) => {
