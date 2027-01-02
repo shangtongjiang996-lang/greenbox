@@ -1955,3 +1955,16 @@ button, a, [role="button"] { -webkit-tap-highlight-color: transparent; touch-act
 .gb-growth-my-rank { margin:8px 0 0; color:var(--muted); font-size:.7rem; }
 @media (max-width:620px) { #gbGrowthDashboard { padding:13px; } .gb-growth-bottom { grid-template-columns:1fr; } }
 @media (max-width:360px) { .gb-growth-summary > div { padding:8px; } .gb-growth-summary strong { font-size:1.05rem; } }
+
+
+/* Locale-safe navigation: translated labels must not expand the whole header. */
+.navbar .container { min-width: 0; }
+.nav-links { min-width: 0; }
+.navbar-right { min-width: 0; }
+.navbar-right .user-area { min-width: 0; }
+@media (min-width: 769px) {
+  .nav-links { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .nav-links::-webkit-scrollbar { display: none; }
+}
+.navbar .nav-links a { white-space: nowrap; }
+main h1, main h2, main h3, .card h2, .card h3 { overflow-wrap: anywhere; }
