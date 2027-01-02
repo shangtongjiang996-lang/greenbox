@@ -133,6 +133,45 @@
     var p = basePath();
     return lang === 'zh-CN' ? p : '/' + lang + (p.charAt(0) === '/' ? p : '/' + p);
   }
+  function formatLocale() {
+    var locale = window.GB_LOCALE || document.documentElement.lang || navigator.language || 'zh-CN';
+    return locale === 'zh' ? 'zh-CN' : locale;
+  }
+  function formatNumber(value, options) {
+    var number = Number(value);
+    if (!isFinite(number)) return String(value == null ? '' : value);
+    try { return new Intl.NumberFormat(formatLocale(), options || {}).format(number); }
+    catch (e) { return String(number); }
+  }
+  function formatDate(value, options) {
+    if (value == null || value === '') return '';
+    var date = value instanceof Date ? value : new Date(value);
+    if (!isFinite(date.getTime())) return '';
+    try { return new Intl.DateTimeFormat(formatLocale(), options || { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date); }
+    catch (e) { return date.toLocaleDateString(); }
+  }
+  function formatDateTime(value, options) {
+    if (value == null || value === '') return '';
+    var date = value instanceof Date ? value : new Date(value);
+    if (!isFinite(date.getTime())) return '';
+    var config = options || { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    try { return new Intl.DateTimeFormat(formatLocale(), config).format(date); }
+    catch (e) { return date.toLocaleString(); }
+  }
+  function formatBytes(value) {
+    var bytes = Number(value);
+    if (!isFinite(bytes) || bytes < 0) return '—';
+    var units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'];
+    var index = bytes === 0 ? 0 : Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    var amount = bytes / Math.pow(1024, index);
+    try { return new Intl.NumberFormat(formatLocale(), { style: 'unit', unit: units[index], unitDisplay: 'short', maximumFractionDigits: index === 0 ? 0 : 2 }).format(amount); }
+    catch (e) { return (Math.round(amount * 100) / 100) + ' ' + ['B', 'KB', 'MB', 'GB', 'TB'][index]; }
+  }
+  window.gbFormatNumber = formatNumber;
+  window.gbFormatDate = formatDate;
+  window.gbFormatDateTime = formatDateTime;
+  window.gbFormatBytes = formatBytes;
+
   function translate(root, dict) {
     if (!root || !dict) return;
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {

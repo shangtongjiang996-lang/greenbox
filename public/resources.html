@@ -402,9 +402,10 @@
   let resumePick = false;
 
   function formatSize(bytes) {
+    if (typeof window.gbFormatBytes === 'function') return window.gbFormatBytes(bytes);
     if (!bytes || bytes === 0) return '0 B';
-    const k = 1024, sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    const k = 1024, sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   }
 
@@ -1643,7 +1644,7 @@
           <div class="res-title">${title}</div>
           <span class="res-kind">${kindLabels[kind] || '文件'}</span>
           <div class="res-meta">
-            <span>${uploader} · ${new Date(item.createdAt || Date.now()).toLocaleDateString('zh-CN')}${item.storageName ? ' · ' + esc(item.storageName) : ''}</span>
+            <span>${uploader} · ${(window.gbFormatDate ? window.gbFormatDate(item.createdAt || Date.now()) : new Date(item.createdAt || Date.now()).toLocaleDateString())}${item.storageName ? ' · ' + esc(item.storageName) : ''}</span>
             <span>${item.type === 'link' ? '外链' : formatSize(item.fileSize)}</span>
           </div>
           <div class="res-actions">
@@ -1748,7 +1749,7 @@
       if (!items.length) { body.innerHTML = '还没有加入稍后再看的资源。在资源卡片上点击“稍后再看”即可加入。'; return; }
       body.innerHTML = items.map(function (x) {
         var category = (CATEGORY_META[x.category] && CATEGORY_META[x.category].title) || x.category || '资源';
-        var added = x.watchLaterAt ? new Date(x.watchLaterAt).toLocaleString('zh-CN') : '';
+        var added = x.watchLaterAt ? (window.gbFormatDateTime ? window.gbFormatDateTime(x.watchLaterAt) : new Date(x.watchLaterAt).toLocaleString()) : '';
         return '<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 0;border-bottom:1px solid var(--border);">' +
           '<div style="min-width:0;flex:1;"><b style="color:var(--text);word-break:break-word;">' + esc(x.title || '未命名资源') + '</b>' +
           '<div style="font-size:.74rem;margin-top:3px;color:var(--muted);word-break:break-word;">' + esc(category) + ' · ' + esc(x.uploader || '') + ' · ' + esc(x.type === 'link' ? '外链' : formatSize(x.fileSize || 0)) + (added ? ' · 加入于 ' + esc(added) : '') + '</div></div>' +
