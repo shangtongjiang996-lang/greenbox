@@ -390,6 +390,7 @@
   let resourceQueue = [];
   let uploading = false;
   let paused = false;
+  let resumeRequested = false;
   let currentXhrs = new Set();
   let resourcePartProgress = new Map();
   let resourceUploadRun = { startedAt: 0, startBytes: 0 };
@@ -964,6 +965,15 @@
     } finally {
       uploading = false;
       startBtn.disabled = false;
+      if (resumeRequested && uploadState && selectedFile) {
+        resumeRequested = false;
+        paused = false;
+        pauseBtn.textContent = '暂停';
+        setUploadStatus('正在恢复上传…');
+        runUpload();
+        return;
+      }
+      resumeRequested = false;
       if (paused) {
         document.getElementById('cancelUploadBtn').style.display = 'block';
       } else if (!uploadState) {
@@ -1128,13 +1138,20 @@
   document.getElementById('pauseUploadBtn').addEventListener('click', () => {
     const btn = document.getElementById('pauseUploadBtn');
     if (uploading) {
-      if (paused) return;
+      if (paused) {
+        resumeRequested = true;
+        btn.textContent = '等待恢复…';
+        setUploadStatus('正在结束当前分片请求，随后立即继续上传…');
+        return;
+      }
       paused = true;
+      resumeRequested = false;
       currentXhrs.forEach(function (xhr) { try { xhr.abort(); } catch (e) {} });
       btn.textContent = '继续';
       setUploadStatus('正在暂停...');
     } else if (paused) {
       paused = false;
+      resumeRequested = false;
       btn.textContent = '暂停';
       runUpload();
     }
@@ -1143,8 +1160,17 @@
   document.getElementById('resumeBtn').addEventListener('click', () => {
     if (!uploadState) return;
     if (selectedFile && selectedFile.name === uploadState.name && Number(selectedFile.size) === Number(uploadState.size)) {
-      paused = false;
       resumePick = false;
+      if (uploading) {
+        if (paused) {
+          resumeRequested = true;
+          document.getElementById('pauseUploadBtn').textContent = '等待恢复…';
+          setUploadStatus('正在结束当前分片请求，随后立即继续上传…');
+        }
+        return;
+      }
+      paused = false;
+      resumeRequested = false;
       runUpload();
       return;
     }
