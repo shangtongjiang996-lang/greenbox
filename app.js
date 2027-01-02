@@ -476,7 +476,7 @@ app.get('/sitemap.xml', async (req, res) => {
   const resourceKeys = await kvScan('resource:*', 500);
   for (const key of resourceKeys) {
     const record = await kvGet(key);
-    if (!record || !/^res_[a-zA-Z0-9]+$/.test(String(record.id || ''))) continue;
+    if (!record || !/^res_[a-zA-Z0-9]+$/.test(String(record.id || '')) || (record.visibility && record.visibility !== 'public')) continue;
     const resourcePath = '/resource.html?id=' + encodeURIComponent(record.id);
     const localized = GB_LOCALES.map(locale => ({ locale, url: baseUrl + gbLocalePath(locale, '/resource.html') + '?id=' + encodeURIComponent(record.id) }));
     localized.forEach(entry => {
@@ -2547,7 +2547,7 @@ app.get('/api/search', async (req, res) => {
       const ids = (await kvGet(key.name)) || [];
       for (const id of ids.slice(0, 150)) {
         const record = await kvGet(`resource:${id}`);
-        if (!record) continue;
+        if (!record || (record.visibility && record.visibility !== 'public')) continue;
         const score = Math.max(sc(record.title, 1.35), sc(record.description, 0.9), sc(record.fileName, 0.9), sc(record.category, 0.6), sc(record.uploader, 0.5));
         if (score > 0) {
           results.push({
@@ -4222,7 +4222,7 @@ app.get('/api/user/favorites', async (req, res) => {
   const items = [];
   for (const id of (Array.isArray(ids) ? ids : []).slice(0, 500)) {
     const record = await kvGet(`resource:${id}`);
-    if (record) items.push(Object.assign({}, record, { favoritedAt: Number(times[id] || 0) }));
+    if (record && (resourceVisibility(record) !== 'private' || record.uploader === session.username || session.role === 'admin')) items.push(Object.assign({}, record, { favoritedAt: Number(times[id] || 0) }));
   }
   res.json({ items });
 });
@@ -4232,7 +4232,8 @@ app.post('/api/user/favorites/:id', async (req, res) => {
   if (!session) return res.status(401).json({ error: '请先登录' });
   const id = String(req.params.id || '');
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
-  if (!(await kvGet(`resource:${id}`))) return res.status(404).json({ error: '资源不存在' });
+  const resourceRecord = await kvGet(`resource:${id}`);
+  if (!resourceRecord || (resourceVisibility(resourceRecord) === 'private' && resourceRecord.uploader !== session.username && session.role !== 'admin')) return res.status(404).json({ error: '资源不存在' });
   const key = `resource_favorites:${session.username}`;
   let ids = (await kvGet(key)) || [];
   ids = Array.isArray(ids) ? ids : [];
@@ -4255,7 +4256,7 @@ app.get('/api/user/watch-later', async (req, res) => {
   const items = [];
   for (const id of (Array.isArray(ids) ? ids : []).slice(0, 200)) {
     const record = await kvGet(`resource:${id}`);
-    if (record) items.push(Object.assign({}, record, { watchLaterAt: Number(times[id] || 0) }));
+    if (record && (resourceVisibility(record) !== 'private' || record.uploader === session.username || session.role === 'admin')) items.push(Object.assign({}, record, { watchLaterAt: Number(times[id] || 0) }));
   }
   res.json({ items });
 });
@@ -4265,7 +4266,8 @@ app.post('/api/user/watch-later/:id', async (req, res) => {
   if (!session) return res.status(401).json({ error: '请先登录' });
   const id = String(req.params.id || '');
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
-  if (!(await kvGet(`resource:${id}`))) return res.status(404).json({ error: '资源不存在' });
+  const resourceRecord = await kvGet(`resource:${id}`);
+  if (!resourceRecord || (resourceVisibility(resourceRecord) === 'private' && resourceRecord.uploader !== session.username && session.role !== 'admin')) return res.status(404).json({ error: '资源不存在' });
   const key = `resource_watch_later:${session.username}`;
   let ids = (await kvGet(key)) || [];
   ids = Array.isArray(ids) ? ids : [];
@@ -4405,7 +4407,7 @@ async function buildFavoriteShareSnapshot(username) {
   const resourceTimes = (await kvGet('resource_favorites_at:' + username)) || {};
   for (const id of (Array.isArray(resourceIds) ? resourceIds : []).slice(0, 500)) {
     const record = await kvGet('resource:' + id);
-    if (!record) continue;
+    if (!record || (record.visibility && record.visibility !== 'public')) continue;
     const desc = [record.category || '资源', record.uploader || '', record.type === 'link' ? '外链' : (record.fileSize ? String(record.fileSize) : '')].filter(Boolean).join(' · ');
     items.push(applyMeta({ module: 'resource', id: id, url: '/resource.html?id=' + encodeURIComponent(id), title: record.title || '未命名资源', description: desc, at: Number(resourceTimes[id] || 0) }));
   }
@@ -4450,7 +4452,14 @@ app.get('/api/favorites/shared/:token', async (req, res) => {
   if (!/^fs_[a-f0-9]{24}$/.test(token)) return res.status(404).json({ error: '分享链接不存在或已失效' });
   const share = await kvGet('favorite_share:' + token);
   if (!share) return res.status(404).json({ error: '分享链接不存在或已失效' });
-  res.json({ owner: share.owner || '', createdAt: share.createdAt || 0, items: Array.isArray(share.items) ? share.items : [] });
+  const snapshot = Array.isArray(share.items) ? share.items : [];
+  const visibleItems = [];
+  for (const item of snapshot) {
+    if (!item || item.module !== 'resource') { if (item) visibleItems.push(item); continue; }
+    const record = await kvGet('resource:' + item.id);
+    if (record && resourceVisibility(record) === 'public') visibleItems.push(item);
+  }
+  res.json({ owner: share.owner || '', createdAt: share.createdAt || 0, items: visibleItems });
 });
 
 app.get('/api/user/resources', async (req, res) => {
@@ -4466,11 +4475,42 @@ app.get('/api/user/resources', async (req, res) => {
   res.json({ items: items.slice(0, 500) });
 });
 
+
+function resourceVisibility(record) {
+  return ['public', 'unlisted', 'private'].includes(record && record.visibility) ? record.visibility : 'public';
+}
+async function getResourceAccess(req, record) {
+  const session = await getSession(getBearerToken(req));
+  const owner = !!session && (session.username === record.uploader || session.role === 'admin');
+  const visibility = resourceVisibility(record);
+  return { session, owner, visibility, allowed: visibility !== 'private' || owner };
+}
+
+app.put('/api/resource/:id/sharing', async (req, res) => {
+  const session = await getSession(getBearerToken(req));
+  if (!session) return res.status(401).json({ error: '请先登录' });
+  const id = String(req.params.id || '');
+  if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
+  const record = await kvGet('resource:' + id);
+  if (!record) return res.status(404).json({ error: '资源不存在' });
+  if (record.uploader !== session.username && session.role !== 'admin') return res.status(403).json({ error: '只有资源上传者可以修改分享权限' });
+  const visibility = String((req.body && req.body.visibility) || '');
+  if (!['public', 'unlisted', 'private'].includes(visibility)) return res.status(400).json({ error: '无效的分享权限' });
+  record.visibility = visibility;
+  record.updatedAt = Date.now();
+  await kvPut('resource:' + id, record);
+  try { await writeAudit(session.username, 'resource:sharing', id, visibility); } catch (e) {}
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, visibility });
+});
+
 app.get('/api/resource/:id/download', async (req, res) => {
   const id = String(req.params.id || '');
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
   const record = await kvGet(`resource:${id}`);
   if (!record) return res.status(404).json({ error: '资源不存在' });
+  const access = await getResourceAccess(req, record);
+  if (!access.allowed) return res.status(404).json({ error: '资源不存在或无权访问' });
   if (record.type === 'link' || !record.objectKey || record.objectKey === 'external') {
     return res.status(400).json({ error: '外链资源请使用打开链接' });
   }
@@ -4500,7 +4540,11 @@ app.get('/api/resource/:id', async (req, res) => {
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
   const record = await kvGet(`resource:${id}`);
   if (!record) return res.status(404).json({ error: '资源不存在' });
+  const access = await getResourceAccess(req, record);
+  if (!access.allowed) return res.status(404).json({ error: '资源不存在或无权访问' });
   const copy = Object.assign({}, record);
+  copy.visibility = access.visibility;
+  copy.canManageSharing = access.owner;
   if (copy.objectKey && copy.objectKey !== 'external' && copy.type !== 'link') {
     try {
       const storage = await getStorageForRecord(copy);
@@ -4528,6 +4572,8 @@ app.get('/api/resource/:id/text', async (req, res) => {
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
   const record = await kvGet(`resource:${id}`);
   if (!record) return res.status(404).json({ error: '资源不存在' });
+  const access = await getResourceAccess(req, record);
+  if (!access.allowed) return res.status(404).json({ error: '资源不存在或无权访问' });
   if (record.type === 'link' || !record.objectKey || record.objectKey === 'external') {
     return res.status(400).json({ error: '外链资源不支持服务端文本预览' });
   }
@@ -4556,7 +4602,7 @@ app.get('/api/resource/list/:category', async (req, res) => {
   const pageSize = Math.min(50, Math.max(6, parseInt(req.query.limit, 10) || 12));
 
   const records = (await Promise.all(ids.slice(0, 500).map(id => kvGet(`resource:${id}`))))
-    .filter(Boolean);
+    .filter(item => item && resourceVisibility(item) === 'public');
 
   let filtered = records;
   if (q) {
