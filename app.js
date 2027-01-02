@@ -9841,6 +9841,85 @@ app.get('/api/admin/dashboard', async (req, res) => {
   });
 });
 
+
+app.get('/api/admin/dashboard/reports', async (req, res) => {
+  if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
+  const daysValue = Number(req.query.days);
+  const days = [7, 30, 90].includes(daysValue) ? daysValue : 30;
+  const now = Date.now();
+  const today = new Date(now);
+  const end = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const start = end - (days - 1) * 86400000;
+  const startDate = new Date(start).toISOString().slice(0, 10);
+  const endDate = new Date(end).toISOString().slice(0, 10);
+  const dayKey = value => {
+    const time = Number(value);
+    return Number.isFinite(time) && time > 0 ? new Date(time).toISOString().slice(0, 10) : '';
+  };
+  const dailyMap = new Map();
+  for (let offset = 0; offset < days; offset++) {
+    const date = new Date(start + offset * 86400000).toISOString().slice(0, 10);
+    dailyMap.set(date, { date, users: 0, resources: 0, storageBytes: 0 });
+  }
+  const users = (await kvGet('users')) || {};
+  const userList = Object.entries(users).map(([username, record]) => ({ username, record: record || {} }));
+  const roleCounts = { admin: 0, user: 0 };
+  let newUsers = 0;
+  for (const item of userList) {
+    const role = item.record.role === 'admin' ? 'admin' : 'user';
+    roleCounts[role]++;
+    const date = dayKey(item.record.createdAt);
+    if (date && date >= startDate && date <= endDate) {
+      newUsers++;
+      const bucket = dailyMap.get(date);
+      if (bucket) bucket.users++;
+    }
+  }
+  const resourceKeys = await kvScan('resource:*', 500);
+  const resourceCategories = {};
+  const resourceUploaders = {};
+  let totalStorageBytes = 0;
+  let fileResources = 0;
+  let linkResources = 0;
+  let newResources = 0;
+  for (let offset = 0; offset < resourceKeys.length; offset += 100) {
+    const batch = await Promise.all(resourceKeys.slice(offset, offset + 100).map(key => kvGet(key)));
+    for (const record of batch) {
+      if (!record || typeof record !== 'object' || record.deletedAt) continue;
+      const category = String(record.category || 'other').slice(0, 40);
+      const size = Math.max(0, Number(record.fileSize) || 0);
+      resourceCategories[category] = (resourceCategories[category] || 0) + 1;
+      if (record.type === 'link' || !record.objectKey || record.objectKey === 'external') linkResources++;
+      else fileResources++;
+      totalStorageBytes += size;
+      if (record.uploader) resourceUploaders[record.uploader] = (resourceUploaders[record.uploader] || 0) + 1;
+      const date = dayKey(record.createdAt);
+      if (date && date >= startDate && date <= endDate) {
+        newResources++;
+        const bucket = dailyMap.get(date);
+        if (bucket) { bucket.resources++; bucket.storageBytes += size; }
+      }
+    }
+  }
+  const topUploaders = Object.entries(resourceUploaders).sort((a, b) => b[1] - a[1]).slice(0, 10)
+    .map(([username, count]) => ({ username, count }));
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    generatedAt: now, rangeDays: days,
+    totals: {
+      users: userList.length, newUsers, admins: roleCounts.admin, regularUsers: roleCounts.user,
+      resources: fileResources + linkResources, newResources, fileResources, linkResources, totalStorageBytes,
+    },
+    daily: Array.from(dailyMap.values()),
+    categories: Object.entries(resourceCategories).map(([category, count]) => ({ category, count })).sort((a, b) => b.count - a.count),
+    topUploaders,
+    limitations: {
+      downloads: '当前版本没有统一记录资源下载事件，因此暂不展示下载量。',
+      community: '社区活跃、帖子与评论趋势将在统一事件统计接入后提供。',
+    },
+  });
+});
+
 app.post('/api/admin/tool-upload/password', async (req, res) => {
   if (!(await checkAdmin(req))) return res.status(403).json({ error: '需要管理员权限' });
   const { password } = req.body || {};
