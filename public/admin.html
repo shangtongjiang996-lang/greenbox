@@ -3325,7 +3325,7 @@ async function applyAdminTabPermissions() {
     const data = await res.json();
     if (data.super || (data.permissions || []).includes('*')) return;
     const map = {
-      tools: 'tools', review: 'review', changelog: 'changelog', users: 'users',
+      tools: 'tools', review: 'review', changelog: 'changelog', users: 'users', analytics: 'analytics',
       files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings', proxy: 'settings', appeals: 'moderation',
       notify: 'notify', feedback: 'feedback', moderation: 'moderation',
       backup: 'backup', security: 'security', settings: 'settings', admins: 'security'
