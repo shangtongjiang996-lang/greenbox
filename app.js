@@ -4308,7 +4308,9 @@ app.get('/api/resource/:id/download', async (req, res) => {
   try {
     const storage = await getStorageForRecord(record);
     const ext = resourceExt(record) || 'bin';
-    const filename = safeResourceFilename(record.originalName, `download.${ext}`);
+    const titleFallback = safeResourceFilename(record.title, `download.${ext}`);
+    const filenameFallback = /\.[a-z0-9]{1,10}$/i.test(titleFallback) ? titleFallback : `${titleFallback}.${ext}`;
+    const filename = safeResourceFilename(record.originalName, filenameFallback);
     const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
     const command = new GetObjectCommand({
       Bucket: storage.account.bucket,
