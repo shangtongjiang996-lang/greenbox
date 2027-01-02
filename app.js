@@ -362,6 +362,11 @@ app.use(async (req, res, next) => {
     return next();
   }
   if (page.startsWith('/usertool-raw/')) return next();
+  if (match && page !== '/' && !/\.html?$/i.test(page)) {
+    const queryIndex = req.url.indexOf('?');
+    req.url = page + (queryIndex >= 0 ? req.url.slice(queryIndex) : '');
+    return next();
+  }
   if (page !== '/' && !/\.html?$/i.test(page)) return next();
   const relative = page === '/' || page === '/index.html' ? 'index.html' : page.replace(/^\/+/, '');
   const root = path.resolve(__dirname, 'public');

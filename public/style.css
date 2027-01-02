@@ -1974,3 +1974,38 @@ html[lang="ja"] body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Me
 html[lang="ko"] body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
 html[lang="ar"] body { font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; }
 html[lang="ar"] :is(p, h1, h2, h3, label, button, a) { unicode-bidi: plaintext; }
+
+/* Responsive header: keep navigation and the language switcher fully visible. */
+@media (min-width: 769px) {
+  .navbar .container { max-width: 1440px; }
+  .user-area .user-name {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 769px) and (max-width: 1439px) {
+  .navbar .container {
+    flex-wrap: wrap !important;
+    row-gap: 6px;
+  }
+  .navbar .navbar-right {
+    order: 2;
+    margin-left: auto;
+  }
+  .navbar .nav-links {
+    order: 3;
+    flex: 0 0 100%;
+    justify-content: center;
+  }
+}
+@media (max-width: 768px) {
+  .user-area .user-name { display: none !important; }
+}
+@media (max-width: 380px) {
+  .navbar-right #theme-toggle { display: none !important; }
+}
+@media (max-width: 330px) {
+  .navbar-right .notif-btn { display: none !important; }
+}
