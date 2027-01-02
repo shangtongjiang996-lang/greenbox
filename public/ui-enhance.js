@@ -1073,7 +1073,7 @@
     var root = document.createElement('section');
     root.id = 'gbGrowthDashboard';
     root.setAttribute('aria-label', 'GreenBox 成长中心');
-    root.innerHTML = '<div class="gb-growth-head"><div><span class="gb-growth-kicker">GREENBOX GROWTH</span><h2>成长中心</h2><p>每天一点点，让你的 GreenBox 旅程持续成长。</p></div><span class="gb-growth-leaf" aria-hidden="true">🌱</span></div>' +
+    root.innerHTML = '<div class="gb-growth-head"><div><span class="gb-growth-kicker">GREENBOX GROWTH</span><h2>成长中心</h2><p>每天一点点，让你的 GreenBox 旅程持续成长。</p></div></div>' +
       '<div class="gb-growth-summary"><div class="gb-growth-level"><span class="gb-growth-label">当前等级</span><strong id="gbGrowthLevel">—</strong><span id="gbGrowthLevelName">加载中</span></div><div><span class="gb-growth-label">累计经验</span><strong id="gbGrowthXp">—</strong><span>XP</span></div><div><span class="gb-growth-label">连续签到</span><strong id="gbGrowthStreak">—</strong><span>天</span></div></div>' +
       '<div class="gb-growth-progress"><div><span id="gbGrowthProgressText">等级进度</span><strong id="gbGrowthProgressValue">—</strong></div><div class="gb-growth-track"><span id="gbGrowthProgressBar"></span></div></div>' +
       '<div class="gb-growth-actions"><button type="button" id="gbGrowthCheckin">每日签到 +10 XP</button><span id="gbGrowthCheckinStatus" role="status"></span></div>' +
@@ -1097,12 +1097,22 @@
       data.achievements.forEach(function (item) {
         var badge = document.createElement('span');
         badge.className = 'gb-growth-badge' + (item.unlocked ? ' unlocked' : '');
-        badge.title = item.desc;
-        badge.textContent = (item.unlocked ? '🏅 ' : '🔒 ') + item.title;
+        badge.title = item.desc + (item.unlocked ? '（已解锁）' : '（未解锁）');
+        badge.textContent = item.title;
         badges.appendChild(badge);
       });
       var button = root.querySelector('#gbGrowthCheckin');
-      if (button) { button.disabled = !!data.checkedInToday; button.textContent = data.checkedInToday ? '今日已签到' : '每日签到 +10 XP'; }
+      if (button) {
+        if (data.isAdmin) {
+          button.style.display = 'none';
+          button.disabled = true;
+          text('gbGrowthCheckinStatus', '管理员账号自动显示最高等级');
+        } else {
+          button.style.display = '';
+          button.disabled = !!data.checkedInToday;
+          button.textContent = data.checkedInToday ? '今日已签到' : '每日签到 +10 XP';
+        }
+      }
     }
     fetch('/api/user/growth', { headers: headers }).then(function (r) { if (!r.ok) throw new Error('growth'); return r.json(); }).then(render).catch(function () {
       text('gbGrowthLevelName', '成长数据暂时无法加载');
@@ -1110,14 +1120,14 @@
     });
     fetch('/api/leaderboard/growth', { headers: headers }).then(function (r) { if (!r.ok) throw new Error('ranking'); return r.json(); }).then(function (data) {
       var list = root.querySelector('#gbGrowthRanking'); list.textContent = '';
-      if (!data.entries.length) { var empty = document.createElement('li'); empty.textContent = '还没有上榜记录，来完成首次签到吧。'; list.appendChild(empty); }
+      if (!data.entries.length) { var empty = document.createElement('li'); empty.textContent = data.isAdmin ? '暂无其他用户的成长记录。' : '还没有上榜记录，来完成首次签到吧。'; list.appendChild(empty); }
       data.entries.forEach(function (item, index) {
         var li = document.createElement('li');
         var name = document.createElement('span'); name.textContent = (index + 1) + '. ' + (item.displayName || item.username);
         var score = document.createElement('strong'); score.textContent = item.xp + ' XP';
         li.appendChild(name); li.appendChild(score); list.appendChild(li);
       });
-      text('gbGrowthMyRank', data.myRank ? '我的排名：第 ' + data.myRank + ' 名' : '完成签到即可加入排行榜');
+      text('gbGrowthMyRank', data.isAdmin ? '管理员账号不参与成长排行榜' : (data.myRank ? '我的排名：第 ' + data.myRank + ' 名' : '完成签到即可加入排行榜'));
     }).catch(function () { var list = root.querySelector('#gbGrowthRanking'); if (list) list.textContent = '排行榜暂时不可用'; });
     root.querySelector('#gbGrowthCheckin').addEventListener('click', function () {
       var button = this; button.disabled = true; text('gbGrowthCheckinStatus', '正在签到…');

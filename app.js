@@ -356,6 +356,10 @@ app.use(async (req, res, next) => {
   const match = req.path.match(/^\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\/|$)(.*)$/i);
   const locale = match ? (match[1].toLowerCase() === 'pt-br' ? 'pt-BR' : match[1].toLowerCase()) : 'zh-CN';
   let page = match ? (match[2] || '/') : req.path;
+  if (page === '/admin.html') {
+    if (match) return res.redirect('/admin.html');
+    return next();
+  }
   if (/^\/(?:tool|usertool)\/[a-zA-Z0-9_-]+\/?$/.test(page)) {
     req.gbLocale = locale;
     if (match) req.url = req.url.slice(match[0].length) || '/';
@@ -9348,15 +9352,23 @@ async function awardGrowthAction(username, eventId, baseXp, reason) {
     return { awardedXp: 0, error: true };
   }
 }
+async function isAdminAccount(username) {
+  if (!username) return false;
+  if (username === 'admin') return true;
+  const users = await kvGet('users') || {};
+  return !!(users[username] && users[username].role === 'admin');
+}
+const GROWTH_ADMIN_STATE = Object.freeze({ xp: 2000, streak: 30, totalCheckins: 30, lastCheckin: null });
 async function getGrowthState(username) {
-  const state = await kvGet('user_growth:' + username) || {};
+  const isAdmin = await isAdminAccount(username);
+  const state = isAdmin ? GROWTH_ADMIN_STATE : (await kvGet('user_growth:' + username) || {});
   const safe = {
     xp: Math.max(0, Number(state.xp) || 0),
     streak: Math.max(0, Number(state.streak) || 0),
     totalCheckins: Math.max(0, Number(state.totalCheckins) || 0),
     lastCheckin: state.lastCheckin || null,
   };
-  return { ...safe, level: growthLevel(safe.xp), achievements: growthAchievements(safe) };
+  return { ...safe, isAdmin, level: growthLevel(safe.xp), achievements: growthAchievements(safe) };
 }
 // 公开主页仅展示成长等级、经验和已解锁徽章，不返回签到日期等内部状态。
 app.get('/api/user/growth/public/:username', async (req, res) => {
@@ -9383,7 +9395,7 @@ app.get('/api/user/growth', async (req, res) => {
 app.post('/api/user/growth/checkin', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
-  if (session.username === 'admin') return res.status(403).json({ error: '管理员账号不参与成长积分' });
+  if (await isAdminAccount(session.username)) return res.status(403).json({ error: '管理员账号不参与成长积分' });
   const today = growthDayKey();
   try {
     const state = await kvWithLock('user_growth:' + session.username, async () => {
@@ -9412,10 +9424,12 @@ app.get('/api/leaderboard/growth', async (req, res) => {
   if (!session) return res.status(401).json({ error: '请先登录' });
   try {
     const keys = await kvScan('user_growth:*', 200);
+    const adminUsers = await kvGet('users') || {};
+    const isAdminUser = (name) => name === 'admin' || !!(adminUsers[name] && adminUsers[name].role === 'admin');
     const rows = [];
     for (const key of keys.slice(0, 500)) {
       const username = key.slice('user_growth:'.length);
-      if (!username || username === 'admin') continue;
+      if (!username || isAdminUser(username)) continue;
       const state = await kvGet(key) || {};
       const xp = Math.max(0, Number(state.xp) || 0);
       if (!xp) continue;
@@ -9424,7 +9438,7 @@ app.get('/api/leaderboard/growth', async (req, res) => {
     }
     rows.sort((x, y) => y.xp - x.xp || x.username.localeCompare(y.username));
     const top = rows.slice(0, 20);
-    res.json({ success: true, entries: top, myRank: rows.findIndex(item => item.username === session.username) + 1 || null });
+    res.json({ success: true, entries: top, isAdmin: isAdminUser(session.username), myRank: rows.findIndex(item => item.username === session.username) + 1 || null });
   } catch (error) {
     res.status(503).json({ error: '排行榜暂时不可用' });
   }

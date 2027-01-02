@@ -525,7 +525,6 @@
           <div class="user-growth-level"><span id="publicGrowthName">—</span><span class="user-growth-level-tag" id="publicGrowthLevel">Lv.—</span></div>
           <div class="user-growth-xp"><strong id="publicGrowthXp">0</strong> XP</div>
         </div>
-        <div class="user-growth-leaf" aria-hidden="true">🌱</div>
       </div>
       <div class="user-growth-track" role="progressbar" aria-label="成长等级进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="publicGrowthBar"><span id="publicGrowthFill"></span></div>
       <div class="user-growth-progress-label" id="publicGrowthProgress">成长进度</div>
@@ -905,7 +904,7 @@
       const badges = Array.isArray(data.achievements) ? data.achievements : [];
       const badgeBox = document.getElementById('publicGrowthBadges');
       badgeBox.innerHTML = badges.length
-        ? badges.map(item => '<span class="user-growth-badge">🏅 ' + esc(item.title || '成长成就') + '</span>').join('')
+        ? badges.map(item => '<span class="user-growth-badge">' + esc(item.title || '成长成就') + '</span>').join('')
         : '<span class="user-growth-muted">继续签到和参与社区活动，解锁更多成就</span>';
       card.style.display = 'block';
     } catch (error) {

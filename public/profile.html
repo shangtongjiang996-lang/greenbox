@@ -422,7 +422,6 @@
               <div class="profile-growth-level"><span id="growthLevelName">加载中...</span><span class="profile-growth-level-tag" id="growthLevelNumber">Lv.-</span></div>
               <div class="profile-growth-xp"><strong id="growthXp">—</strong> XP · 连续签到 <strong id="growthStreak">—</strong> 天</div>
             </div>
-            <div class="profile-growth-leaf" aria-hidden="true">🌱</div>
           </div>
           <div class="profile-growth-track" role="progressbar" aria-label="当前等级进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="growthProgressBar"><span id="growthProgressFill"></span></div>
           <div class="profile-growth-progress-label" id="growthProgressLabel">正在读取成长进度…</div>
@@ -728,8 +727,8 @@
           : '已达到当前最高等级，继续保持！';
         const badges = Array.isArray(data.achievements) ? data.achievements : [];
         document.getElementById('growthBadges').innerHTML = badges.length ? badges.map(item =>
-          '<span class="profile-growth-badge' + (item.unlocked ? ' unlocked' : '') + '" title="' + trustEsc(item.desc || '') + '">' +
-          (item.unlocked ? '🏅 ' : '🔒 ') + trustEsc(item.title || '成长成就') + '</span>'
+          '<span class="profile-growth-badge' + (item.unlocked ? ' unlocked' : '') + '" title="' + trustEsc((item.desc || '') + (item.unlocked ? '（已解锁）' : '（未解锁）')) + '">' +
+          trustEsc(item.title || '成长成就') + '</span>'
         ).join('') : '<span class="profile-growth-muted">完成签到和社区活动即可解锁成就</span>';
       } catch (error) {
         document.getElementById('growthLevelName').textContent = '暂时无法加载';
