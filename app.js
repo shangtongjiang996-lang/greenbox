@@ -387,6 +387,11 @@ function cleanTitle(input, fallback = '未命名资源', max = 100) {
   const s = String(input || '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim();
   return s ? s.slice(0, max) : fallback;
 }
+function safeResourceFilename(input, fallback = 'download.bin') {
+  let name = String(input || '').replace(/[\\/]/g, '_').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  name = name.replace(/^\.+$/, '').slice(0, 180);
+  return name || fallback;
+}
 function toHex(buffer) { return Array.from(new Uint8Array(buffer)).map(b=>b.toString(16).padStart(2,'0')).join(''); }
 function clientIp(req) { return req.headers['cf-connecting-ip'] || req.ip || 'unknown'; }
 
@@ -3750,7 +3755,7 @@ app.post('/api/resource/offline', async (req, res) => {
     const playUrl = await getSignedUrl(getStorageClient(storage), new GetObjectCommand({ Bucket: storage.bucket, Key: objectKey }), { expiresIn: 7 * 24 * 3600 });
     const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
     const record = {
-      id: resourceId, objectKey, playUrl,
+      id: resourceId, objectKey, playUrl, originalName: safeResourceFilename(nameFromUrl),
       title: cleanTitle(titleInput || nameFromUrl.replace(/\.[^.]+$/, '')),
       category, fileSize: size, uploader: session.username, type: 'file',
       storageId: storage.id, storageName: storage.name, createdAt: Date.now(),
@@ -3802,7 +3807,7 @@ app.post('/api/resource/confirm', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
 
-  const { objectKey, fileSize, title, category } = req.body;
+  const { objectKey, fileSize, title, category, filename } = req.body;
   if (!objectKey || !fileSize) return res.status(400).json({ error: '参数缺失' });
   const storage = await getStorageAccount(req.body.storageId);
   if (!storage || !storage.bucket) return res.status(400).json({ error: '存储分区不存在' });
@@ -3826,6 +3831,7 @@ app.post('/api/resource/confirm', async (req, res) => {
     id: resourceId,
     objectKey,
     playUrl,
+    originalName: safeResourceFilename(filename, String(objectKey).split('/').pop() || 'download.bin'),
     title: cleanTitle(title),
     category: ['movie', 'music', 'software', 'other'].includes(category) ? category : 'other',
     fileSize,
@@ -4291,6 +4297,33 @@ app.get('/api/user/resources', async (req, res) => {
   res.json({ items: items.slice(0, 500) });
 });
 
+app.get('/api/resource/:id/download', async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
+  const record = await kvGet(`resource:${id}`);
+  if (!record) return res.status(404).json({ error: '资源不存在' });
+  if (record.type === 'link' || !record.objectKey || record.objectKey === 'external') {
+    return res.status(400).json({ error: '外链资源请使用打开链接' });
+  }
+  try {
+    const storage = await getStorageForRecord(record);
+    const ext = resourceExt(record) || 'bin';
+    const filename = safeResourceFilename(record.originalName, `download.${ext}`);
+    const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    const command = new GetObjectCommand({
+      Bucket: storage.account.bucket,
+      Key: record.objectKey,
+      ResponseContentDisposition: `attachment; filename*=UTF-8''${encoded}`,
+    });
+    const url = await getSignedUrl(storage.client, command, { expiresIn: 15 * 60 });
+    res.set('Cache-Control', 'no-store');
+    res.json({ url, filename });
+  } catch (e) {
+    console.error('资源下载签名失败:', id, e.message);
+    res.status(500).json({ error: '下载链接生成失败' });
+  }
+});
+
 app.get('/api/resource/:id', async (req, res) => {
   const id = String(req.params.id || '');
   if (!/^res_[a-zA-Z0-9]+$/.test(id)) return res.status(400).json({ error: '资源 ID 无效' });
@@ -4507,7 +4540,7 @@ app.post('/api/resource/multipart/complete', async (req, res) => {
   try {
     const session = await getSession(getBearerToken(req));
     if (!session) return res.status(401).json({ error: '请先登录' });
-    const { key, uploadId, title, category } = req.body || {};
+    const { key, uploadId, title, category, originalName } = req.body || {};
     if (!isOwnResourceKey(key, session.username)) return res.status(403).json({ error: '无权访问' });
     const storage = await getStorageAccount(req.body.storageId);
     if (!storage || !storage.bucket) return res.status(400).json({ error: '存储分区不存在' });
@@ -4549,6 +4582,7 @@ app.post('/api/resource/multipart/complete', async (req, res) => {
       id: resourceId,
       objectKey: key,
       playUrl,
+      originalName: safeResourceFilename(originalName, String(key).split('/').pop() || 'download.bin'),
       title: cleanTitle(title),
       category: ['movie', 'music', 'software', 'other'].includes(category) ? category : 'other',
       fileSize: total,
@@ -10257,7 +10291,7 @@ app.post('/api/forum/video', forumVideoUpload.single('video'), async (req, res) 
     const resourceId = 'res_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
     const category = ['movie', 'music', 'software', 'other'].includes(req.body.category) ? req.body.category : 'movie';
     const record = {
-      id: resourceId, objectKey, playUrl, title: cleanTitle(req.body.title || req.file.originalname || '视频'),
+      id: resourceId, objectKey, playUrl, originalName: safeResourceFilename(req.file.originalname || 'video.mp4'), title: cleanTitle(req.body.title || req.file.originalname || '视频'),
       category, fileSize: size, uploader: session.username, type: 'file',
       storageId: storage.id, storageName: storage.name, createdAt: Date.now(),
     };
