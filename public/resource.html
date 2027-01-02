@@ -125,7 +125,7 @@
       (r.storageName ? ' · ' + esc(r.storageName) : '') + '</div></div></div>' +
       '<section class="rd-card">' + previewHtml(r) +
       '<div class="rd-actions">' +
-      '<a class="primary" href="' + esc(r.playUrl || '#') + '" target="_blank" rel="noopener">' + downloadLabel + '</a>' +
+      '<a class="primary" href="' + (r.type === 'link' ? esc(r.playUrl || '#') : '/api/resource/' + encodeURIComponent(r.id) + '/download') + '" target="_blank" rel="noopener">' + downloadLabel + '</a>' +
       '<a href="' + shareForum + '">分享到论坛</a>' +
       '<a href="' + shareDM + '">分享到私聊</a>' +
       '<button type="button" id="rdCopy">复制详情链接</button>' +
