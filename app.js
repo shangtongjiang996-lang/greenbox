@@ -291,9 +291,9 @@ function gbLocalizeHtml(html, locale, page) {
     '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
   const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) +
     ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);' +
-    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):(saved||"");' +
+    'var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):"";' +
     'function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-cn")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}' +
-    'if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=pick(langs[0]);' +
+    'if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=saved||pick(langs[0]);' +
     'if(active!=="zh-CN"){location.replace("/"+active+(p==="/"?"/":p)+location.search+location.hash);return;}}' +
     'window.GB_LOCALE=active;document.documentElement.lang=active;document.documentElement.dir=active==="ar"?"rtl":"ltr";' +
     '}catch(e){window.GB_LOCALE="zh-CN";}})();</script>';
