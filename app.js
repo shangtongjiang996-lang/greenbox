@@ -4452,7 +4452,14 @@ app.get('/api/favorites/shared/:token', async (req, res) => {
   if (!/^fs_[a-f0-9]{24}$/.test(token)) return res.status(404).json({ error: '分享链接不存在或已失效' });
   const share = await kvGet('favorite_share:' + token);
   if (!share) return res.status(404).json({ error: '分享链接不存在或已失效' });
-  res.json({ owner: share.owner || '', createdAt: share.createdAt || 0, items: Array.isArray(share.items) ? share.items : [] });
+  const snapshot = Array.isArray(share.items) ? share.items : [];
+  const visibleItems = [];
+  for (const item of snapshot) {
+    if (!item || item.module !== 'resource') { if (item) visibleItems.push(item); continue; }
+    const record = await kvGet('resource:' + item.id);
+    if (record && resourceVisibility(record) === 'public') visibleItems.push(item);
+  }
+  res.json({ owner: share.owner || '', createdAt: share.createdAt || 0, items: visibleItems });
 });
 
 app.get('/api/user/resources', async (req, res) => {
