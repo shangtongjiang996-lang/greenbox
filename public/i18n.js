@@ -196,16 +196,38 @@
     if (dict && window.MutationObserver) {
       var observer = new MutationObserver(function (records) {
         records.forEach(function (record) {
+          if (record.type === 'characterData') {
+            var textNode = record.target;
+            var value = String(textNode.nodeValue || '').trim();
+            if (value && Object.prototype.hasOwnProperty.call(dict, value)) {
+              textNode.nodeValue = textNode.nodeValue.replace(value, dict[value]);
+            }
+            return;
+          }
+          if (record.type === 'attributes') {
+            var element = record.target, attr = record.attributeName;
+            var attrValue = element.getAttribute(attr);
+            if (attrValue && Object.prototype.hasOwnProperty.call(dict, attrValue)) {
+              element.setAttribute(attr, dict[attrValue]);
+            }
+            return;
+          }
           record.addedNodes.forEach(function (node) {
             if (node.nodeType === 1) translate(node, dict);
             else if (node.nodeType === 3) {
-              var value = node.nodeValue.trim();
-              if (Object.prototype.hasOwnProperty.call(dict, value)) node.nodeValue = node.nodeValue.replace(value, dict[value]);
+              var value = String(node.nodeValue || '').trim();
+              if (value && Object.prototype.hasOwnProperty.call(dict, value)) node.nodeValue = node.nodeValue.replace(value, dict[value]);
             }
           });
         });
       });
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['aria-label', 'title', 'placeholder']
+      });
     }
     document.documentElement.classList.add('gb-i18n-ready');
   }
