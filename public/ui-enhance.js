@@ -1138,6 +1138,67 @@
     });
   }
 
+  // ===== 每日金句（按本地日期轮换，所有导航页共用） =====
+  var DAILY_QUOTES = [
+    { text: '“门前乌桕树，霜月迷行处。”', source: '——【清代】顾贞观《菩萨蛮·山城夜半催金柝》' },
+    { text: '“海上生明月，天涯共此时。”', source: '——【唐代】张九龄《望月怀远》' },
+    { text: '“行到水穷处，坐看云起时。”', source: '——【唐代】王维《终南别业》' },
+    { text: '“山重水复疑无路，柳暗花明又一村。”', source: '——【宋代】陆游《游山西村》' },
+    { text: '“长风破浪会有时，直挂云帆济沧海。”', source: '——【唐代】李白《行路难·其一》' },
+    { text: '“竹杖芒鞋轻胜马，谁怕？一蓑烟雨任平生。”', source: '——【宋代】苏轼《定风波·莫听穿林打叶声》' },
+    { text: '“采菊东篱下，悠然见南山。”', source: '——【东晋】陶渊明《饮酒·其五》' },
+    { text: '“问渠那得清如许？为有源头活水来。”', source: '——【宋代】朱熹《观书有感·其一》' },
+    { text: '“春风得意马蹄疾，一日看尽长安花。”', source: '——【唐代】孟郊《登科后》' },
+    { text: '“醉后不知天在水，满船清梦压星河。”', source: '——【元代】唐珙《题龙阳县青草湖》' },
+    { text: '“今夜月明人尽望，不知秋思落谁家。”', source: '——【唐代】王建《十五夜望月寄杜郎中》' },
+    { text: '“千磨万击还坚劲，任尔东西南北风。”', source: '——【清代】郑燮《竹石》' }
+  ];
+  var DAILY_QUOTE_ANCHOR_DAY = Date.UTC(2027, 0, 2);
+  function getDailyQuoteIndex(date) {
+    var today = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    var offset = Math.floor((today - DAILY_QUOTE_ANCHOR_DAY) / 86400000);
+    var total = DAILY_QUOTES.length;
+    return ((offset % total) + total) % total;
+  }
+  function hydrateSiteFooter(root) {
+    if (!root || !root.querySelectorAll) return;
+    var quote = DAILY_QUOTES[getDailyQuoteIndex(new Date())];
+    var blocks = root.querySelectorAll('[data-gb-daily-quote]');
+    for (var i = 0; i < blocks.length; i++) {
+      var text = blocks[i].querySelector('[data-gb-quote-text]');
+      var source = blocks[i].querySelector('[data-gb-quote-source]');
+      if (text) text.textContent = quote.text;
+      if (source) source.textContent = quote.source;
+    }
+  }
+  window.gbHydrateSiteFooter = hydrateSiteFooter;
+  function setupSiteFooter() {
+    function currentDay() {
+      var d = new Date();
+      return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+    }
+    function hydrateAll() {
+      hydrateSiteFooter(document);
+      var hosts = document.querySelectorAll('.gb-view-host');
+      for (var i = 0; i < hosts.length; i++) {
+        if (hosts[i].shadowRoot) hydrateSiteFooter(hosts[i].shadowRoot);
+      }
+    }
+    var lastDay = currentDay();
+    hydrateAll();
+    setInterval(function () {
+      var day = currentDay();
+      if (day === lastDay) return;
+      lastDay = day;
+      hydrateAll();
+    }, 60000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      var day = currentDay();
+      if (day !== lastDay) { lastDay = day; hydrateAll(); }
+    });
+  }
+
   function boot() {
     injectStyle();
     setupScrollLock();
@@ -1151,6 +1212,7 @@
     setupHomeRecentTools();
     setupHomeWorkspace();
     setupGrowthDashboard();
+    setupSiteFooter();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

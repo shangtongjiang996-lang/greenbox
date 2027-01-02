@@ -2009,3 +2009,115 @@ html[lang="ar"] :is(p, h1, h2, h3, label, button, a) { unicode-bidi: plaintext; 
 @media (max-width: 330px) {
   .navbar-right .notif-btn { display: none !important; }
 }
+
+
+/* ===== 页脚：每日金句与计算服务标识 ===== */
+footer.gb-site-footer {
+  margin-top: 3.6rem;
+  padding: 1.55rem 0 2rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  color: var(--muted);
+  font-size: .9rem;
+}
+footer.gb-site-footer .container { max-width: 1120px; }
+.gb-daily-quote {
+  position: relative;
+  margin: 0 0 1.25rem;
+  padding: 1.05rem 1.4rem 1.05rem 1.6rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--primary-light) 0%, var(--card-bg) 64%);
+  box-shadow: var(--shadow);
+}
+.gb-daily-quote::before {
+  content: "\201C";
+  position: absolute;
+  top: -.5rem;
+  right: 1.15rem;
+  color: var(--primary);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 5.2rem;
+  line-height: 1;
+  opacity: .13;
+  pointer-events: none;
+  user-select: none;
+}
+.gb-daily-quote-head { display: flex; align-items: center; gap: .65rem; margin-bottom: .35rem; }
+.gb-daily-quote-label {
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary-dark);
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .18em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.gb-daily-quote-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-right: .4rem;
+  border-radius: 50%;
+  background: var(--primary);
+  flex: none;
+}
+.gb-daily-quote-line { flex: 1; height: 1px; min-width: 1rem; background: linear-gradient(90deg, var(--border), transparent); }
+.gb-daily-quote-text {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
+  font-size: clamp(1.04rem, 1.5vw, 1.22rem);
+  font-weight: 500;
+  line-height: 1.8;
+  letter-spacing: .015em;
+}
+.gb-daily-quote-source {
+  display: block;
+  margin: .28rem 0 0;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: .78rem;
+  line-height: 1.65;
+}
+.gb-footer-base {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8rem 1.4rem;
+  flex-wrap: wrap;
+  padding-top: .15rem;
+}
+.gb-footer-copyright { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.6; }
+.gb-hosting-credit {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0;
+  padding: .42rem .95rem .42rem .72rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: .87rem;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: .01em;
+}
+.gb-hosting-icon { width: 17px; height: 17px; flex: none; color: var(--primary); }
+.gb-hosting-credit strong { margin: 0 .12em; color: var(--primary); font-weight: 800; letter-spacing: .03em; }
+@media (max-width: 640px) {
+  footer.gb-site-footer { margin-top: 2.6rem; padding: 1.2rem 0 1.6rem; }
+  .gb-daily-quote { padding: .95rem 1rem .95rem 1.15rem; border-radius: 14px; }
+  .gb-daily-quote::before { top: -.35rem; right: .75rem; font-size: 4.2rem; }
+  .gb-daily-quote-text { font-size: 1.02rem; line-height: 1.75; }
+  .gb-daily-quote-source { font-size: .74rem; }
+  .gb-footer-base { flex-direction: column; align-items: center; justify-content: center; gap: .7rem; text-align: center; }
+  .gb-hosting-credit { font-size: .84rem; padding: .4rem .85rem .4rem .66rem; }
+}
