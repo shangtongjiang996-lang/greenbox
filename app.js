@@ -8,6 +8,8 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 const multer = require('multer');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const dns = require('dns').promises;
 const {
   kvGet, kvGetRaw, kvPut, kvPutRaw, kvDelete, kvScan, kvList, kvIncr, kvIncrBy,
@@ -245,6 +247,72 @@ app.use(compression({
 app.use('/api/update', bodyParser.json({ limit: '5mb' }));
 app.use('/api/create', bodyParser.json({ limit: '3mb' }));
 app.use(bodyParser.json({ limit: '256kb' }));
+// ===== Global locale routing + server-rendered multilingual SEO =====
+const GB_LOCALES = ['zh-CN', 'en', 'es', 'fr', 'de', 'ja', 'ko', 'pt-BR', 'ar'];
+const GB_SEO = {
+  '/': {
+    'zh-CN': ['GreenBox - 免费在线工具箱、五子棋、资源中心与社区', 'GreenBox 提供免费的在线工具、五子棋游戏、资源分享、创作工具和社区交流。'],
+    en: ['GreenBox - Free Online Tools, Games & Community', 'Explore free online tools, Gomoku games, a resource library, creative tools and a global community on GreenBox.'],
+    es: ['GreenBox - Herramientas gratuitas, juegos y comunidad', 'Explora herramientas gratuitas, Gomoku, una biblioteca de recursos y una comunidad global en GreenBox.'],
+    fr: ['GreenBox - Outils gratuits, jeux et communauté', 'Découvrez des outils gratuits, le jeu Gomoku, une bibliothèque de ressources et une communauté mondiale sur GreenBox.'],
+    de: ['GreenBox - Kostenlose Online-Tools, Spiele & Community', 'Entdecke kostenlose Online-Tools, Gomoku, eine Ressourcenbibliothek und eine globale Community auf GreenBox.'],
+    ja: ['GreenBox - 無料オンラインツール・ゲーム・コミュニティ', '無料オンラインツール、五目並べ、リソースライブラリ、クリエイティブ機能を提供するGreenBox。'],
+    ko: ['GreenBox - 무료 온라인 도구, 게임 및 커뮤니티', 'GreenBox에서 무료 온라인 도구, 오목 게임, 자료실 및 글로벌 커뮤니티를 만나보세요.'],
+    'pt-BR': ['GreenBox - Ferramentas grátis, jogos e comunidade', 'Explore ferramentas online gratuitas, Gomoku, biblioteca de recursos e uma comunidade global no GreenBox.'],
+    ar: ['GreenBox - أدوات مجانية وألعاب ومجتمع', 'اكتشف أدوات مجانية عبر الإنترنت ولعبة Gomoku ومكتبة موارد ومجتمعًا عالميًا على GreenBox.']
+  },
+  '/resources.html': {
+    'zh-CN': ['资源中心 - 免费下载与在线播放 - GreenBox', '浏览社区分享的文件、视频、音乐和软件，并在线预览或下载。'],
+    en: ['Resource Library - Browse, Stream & Download | GreenBox', 'Discover community-shared files, videos, music and software. Preview and download resources on GreenBox.'],
+    es: ['Biblioteca de recursos - Explorar y descargar | GreenBox', 'Descubre archivos, vídeos, música y software compartidos por la comunidad.'],
+    fr: ['Bibliothèque de ressources - Parcourir et télécharger | GreenBox', 'Découvrez des fichiers, vidéos, musiques et logiciels partagés par la communauté.'],
+    de: ['Ressourcenbibliothek - Entdecken und herunterladen | GreenBox', 'Entdecke Dateien, Videos, Musik und Software aus der Community.'],
+    ja: ['リソースライブラリ - 閲覧・再生・ダウンロード | GreenBox', 'コミュニティが共有するファイル、動画、音楽、ソフトウェアを閲覧できます。'],
+    ko: ['자료실 - 탐색, 재생 및 다운로드 | GreenBox', '커뮤니티에서 공유한 파일, 동영상, 음악 및 소프트웨어를 찾아보세요.'],
+    'pt-BR': ['Biblioteca de recursos - Navegue e baixe | GreenBox', 'Encontre arquivos, vídeos, músicas e softwares compartilhados pela comunidade.'],
+    ar: ['مكتبة الموارد - تصفح وتنزيل | GreenBox', 'اكتشف الملفات ومقاطع الفيديو والموسيقى والبرامج التي يشاركها المجتمع.']
+  }
+};
+function gbEscapeHtml(value) { return String(value).replace(/&/g, '&amp;').replace(/\"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function gbLocalePath(locale, page) { const normalized = page === '/index.html' ? '/' : (page || '/'); return locale === 'zh-CN' ? normalized : '/' + locale + (normalized.charAt(0) === '/' ? normalized : '/' + normalized); }
+function gbSeoFor(page, locale, html) { const entries = GB_SEO[page] || GB_SEO['/']; if (entries[locale]) return entries[locale]; return entries.en || entries['zh-CN']; }
+function gbLocalizeHtml(html, locale, page) {
+  const seo = gbSeoFor(page, locale, html);
+  const canonical = 'https://greenboxhweb.com' + gbLocalePath(locale, page);
+  const alternates = GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, page) + '">').join('\n') + '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + '">';
+  const bootstrap = '<script data-gb-locale-bootstrap>(function(){try{var L=' + JSON.stringify(GB_LOCALES) + ';var p=location.pathname;var m=p.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)/i);var saved=localStorage.getItem("gb_locale");var active=m?(m[1].toLowerCase()==="pt-br"?"pt-BR":m[1]):(saved||"");function pick(v){v=String(v||"").toLowerCase();if(v==="zh"||v.indexOf("zh-cn")===0)return"zh-CN";if(v.indexOf("pt")===0)return"pt-BR";var c=v.split("-")[0];return L.indexOf(c)>=0?c:"en";}if(!active){var langs=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||"en"];active=pick(langs[0]);if(active!=="zh-CN"){location.replace("/"+active+(p==="/"?"/":p)+location.search+location.hash);return;}}window.GB_LOCALE=active;document.documentElement.lang=active;document.documentElement.dir=active==="ar"?"rtl":"ltr";}catch(e){window.GB_LOCALE="zh-CN";}})();</script>';
+  let out = html.replace(/<html\\b([^>]*)>/i, function (_, attrs) { attrs = attrs.replace(/\\s+lang=(['\"]).*?\\1/i, '').replace(/\\s+dir=(['\"]).*?\\1/i, ''); return '<html' + attrs + ' lang="' + locale + '" dir="' + (locale === 'ar' ? 'rtl' : 'ltr') + '>'; });
+  out = out.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>/i, '<title>' + gbEscapeHtml(seo[0]) + '</title>');
+  const desc = '<meta name="description" content="' + gbEscapeHtml(seo[1]) + '">';
+  if (/<meta\\s+name=['\"]description['\"][^>]*>/i.test(out)) out = out.replace(/<meta\\s+name=['\"]description['\"][^>]*>/i, desc); else out = out.replace(/<\\/head>/i, desc + '\\n</head>');
+  const canon = '<link rel="canonical" href="' + canonical + '">';
+  if (/<link\\s+rel=['\"]canonical['\"][^>]*>/i.test(out)) out = out.replace(/<link\\s+rel=['\"]canonical['\"][^>]*>/i, canon); else out = out.replace(/<\\/head>/i, canon + '\\n</head>');
+  out = out.replace(/<link\\s+rel=['\"]alternate['\"][^>]*>\\s*/gi, '');
+  out = out.replace(/<\\/head>/i, alternates + '\\n</head>');
+  out = out.replace(/<meta\\s+property=['\"]og:title['\"][^>]*>/i, '<meta property="og:title" content="' + gbEscapeHtml(seo[0]) + '">');
+  out = out.replace(/<meta\\s+property=['\"]og:description['\"][^>]*>/i, '<meta property="og:description" content="' + gbEscapeHtml(seo[1]) + '">');
+  out = out.replace(/<meta\\s+property=['\"]og:url['\"][^>]*>/i, '<meta property="og:url" content="' + canonical + '">');
+  if (!out.includes('/i18n.js')) out = out.replace(/<\\/head>/i, '<script src="/i18n.js" defer></script>\\n</head>');
+  if (locale !== 'zh-CN') out = out.replace("location.replace('/index.html#/", "location.replace('/" + locale + "/index.html#/");
+  return out.replace(/<head\\b[^>]*>/i, function (tag) { return tag + '\\n' + bootstrap; });
+}
+app.use(async (req, res, next) => {
+  if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/socket.io/') || req.path.startsWith('/tool/') || req.path.startsWith('/usertool/')) return next();
+  const match = req.path.match(/^\\/(en|es|fr|de|ja|ko|pt-BR|ar|zh-CN)(?=\\/|$)(.*)$/i);
+  const locale = match ? (match[1].toLowerCase() === 'pt-br' ? 'pt-BR' : match[1]) : 'zh-CN';
+  let page = match ? (match[2] || '/') : req.path;
+  if (page !== '/' && !/\\.html?$/i.test(page)) return next();
+  const relative = page === '/' || page === '/index.html' ? 'index.html' : page.replace(/^\\/+/, '');
+  const root = path.resolve(__dirname, 'public');
+  const filePath = path.resolve(root, relative);
+  if (filePath !== path.join(root, 'index.html') && !filePath.startsWith(root + path.sep)) return next();
+  try {
+    const source = await fs.promises.readFile(filePath, 'utf8');
+    const seoPage = page === '/index.html' ? '/' : page;
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('html').send(gbLocalizeHtml(source, locale, seoPage));
+  } catch (error) { if (error && error.code === 'ENOENT') return next(); next(error); }
+});
 app.use(express.static('public', {
   maxAge: '1h',
   setHeaders(res, filePath) {
@@ -307,48 +375,20 @@ app.get('/sitemap.xml', async (req, res) => {
   res.type('application/xml');
   const baseUrl = 'https://greenboxhweb.com';
   const today = new Date().toISOString().split('T')[0];
-  
-  const staticPages = [
-    '',
-    '/tools.html',
-    '/changelog.html',
-    '/forum.html',
-    '/resources.html',
-    '/gomoku-online.html',
-    '/gomoku-ai.html',
-    '/gomoku-rankings.html',
-    '/gomoku-replay.html',
-    '/function-plotter.html',
-    '/other.html',
-    '/feedback.html',
-    '/submit-tool.html',
-    '/status.html',
-    '/login.html',
-    '/register.html'
-  ];
-
+  const staticPages = ['/', '/tools.html', '/changelog.html', '/forum.html', '/resources.html', '/gomoku-online.html', '/gomoku-ai.html', '/gomoku-rankings.html', '/gomoku-replay.html', '/function-plotter.html', '/other.html', '/feedback.html', '/submit-tool.html', '/status.html', '/login.html', '/register.html'];
   const data = (await kvGet('site_data')) || { tools: [] };
-  const toolPages = Array.isArray(data.tools)
-    ? data.tools
-      .map(t => t && t.url)
-      .filter(url => typeof url === 'string' && (url.startsWith('/tool/') || url.startsWith('/usertool/')))
-    : [];
-  const pages = Array.from(new Set(staticPages.concat(toolPages)));
-
-  let xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`;
-
+  const toolPages = Array.isArray(data.tools) ? data.tools.map(t => t && t.url).filter(url => typeof url === 'string' && (url.startsWith('/tool/') || url.startsWith('/usertool/'))) : [];
+  const pages = Array.from(new Set(staticPages));
+  const escXml = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">';
   pages.forEach(page => {
-    xml += `
-  <url>
-    <loc>${baseUrl}${page}</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>${page === '' ? 'daily' : 'weekly'}</changefreq>
-    <priority>${page === '' ? '1.0' : (page.startsWith('/tool/') || page.startsWith('/usertool/') ? '0.7' : '0.8')}</priority>
-  </url>`;
+    const localized = GB_LOCALES.map(locale => ({ locale, url: baseUrl + gbLocalePath(locale, page) }));
+    localized.forEach(entry => {
+      xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>' + (page === '/' ? 'daily' : 'weekly') + '</changefreq>\n    <priority>' + (page === '/' ? '1.0' : '0.8') + '</priority>\n' + localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') + '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + page) + '" />\n  </url>';
+    });
   });
-
-  xml += `\n</urlset>`;
+  toolPages.forEach(page => { xml += '\n  <url><loc>' + escXml(baseUrl + page) + '</loc><lastmod>' + today + '</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>'; });
+  xml += '\n</urlset>';
   res.send(xml);
 });
 // ===== 自动处理无后缀的页面访问（如 /login 重定向到 /login.html） =====
