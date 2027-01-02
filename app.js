@@ -814,6 +814,7 @@ const ADMIN_PERMISSION_CATALOG = [
   { key: 'review', label: '工具审核' },
   { key: 'changelog', label: '更新日志' },
   { key: 'users', label: '用户管理' },
+  { key: 'analytics', label: '数据报表' },
   { key: 'files', label: '文件管理' },
   { key: 'rooms', label: '房间管理' },
   { key: 'chat', label: 'AI 助手' },
@@ -842,6 +843,7 @@ async function getAdminPermissionEntry(username) {
 
 function adminPermissionForPath(path) {
   if (path === '/permissions/me') return null;
+  if (path.startsWith('/dashboard/reports')) return 'analytics';
   if (path.startsWith('/permissions')) return 'security';
   if (path.startsWith('/users/role') || /^\/users\/[^/]+\/permissions/.test(path)) return 'security';
   if (/^\/users\/[^/]+\/sessions/.test(path)) return 'security';
