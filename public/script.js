@@ -1326,7 +1326,7 @@ const THEME_ICON = {
 (function () {
   var DB_NAME = 'gb_upload_files_v1';
   var STORE = 'files';
-  var TTL_MS = 24 * 60 * 60 * 1000;
+  var TTL_MS = 7 * 24 * 60 * 60 * 1000;
   var MAX_STORE_BYTES = 512 * 1024 * 1024;
   var dbPromise = null;
 

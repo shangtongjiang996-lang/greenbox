@@ -390,6 +390,7 @@
   let resourceQueue = [];
   let uploading = false;
   let paused = false;
+  let resumeRequested = false;
   let currentXhrs = new Set();
   let resourcePartProgress = new Map();
   let resourceUploadRun = { startedAt: 0, startBytes: 0 };
@@ -513,18 +514,31 @@
     if (!fileId || !window.gbUploadFileStore) return;
     try { window.gbUploadFileStore.remove(fileId); } catch (e) {}
   }
-  async function attachResourceFileId(file) {
+  async function attachResourceFileId(file, replaceExisting) {
     const state = uploadState;
-    if (!state || !file || !window.gbUploadFileStore || state.fileId) return;
+    if (!state || !file || !window.gbUploadFileStore) return false;
     const store = window.gbUploadFileStore;
+    if (state.fileId && !replaceExisting) {
+      try {
+        const existing = await store.get(state.fileId);
+        if (existing && existing.name === file.name && Number(existing.size) === Number(file.size) &&
+            (!state.lastModified || Number(existing.lastModified) === Number(state.lastModified))) return true;
+      } catch (e) {}
+    }
+    const oldId = state.fileId;
     const id = store.createId();
     try {
       await store.put(id, file);
-      if (uploadState !== state) { store.remove(id); return; }
+      if (uploadState !== state) { await store.remove(id); return false; }
       state.fileId = id;
+      state.lastModified = Number(file.lastModified) || 0;
       saveUploadState();
+      if (oldId && oldId !== id) await store.remove(oldId);
+      return true;
     } catch (e) {
       state.fileId = '';
+      saveUploadState();
+      return false;
     }
   }
   function resourceTitleFromFileName(name) {
@@ -771,7 +785,8 @@
     if (uploadState.fileId && window.gbUploadFileStore) {
       try {
         const saved = await window.gbUploadFileStore.get(uploadState.fileId);
-        if (saved && saved.name === uploadState.name && Number(saved.size) === Number(uploadState.size)) {
+        if (saved && saved.name === uploadState.name && Number(saved.size) === Number(uploadState.size) &&
+            (!uploadState.lastModified || Number(saved.lastModified) === Number(uploadState.lastModified))) {
           selectedFile = saved;
           restored = true;
           const nameEl = document.getElementById('fileName');
@@ -779,8 +794,24 @@
         }
       } catch (e) {}
     }
-    if (restored) setUploadStatus('检测到未完成的上传，已恢复原文件，点击“继续上传”即可从断点继续');
-    else setUploadStatus('检测到未完成的上传，请点击“继续上传”并重新选择原文件');
+    let remoteStatusAvailable = false;
+    try {
+      const remote = await api(`/api/resource/multipart/status?key=${encodeURIComponent(uploadState.key)}&uploadId=${encodeURIComponent(uploadState.uploadId)}&storageId=${encodeURIComponent(uploadState.storageId || 'default')}`);
+      remoteStatusAvailable = true;
+      uploadState.uploaded = Array.from(new Set(remote.parts || [])).sort(function (a, b) { return a - b; });
+      saveUploadState();
+      const uploadedBytes = Number(remote.uploadedBytes) || bytesOfParts(uploadState.uploaded, uploadState.partSize || MP_PART_SIZE, uploadState.size);
+      const pct = uploadState.size > 0 ? Math.min(100, uploadedBytes / uploadState.size * 100) : 0;
+      document.getElementById('progressBar').style.display = 'block';
+      document.getElementById('progressFill').style.width = pct.toFixed(1) + '%';
+      if (restored) updateProgress(uploadedBytes);
+      if (t) t.textContent = `上次上传未完成：${uploadState.name}（${formatSize(uploadState.size)}），服务器已接收 ${formatSize(uploadedBytes)} / ${formatSize(uploadState.size)}`;
+    } catch (e) {
+      setUploadStatus('暂时无法核对服务器进度：' + e.message + '。原上传记录仍保留，可稍后重试。');
+    }
+    if (restored && remoteStatusAvailable) setUploadStatus('已找回原文件和服务器进度，点击“继续上传”即可接着传');
+    else if (restored) setUploadStatus('原文件已恢复，但暂时无法核对服务器进度；点击继续时会重新查询');
+    else if (remoteStatusAvailable) setUploadStatus('上传记录已保留，请重新选择同一个原文件后继续；已上传部分不会重复传输');
   }
   async function abortState() {
     if (!uploadState) return;
@@ -964,6 +995,15 @@
     } finally {
       uploading = false;
       startBtn.disabled = false;
+      if (resumeRequested && uploadState && selectedFile) {
+        resumeRequested = false;
+        paused = false;
+        pauseBtn.textContent = '暂停';
+        setUploadStatus('正在恢复上传…');
+        runUpload();
+        return;
+      }
+      resumeRequested = false;
       if (paused) {
         document.getElementById('cancelUploadBtn').style.display = 'block';
       } else if (!uploadState) {
@@ -985,16 +1025,18 @@
     if (resumePick) {
       resumePick = false;
       if (!uploadState) return;
-      if (file.name !== uploadState.name || file.size !== uploadState.size) {
-        alert('请选择与上次相同的文件（文件名和大小需要一致）');
+      if (file.name !== uploadState.name || file.size !== uploadState.size ||
+          (uploadState.lastModified && Number(file.lastModified) !== Number(uploadState.lastModified))) {
+        alert('请选择与上次相同的原文件（文件名、大小和修改时间需要一致）');
         inputEl.value = '';
         return;
       }
       selectedFile = file;
-      attachResourceFileId(file);
+      const savedLocally = await attachResourceFileId(file, true);
       document.getElementById('fileName').textContent = `继续上传: ${file.name} (${formatSize(file.size)})`;
       document.getElementById('resTitle').value = uploadState.title || document.getElementById('resTitle').value;
       document.getElementById('resCategory').value = uploadState.category || 'movie';
+      if (!savedLocally) setUploadStatus('本机暂存不可用；本次可继续上传，但关闭浏览器后可能需要重新选择原文件');
       runUpload();
       return;
     }
@@ -1102,6 +1144,7 @@
           username: currentUser ? currentUser.username : '',
           name: selectedFile.name,
           size: selectedFile.size,
+          lastModified: Number(selectedFile.lastModified) || 0,
           type: selectedFile.type || 'application/octet-stream',
           title: title,
           category: category,
@@ -1109,7 +1152,8 @@
           createdAt: Date.now(),
         };
         saveUploadState();
-        attachResourceFileId(selectedFile);
+        const savedLocally = await attachResourceFileId(selectedFile);
+        if (!savedLocally) setUploadStatus('本机暂存不可用；本次可上传，但关闭浏览器后需要重新选择原文件才能续传');
       } catch (e) {
         setUploadStatus('初始化失败：' + e.message);
         return;
@@ -1118,7 +1162,8 @@
       uploadState.title = title;
       uploadState.category = category;
       saveUploadState();
-      attachResourceFileId(selectedFile);
+      const savedLocally = await attachResourceFileId(selectedFile);
+      if (!savedLocally) setUploadStatus('本机暂存不可用；本次可上传，但关闭浏览器后需要重新选择原文件才能续传');
     }
 
     document.getElementById('startUploadBtn').style.display = 'none';
@@ -1128,13 +1173,20 @@
   document.getElementById('pauseUploadBtn').addEventListener('click', () => {
     const btn = document.getElementById('pauseUploadBtn');
     if (uploading) {
-      if (paused) return;
+      if (paused) {
+        resumeRequested = true;
+        btn.textContent = '等待恢复…';
+        setUploadStatus('正在结束当前传输请求，随后立即继续上传…');
+        return;
+      }
       paused = true;
+      resumeRequested = false;
       currentXhrs.forEach(function (xhr) { try { xhr.abort(); } catch (e) {} });
       btn.textContent = '继续';
       setUploadStatus('正在暂停...');
     } else if (paused) {
       paused = false;
+      resumeRequested = false;
       btn.textContent = '暂停';
       runUpload();
     }
@@ -1143,8 +1195,17 @@
   document.getElementById('resumeBtn').addEventListener('click', () => {
     if (!uploadState) return;
     if (selectedFile && selectedFile.name === uploadState.name && Number(selectedFile.size) === Number(uploadState.size)) {
-      paused = false;
       resumePick = false;
+      if (uploading) {
+        if (paused) {
+          resumeRequested = true;
+          document.getElementById('pauseUploadBtn').textContent = '等待恢复…';
+          setUploadStatus('正在结束当前传输请求，随后立即继续上传…');
+        }
+        return;
+      }
+      paused = false;
+      resumeRequested = false;
       runUpload();
       return;
     }
