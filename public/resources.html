@@ -107,6 +107,11 @@
   .download-btn:hover { background: var(--primary-dark); transform: translateY(-1px); }
 
   .del-btn { position: absolute; top: 10px; right: 10px; background: rgba(239,68,68,0.9); color: white; border: none; border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; z-index: 20; display: none; }
+  .video-thumb-link { position:relative; display:block; width:100%; aspect-ratio:16/9; overflow:hidden; background:linear-gradient(135deg,#172554,#0f172a); color:#fff; text-decoration:none; }
+  .video-thumb { display:block; width:100%; height:100%; object-fit:cover; pointer-events:none; background:#0f172a; }
+  .video-thumb-overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:#fff; font-size:13px; font-weight:600; background:linear-gradient(180deg,rgba(0,0,0,.04),rgba(0,0,0,.38)); pointer-events:none; }
+  .video-thumb-overlay svg { width:42px; height:42px; filter:drop-shadow(0 2px 8px rgba(0,0,0,.5)); }
+  .video-thumb-link.video-thumb-error::before { content:'VIDEO'; position:absolute; inset:0; display:grid; place-items:center; color:rgba(255,255,255,.55); font-size:22px; font-weight:800; letter-spacing:3px; }
   .res-item:hover .del-btn { display: block; }
   @media (hover: none) { .del-btn { display: block; } }
   .del-btn:hover { background: #dc2626; }
@@ -962,6 +967,7 @@
           uploadId: uploadState.uploadId,
           title: uploadState.title,
           category: uploadState.category,
+          originalName: uploadState.name,
           storageId: uploadState.storageId || 'default',
         },
       });
@@ -1525,6 +1531,24 @@
     });
   }
 
+  function initVideoThumbnails() {
+    document.querySelectorAll('.video-thumb[data-thumb-src]:not([data-thumb-init])').forEach(video => {
+      video.dataset.thumbInit = '1';
+      const src = video.dataset.thumbSrc;
+      if (!src) return;
+      video.addEventListener('loadedmetadata', function () {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          try { video.currentTime = Math.min(0.12, video.duration / 2); } catch (e) {}
+        }
+      }, { once: true });
+      video.addEventListener('error', function () {
+        video.closest('.video-thumb-link')?.classList.add('video-thumb-error');
+      }, { once: true });
+      video.src = src;
+      video.load();
+    });
+  }
+
   function renderResourceItem(item) {
     const playUrlRaw = typeof item.playUrl === 'string' ? item.playUrl : '';
     const ext = item.ext || (playUrlRaw.split('?')[0] || '').split('.').pop().toLowerCase();
@@ -1539,42 +1563,18 @@
 
     if (kind === 'video') {
       previewHtml = `
-        <div class="player-wrapper paused" data-res-id="${rid}">
-          <video data-src="${playUrl}" preload="metadata" playsinline webkit-playsinline></video>
-          <div class="player-top">
-            <span class="player-label">在线播放</span>
-            <button class="player-fs-corner" type="button" aria-label="全屏播放" title="全屏">${PLAYER_ICONS.fullscreen}</button>
-          </div>
-          <button class="player-center-play" type="button" aria-label="播放">${PLAYER_ICONS.play}</button>
-          <div class="player-controls">
-            <button class="play-btn" type="button" aria-label="播放/暂停">${PLAYER_ICONS.play}</button>
-            <span class="time-current time-text">00:00</span>
-            <div class="progress-bar">
-              <div class="progress-buffered"></div>
-              <div class="progress-filled"></div>
-              <div class="progress-thumb"></div>
-            </div>
-            <span class="time-duration time-text">00:00</span>
-            <button class="vol-btn" type="button" aria-label="静音">${PLAYER_ICONS.volume}</button>
-            <input type="range" class="vol-slider" min="0" max="1" step="0.05" value="1" aria-label="音量">
-            <select class="speed-select" aria-label="播放速度">
-              <option value="0.5">0.5x</option>
-              <option value="1" selected>1.0x</option>
-              <option value="1.5">1.5x</option>
-              <option value="2">2.0x</option>
-            </select>
-            <button class="pip-btn" type="button" aria-label="画中画" title="画中画">${PLAYER_ICONS.pip}</button>
-            <button class="fullscreen-btn" type="button" aria-label="全屏" title="全屏">${PLAYER_ICONS.fullscreen}</button>
-          </div>
-        </div>`;
-    } else if (kind === 'audio') {
+        <a class="video-thumb-link" href="/resource.html?id=${encodeURIComponent(item.id)}" aria-label="进入视频详情观看：${title}">
+          <video class="video-thumb" data-thumb-src="${playUrl}" muted playsinline preload="metadata"></video>
+          <span class="video-thumb-overlay">${PLAYER_ICONS.play}<span>进入详情观看</span></span>
+        </a>`;
+    }else if (kind === 'audio') {
       previewHtml = `<div class="res-preview-box"><span class="file-ext">${esc(ext)} Audio</span><audio src="${playUrl}" controls preload="metadata" style="width:90%; margin-top:5px;"></audio></div>`;
     } else if (kind === 'image') {
       previewHtml = `<img class="res-img" src="${playUrl}" alt="${title}" loading="lazy" decoding="async">`;
     } else if (item.type === 'link') {
       previewHtml = `<div class="res-preview-box"><span class="file-ext">LINK</span><a class="download-btn" href="${playUrl}" target="_blank" rel="noopener">打开外链</a></div>`;
     } else {
-      previewHtml = `<div class="res-preview-box"><span class="file-ext">${esc(ext || 'FILE')}</span><a class="download-btn" href="${playUrl}" target="_blank" rel="noopener" download>点击下载</a></div>`;
+      previewHtml = `<div class="res-preview-box"><span class="file-ext">${esc(ext || 'FILE')}</span><a class="download-btn" href="/api/resource/${encodeURIComponent(item.id)}/download" target="_blank" rel="noopener">点击下载</a></div>`;
     }
 
     return `
@@ -1597,7 +1597,7 @@
             <button class="res-action ${watchSet.has(item.id) ? 'watched' : ''}" type="button" data-watch-id="${rid}" onclick="toggleWatchLater('${rid}')">${watchSet.has(item.id) ? '已加稍后看' : '稍后再看'}</button>
             <button class="res-action" type="button" onclick="shareResourceToForum('${rid}')">分享到论坛</button>
             <button class="res-action" type="button" onclick="shareResourceToDM('${rid}')">分享到私聊</button>
-            <a class="res-action" href="${playUrl}" target="_blank" rel="noopener" ${item.type === 'link' ? '' : 'download'}>${item.type === 'link' ? '打开' : '下载'}</a>
+            <a class="res-action" href="${item.type === 'link' ? playUrl : '/api/resource/' + encodeURIComponent(item.id) + '/download'}" target="_blank" rel="noopener">${item.type === 'link' ? '打开' : '下载'}</a>
             ${canDelete ? `<button class="res-action res-action-danger" type="button" onclick="deleteResource('${rid}')">删除</button>` : ''}
           </div>
         </div>
@@ -1790,6 +1790,7 @@
       document.getElementById('resMoreBtn').disabled = false;
       document.getElementById('resMoreBtn').textContent = '加载更多';
       initPlayers();
+      initVideoThumbnails();
       updateBulkBar();
     } catch (e) {
       if (requestId !== resRequestId) return;
