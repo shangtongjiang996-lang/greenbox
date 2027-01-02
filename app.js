@@ -9102,6 +9102,21 @@ async function getGrowthState(username) {
   };
   return { ...safe, level: growthLevel(safe.xp), achievements: growthAchievements(safe) };
 }
+// 公开主页仅展示成长等级、经验和已解锁徽章，不返回签到日期等内部状态。
+app.get('/api/user/growth/public/:username', async (req, res) => {
+  const username = String(req.params.username || '').trim();
+  if (!username || username.length > 64) return res.status(400).json({ error: '用户名无效' });
+  const users = await kvGet('users') || {};
+  if (username !== 'admin' && !users[username]) return res.status(404).json({ error: '用户不存在' });
+  const state = await getGrowthState(username);
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json({
+    success: true,
+    xp: state.xp,
+    level: state.level,
+    achievements: state.achievements.filter(item => item.unlocked).map(item => ({ id: item.id, title: item.title })),
+  });
+});
 app.get('/api/user/growth', async (req, res) => {
   const session = await getSession(getBearerToken(req));
   if (!session) return res.status(401).json({ error: '请先登录' });
