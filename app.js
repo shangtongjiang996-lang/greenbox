@@ -326,7 +326,7 @@ function gbLocalizeHtml(html, locale, page, dynamicSeo) {
   const canonical = 'https://greenboxhweb.com' + gbLocalePath(locale, page) + query;
   const alternates = GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, page) + query + '">').join('\n') +
     '\n<link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com' + gbLocalePath('zh-CN', page) + query + '">';
-  const bootstrap = '<script src="/locale-boot.js"></script>'
+  const bootstrap = '<script src="/locale-boot.js"></script>';
   let out = html.replace(/<html\b([^>]*)>/i, function (_, attrs) {
     attrs = attrs.replace(/\s+lang=(['"]).*?\1/i, '').replace(/\s+dir=(['"]).*?\1/i, '');
     return '<html' + attrs + ' lang="' + locale + '" dir="ltr">';
