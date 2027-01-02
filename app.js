@@ -383,8 +383,8 @@ app.use(async (req, res, next) => {
       if (/^res_[a-zA-Z0-9]+$/.test(resourceId)) {
         const record = await kvGet('resource:' + resourceId);
         if (record) {
-          const title = String(record.title || 'GreenBox Resource').replace(/[\\r\\n\\t]+/g, ' ').trim().slice(0, 120);
-          const suppliedDescription = String(record.description || '').replace(/[\\r\\n\\t]+/g, ' ').trim().slice(0, 240);
+          const title = String(record.title || 'GreenBox Resource').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+          const suppliedDescription = String(record.description || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 240);
           const descriptions = { 'zh-CN': '社区分享的资源。', en: 'A resource shared with the GreenBox community.', es: 'Un recurso compartido con la comunidad de GreenBox.', fr: 'Une ressource partagée avec la communauté GreenBox.', de: 'Eine Ressource, die mit der GreenBox-Community geteilt wurde.', ja: 'GreenBoxコミュニティで共有されたリソースです。', ko: 'GreenBox 커뮤니티에서 공유한 자료입니다.', 'pt-BR': 'Um recurso compartilhado com a comunidade GreenBox.', ar: 'مورد تمت مشاركته مع مجتمع GreenBox.' };
           dynamicSeo = { title: title + ' | GreenBox', description: suppliedDescription || descriptions[locale] || descriptions.en, query: '?id=' + encodeURIComponent(resourceId) };
         }
@@ -472,7 +472,14 @@ app.get('/sitemap.xml', async (req, res) => {
       xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>' + (page === '/' ? 'daily' : 'weekly') + '</changefreq>\n    <priority>' + (page === '/' ? '1.0' : '0.8') + '</priority>\n' + localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') + '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + page) + '" />\n  </url>';
     });
   });
-  toolPages.forEach(page => { xml += '\n  <url><loc>' + escXml(baseUrl + page) + '</loc><lastmod>' + today + '</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>'; });
+  toolPages.forEach(page => {
+    const localized = GB_LOCALES.map(locale => ({ locale, url: baseUrl + gbLocalePath(locale, page) }));
+    localized.forEach(entry => {
+      xml += '\n  <url>\n    <loc>' + escXml(entry.url) + '</loc>\n    <lastmod>' + today + '</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n' +
+        localized.map(alt => '    <xhtml:link rel="alternate" hreflang="' + alt.locale + '" href="' + escXml(alt.url) + '" />').join('\n') +
+        '\n    <xhtml:link rel="alternate" hreflang="x-default" href="' + escXml(baseUrl + gbLocalePath('zh-CN', page)) + '" />\n  </url>';
+    });
+  });
   xml += '\n</urlset>';
   res.send(xml);
 });
@@ -3336,7 +3343,7 @@ function buildToolMetaTags(meta) {
   <meta name="twitter:description" content="${desc}">
   <meta name="twitter:image" content="${image}">
   <link rel="canonical" href="${url}">
-  ${GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, meta.path || '/') + '">').join('\\n')}
+  ${GB_LOCALES.map(code => '<link rel="alternate" hreflang="' + code + '" href="https://greenboxhweb.com' + gbLocalePath(code, meta.path || '/') + '">').join('\n')}
   <link rel="alternate" hreflang="x-default" href="https://greenboxhweb.com${gbLocalePath('zh-CN', meta.path || '/')}">
   <script type="application/ld+json">${JSON.stringify({
     '@context': 'https://schema.org',
