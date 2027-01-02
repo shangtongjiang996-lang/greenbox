@@ -633,6 +633,7 @@
       <button class="tab-btn" data-tab="create">创作平台</button>
       <button class="tab-btn" data-tab="proxy">网页代理</button>
       <button class="tab-btn" data-tab="notify">通知管理</button>
+      <button class="tab-btn" data-tab="special-status">特殊状态</button>
       <button class="tab-btn" data-tab="feedback">反馈</button>
       <button class="tab-btn" data-tab="review">审核</button>
       <button class="tab-btn" data-tab="moderation">治理</button>
@@ -1091,6 +1092,39 @@
     </div>
 
     <!-- 设置 -->
+    <div id="tab-special-status" class="tab-content">
+      <div class="card">
+        <h2>特殊状态</h2>
+        <p style="color:#64748b;font-size:0.88rem;line-height:1.8;">发布后会在所有用户页面顶部显示提示横幅。用户可以关闭横幅 30 分钟；状态内容更新后，之前关闭的提示会重新出现。</p>
+        <div id="specialStatusCurrent" style="margin-top:1rem;padding:0.9rem 1rem;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;color:#475569;font-size:0.88rem;line-height:1.7;">正在读取...</div>
+        <div class="cfg-grid" style="margin-top:1.1rem;">
+          <div class="cfg-field">
+            <label for="specialStatusType">状态类型</label>
+            <select id="specialStatusType"><option value="">加载中...</option></select>
+            <div class="hint">选择“正常运行”后，横幅会立即从所有页面隐藏。</div>
+          </div>
+          <div class="cfg-field">
+            <label for="specialStatusTitle">横幅标题</label>
+            <input type="text" id="specialStatusTitle" maxlength="60" placeholder="例如：当前服务遭到网络攻击">
+            <div class="hint">最多 60 个字符，可自行修改。</div>
+          </div>
+        </div>
+        <div class="cfg-field">
+          <label for="specialStatusMessage">提示内容</label>
+          <textarea id="specialStatusMessage" rows="3" maxlength="240" placeholder="例如：部分服务可能不可用，我们正在处理，请稍后再试。"></textarea>
+          <div class="hint">最多 240 个字符；会显示在所有用户页面顶部的横幅中。</div>
+        </div>
+        <div style="margin-top:1rem;display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
+          <button class="btn btn-primary" type="button" id="specialStatusSaveBtn" onclick="saveSpecialStatus()">发布状态</button>
+          <button class="btn btn-outline" type="button" id="specialStatusClearBtn" onclick="clearSpecialStatus()">恢复正常</button>
+          <span id="specialStatusMsg" style="font-size:0.84rem;color:#64748b;"></span>
+        </div>
+        <div style="margin-top:1.2rem;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+          <div style="padding:0.5rem 0.8rem;background:#f8fafc;color:#64748b;font-size:0.78rem;">用户侧预览</div>
+          <div id="specialStatusPreview" style="font-size:0.82rem;color:#94a3b8;padding:0.85rem;">加载中...</div>
+        </div>
+      </div>
+    </div>
     <div id="tab-feedback" class="tab-content">
       <div class="card">
         <h2>用户反馈 <span id="feedback-count" style="font-size:0.8rem;font-weight:400;color:#94a3b8;"></span></h2>
@@ -1556,6 +1590,7 @@ bindModUserCardWatcher();
     applyAdminTabPermissions();
     setupTabs(); setupUploadIconSelector(); setupModalIconSelector(); setupFileInputs();
     setupNotifyForm();
+    setupSpecialStatusForm();
     setupQuickUpload();
   } catch (e) {
     console.error(e);
@@ -1591,6 +1626,7 @@ function setupTabs() {
       if (tabId === 'proxy') { loadProxyConfig(); loadVpnConfig(); }
       if (tabId === 'appeals') { loadAppeals(); }
       if (tabId === 'notify') { loadAdminNotifications(); }
+      if (tabId === 'special-status') { loadSpecialStatus(); }
     });
   });
 }
@@ -3327,7 +3363,7 @@ async function applyAdminTabPermissions() {
     const map = {
       tools: 'tools', review: 'review', changelog: 'changelog', users: 'users', analytics: 'analytics',
       files: 'files', storage: 'storage', rooms: 'rooms', chat: 'chat', create: 'settings', proxy: 'settings', appeals: 'moderation',
-      notify: 'notify', feedback: 'feedback', moderation: 'moderation',
+      notify: 'notify', 'special-status': 'settings', feedback: 'feedback', moderation: 'moderation',
       backup: 'backup', security: 'security', settings: 'settings', admins: 'security'
     };
     const allowed = new Set(data.permissions || []);
@@ -3848,6 +3884,168 @@ async function importBackup() {
     loadBackupStatus();
   } catch (e) {
     status.textContent = '恢复失败：' + e.message;
+  }
+}
+
+// ===== 特殊状态 =====
+let gbSpecialStatusTypes = [];
+
+function gbSpecialStatusTone(level) {
+  if (level === 'critical') return { background: '#fff1f2', border: '#fecdd3', color: '#881337' };
+  if (level === 'warning') return { background: '#fff7ed', border: '#fed7aa', color: '#7c2d12' };
+  return { background: '#eff6ff', border: '#bfdbfe', color: '#1e3a8a' };
+}
+function gbSpecialStatusFindOption(key) {
+  return (gbSpecialStatusTypes || []).find(function (item) { return item.key === key; }) || null;
+}
+function renderSpecialStatusCurrent(status) {
+  const box = document.getElementById('specialStatusCurrent');
+  if (!box) return;
+  if (!status || !status.active) {
+    box.style.background = '#f8fafc'; box.style.borderColor = '#e2e8f0'; box.style.color = '#475569';
+    box.innerHTML = '<strong style="display:block;color:#334155;">当前未发布特殊状态</strong><span style="font-size:0.82rem;color:#64748b;">所有用户页面不会显示状态横幅。</span>';
+    return;
+  }
+  const tone = gbSpecialStatusTone(status.level);
+  const updated = status.updatedAt ? new Date(status.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '未知';
+  box.style.background = tone.background; box.style.borderColor = tone.border; box.style.color = tone.color;
+  box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+    '<strong style="font-size:0.94rem;">展示中 · ' + escapeHtmlAdmin(status.label || '特殊状态') + '</strong>' +
+    '<span style="font-size:0.76rem;opacity:0.75;">最近更新：' + escapeHtmlAdmin(updated) + '</span></div>' +
+    '<div style="font-weight:600;margin-top:0.45rem;">' + escapeHtmlAdmin(status.title || '') + '</div>' +
+    '<div style="margin-top:0.1rem;">' + escapeHtmlAdmin(status.message || '') + '</div>' +
+    (status.updatedBy ? '<div style="font-size:0.76rem;opacity:0.75;margin-top:0.35rem;">操作人：' + escapeHtmlAdmin(status.updatedBy) + '</div>' : '');
+}
+function renderSpecialStatusPreview() {
+  const preview = document.getElementById('specialStatusPreview');
+  const typeEl = document.getElementById('specialStatusType');
+  const titleEl = document.getElementById('specialStatusTitle');
+  const messageEl = document.getElementById('specialStatusMessage');
+  if (!preview || !typeEl || !titleEl || !messageEl) return;
+  const option = gbSpecialStatusFindOption(typeEl.value);
+  if (!option || option.key === 'normal') {
+    preview.style.background = '#f8fafc'; preview.style.color = '#64748b';
+    preview.textContent = '正常运行时不显示横幅。';
+    return;
+  }
+  const tone = gbSpecialStatusTone(option.level);
+  const title = titleEl.value.trim() || option.title || '服务状态提示';
+  const message = messageEl.value.trim() || option.message || '部分服务可能暂时不可用，请稍后再试。';
+  preview.style.background = tone.background; preview.style.color = tone.color;
+  preview.innerHTML = '<div style="display:flex;gap:8px;align-items:flex-start;"><span style="flex:none;font-weight:700;" aria-hidden="true">!</span><div style="min-width:0;"><strong style="font-weight:750;">' + escapeHtmlAdmin(title) + '</strong><span style="margin-left:8px;opacity:0.92;">' + escapeHtmlAdmin(message) + '</span></div><span style="margin-left:auto;opacity:0.6;">×</span></div>';
+}
+function applySpecialStatusDefaults() {
+  const typeEl = document.getElementById('specialStatusType');
+  const titleEl = document.getElementById('specialStatusTitle');
+  const messageEl = document.getElementById('specialStatusMessage');
+  const option = gbSpecialStatusFindOption(typeEl && typeEl.value);
+  if (!option || !titleEl || !messageEl) return;
+  const normal = option.key === 'normal';
+  titleEl.disabled = normal; messageEl.disabled = normal;
+  titleEl.value = normal ? '' : (option.title || '');
+  messageEl.value = normal ? '' : (option.message || '');
+  renderSpecialStatusPreview();
+}
+function setupSpecialStatusForm() {
+  const typeEl = document.getElementById('specialStatusType');
+  const titleEl = document.getElementById('specialStatusTitle');
+  const messageEl = document.getElementById('specialStatusMessage');
+  if (!typeEl || !titleEl || !messageEl || typeEl.__gbSpecialStatusBound) return;
+  typeEl.__gbSpecialStatusBound = true;
+  typeEl.addEventListener('change', applySpecialStatusDefaults);
+  titleEl.addEventListener('input', renderSpecialStatusPreview);
+  messageEl.addEventListener('input', renderSpecialStatusPreview);
+}
+async function loadSpecialStatus() {
+  const msgEl = document.getElementById('specialStatusMsg');
+  const typeEl = document.getElementById('specialStatusType');
+  const titleEl = document.getElementById('specialStatusTitle');
+  const messageEl = document.getElementById('specialStatusMessage');
+  if (!typeEl || !titleEl || !messageEl) return;
+  if (msgEl) msgEl.textContent = '正在读取...';
+  try {
+    const res = await fetch('/api/admin/special-status', { headers: { 'Authorization': 'Bearer ' + token }, cache: 'no-store' });
+    const data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || '加载失败');
+    gbSpecialStatusTypes = Array.isArray(data.types) ? data.types : [];
+    const current = data.status || { active: false, type: 'normal' };
+    typeEl.innerHTML = gbSpecialStatusTypes.map(function (option) {
+      return '<option value="' + escapeHtmlAdmin(option.key) + '">' + escapeHtmlAdmin(option.label) + '</option>';
+    }).join('');
+    typeEl.value = current.active && gbSpecialStatusFindOption(current.type) ? current.type : 'normal';
+    if (!gbSpecialStatusFindOption(typeEl.value)) typeEl.value = 'normal';
+    const normal = !current.active;
+    titleEl.disabled = normal; messageEl.disabled = normal;
+    titleEl.value = normal ? '' : (current.title || '');
+    messageEl.value = normal ? '' : (current.message || '');
+    renderSpecialStatusCurrent(current);
+    renderSpecialStatusPreview();
+    if (msgEl) msgEl.textContent = '';
+  } catch (e) {
+    if (msgEl) msgEl.textContent = '读取失败：' + e.message;
+    const box = document.getElementById('specialStatusCurrent');
+    if (box) box.textContent = '暂时无法读取当前状态。';
+  }
+}
+async function saveSpecialStatus() {
+  const typeEl = document.getElementById('specialStatusType');
+  const titleEl = document.getElementById('specialStatusTitle');
+  const messageEl = document.getElementById('specialStatusMessage');
+  const saveBtn = document.getElementById('specialStatusSaveBtn');
+  const msgEl = document.getElementById('specialStatusMsg');
+  const option = gbSpecialStatusFindOption(typeEl && typeEl.value);
+  if (!option) { if (msgEl) msgEl.textContent = '请选择状态类型。'; return; }
+  let title = titleEl ? titleEl.value.trim() : '';
+  let message = messageEl ? messageEl.value.trim() : '';
+  if (option.key !== 'normal') {
+    if (!title) title = option.title || '服务状态提示';
+    if (!message) message = option.message || '部分服务可能暂时不可用，请稍后再试。';
+    const ok = await gbConfirm('确定将“' + option.label + '”发布到所有用户页面顶部吗？', { title: '发布特殊状态', okText: '发布' });
+    if (!ok) return;
+  }
+  if (saveBtn) saveBtn.disabled = true;
+  if (msgEl) msgEl.textContent = '正在保存...';
+  try {
+    const res = await fetch('/api/admin/special-status', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ type: option.key, title: title, message: message })
+    });
+    const data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    showToast(option.key === 'normal' ? '已恢复正常' : '特殊状态已发布', 'success');
+    await loadSpecialStatus();
+    if (msgEl) msgEl.textContent = option.key === 'normal' ? '已恢复正常，所有页面横幅已隐藏。' : '已发布，用户会看到顶部状态提示。';
+  } catch (e) {
+    if (msgEl) msgEl.textContent = '保存失败：' + e.message;
+    showToast('保存失败：' + e.message, 'error');
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+async function clearSpecialStatus() {
+  const saveBtn = document.getElementById('specialStatusSaveBtn');
+  const msgEl = document.getElementById('specialStatusMsg');
+  const ok = await gbConfirm('确定恢复正常并隐藏所有页面上的状态横幅吗？', { title: '恢复正常', okText: '恢复' });
+  if (!ok) return;
+  if (saveBtn) saveBtn.disabled = true;
+  if (msgEl) msgEl.textContent = '正在恢复...';
+  try {
+    const res = await fetch('/api/admin/special-status', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ type: 'normal' })
+    });
+    const data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || '恢复失败');
+    showToast('已恢复正常', 'success');
+    await loadSpecialStatus();
+    if (msgEl) msgEl.textContent = '已恢复正常，所有页面横幅已隐藏。';
+  } catch (e) {
+    if (msgEl) msgEl.textContent = '恢复失败：' + e.message;
+    showToast('恢复失败：' + e.message, 'error');
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 

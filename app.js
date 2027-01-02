@@ -347,6 +347,7 @@ function gbLocalizeHtml(html, locale, page, dynamicSeo) {
   if (/<meta\s+property=['"]og:description['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:description['"][^>]*>/i, ogDescription); else out = out.replace(/<\/head>/i, ogDescription + '\n</head>');
   if (/<meta\s+property=['"]og:url['"][^>]*>/i.test(out)) out = out.replace(/<meta\s+property=['"]og:url['"][^>]*>/i, ogUrl); else out = out.replace(/<\/head>/i, ogUrl + '\n</head>');
   if (!out.includes('/i18n.js')) out = out.replace(/<\/head>/i, '<script src="/i18n.js" defer></script>\n</head>');
+  if (!out.includes('/special-status.js')) out = out.replace(/<\/head>/i, '<script src="/special-status.js" defer></script>\n</head>');
   if (locale !== 'zh-CN') out = out.replace("location.replace('/index.html#/", "location.replace('/" + locale + "/index.html#/");
   if (locale !== 'zh-CN') out = out.replace(/<script data-gb-legacy-redirect>[\s\S]*?<\/script>/gi, '');
   return out.replace(/<head\b[^>]*>/i, function (tag) { return tag + '\n' + bootstrap; });
@@ -872,6 +873,7 @@ function adminPermissionForPath(path) {
   if (path.startsWith('/audit-logs')) return 'audit';
   if (path.startsWith('/backup')) return 'backup';
   if (path.startsWith('/2fa') || path.startsWith('/security')) return 'security';
+  if (path.startsWith('/special-status')) return 'settings';
   if (path.startsWith('/storage')) return 'storage';
   if (path.startsWith('/settings')) return 'settings';
   if (path.startsWith('/openapi')) return 'settings';
@@ -880,6 +882,44 @@ function adminPermissionForPath(path) {
   return null;
 }
 
+// ===== 站点特殊状态 =====
+const SPECIAL_STATUS_OPTIONS = [
+  { key: 'normal', label: '正常运行', level: 'info', title: '', message: '' },
+  { key: 'attack', label: '遭到攻击', level: 'critical', title: '当前服务遭到网络攻击', message: '部分服务可能不可用，我们正在处理，请稍后再试。' },
+  { key: 'outage', label: '服务异常', level: 'critical', title: '部分服务暂时异常', message: '部分服务可能不可用，我们正在紧急修复，请稍后再试。' },
+  { key: 'degraded', label: '访问拥堵', level: 'warning', title: '当前访问较为拥堵', message: '部分服务可能响应缓慢或暂时不可用，请稍后再试。' },
+  { key: 'maintenance', label: '系统维护', level: 'info', title: '系统维护中', message: '部分服务可能暂时不可用，感谢你的耐心等待。' },
+  { key: 'custom', label: '自定义通知', level: 'warning', title: '特别通知', message: '部分服务可能暂时不可用。' },
+];
+const SPECIAL_STATUS_DISMISS_MINUTES = 30;
+function specialStatusOption(value) {
+  const key = String(value || 'normal').trim();
+  return SPECIAL_STATUS_OPTIONS.find(item => item.key === key) || SPECIAL_STATUS_OPTIONS[0];
+}
+function specialStatusCleanText(value, fallback, maxLength) {
+  const cleaned = String(value == null ? '' : value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  return cleaned.slice(0, maxLength) || fallback;
+}
+function normalizeSpecialStatus(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const option = specialStatusOption(source.type);
+  const active = !!source.active && option.key !== 'normal';
+  return {
+    active,
+    type: active ? option.key : 'normal',
+    label: active ? option.label : '正常运行',
+    level: active ? option.level : 'info',
+    title: active ? specialStatusCleanText(source.title, option.title, 60) : '',
+    message: active ? specialStatusCleanText(source.message, option.message, 240) : '',
+    revision: String(source.revision || ''),
+    updatedAt: Number(source.updatedAt) || 0,
+    updatedBy: String(source.updatedBy || ''),
+  };
+}
+function publicSpecialStatus(raw) {
+  const status = normalizeSpecialStatus(raw);
+  return { active: status.active, type: status.type, label: status.label, level: status.level, title: status.title, message: status.message, revision: status.revision, updatedAt: status.updatedAt };
+}
 async function requireSuperAdmin(req, res) {
   const session = await getSession(getBearerToken(req));
   if (!session || session.role !== 'admin') {
@@ -2498,6 +2538,16 @@ app.get('/api/health', async (req, res) => {
   });
 });
 
+app.get('/api/status/special', async (req, res) => {
+  try {
+    const status = publicSpecialStatus(await kvGet('site_special_status'));
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, status, dismissMinutes: SPECIAL_STATUS_DISMISS_MINUTES });
+  } catch (error) {
+    console.error('特殊状态读取失败:', error && error.message ? error.message : error);
+    res.status(500).json({ error: '状态信息读取失败' });
+  }
+});
 // 全站搜索：工具、论坛、资源、更新日志
 app.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 80);
@@ -9650,6 +9700,48 @@ app.delete('/api/admin/notifications/:id', async (req, res) => {
   res.json({ success: true });
 });
 
+app.get('/api/admin/special-status', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const raw = await kvGet('site_special_status');
+  res.json({
+    success: true,
+    status: normalizeSpecialStatus(raw),
+    types: SPECIAL_STATUS_OPTIONS,
+    dismissMinutes: SPECIAL_STATUS_DISMISS_MINUTES,
+  });
+});
+
+app.put('/api/admin/special-status', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const option = specialStatusOption(body.type);
+  const actor = (req.adminSession && req.adminSession.username) || 'admin';
+  const now = Date.now();
+  const revision = now.toString(36) + '-' + crypto.randomBytes(4).toString('hex');
+  let status;
+  if (option.key === 'normal') {
+    status = { active: false, type: 'normal', label: '正常运行', level: 'info', title: '', message: '', revision, updatedAt: now, updatedBy: actor };
+  } else {
+    status = {
+      active: true,
+      type: option.key,
+      label: option.label,
+      level: option.level,
+      title: specialStatusCleanText(body.title, option.title, 60),
+      message: specialStatusCleanText(body.message, option.message, 240),
+      revision,
+      updatedAt: now,
+      updatedBy: actor,
+    };
+  }
+  try {
+    await kvPut('site_special_status', status);
+    try { await writeAudit(actor, 'special-status:publish', status.type, status.active ? (status.title + '：' + status.message).slice(0, 180) : '恢复正常'); } catch (e) {}
+    res.json({ success: true, status: normalizeSpecialStatus(status) });
+  } catch (error) {
+    console.error('特殊状态保存失败:', error && error.message ? error.message : error);
+    res.status(500).json({ error: '状态保存失败，请稍后重试' });
+  }
+});
 // ============================================================
 //  后台管理 API
 // ============================================================

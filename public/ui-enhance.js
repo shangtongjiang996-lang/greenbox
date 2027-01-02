@@ -1139,6 +1139,7 @@
   }
 
   // ===== 每日金句（按本地日期轮换，所有导航页共用） =====
+  // 其中 6 条原创短句由 GLM 生成后筛选，统一以 GreenBox 署名，避免冒充古诗文作者。
   var DAILY_QUOTES = [
     { text: '“门前乌桕树，霜月迷行处。”', source: '——【清代】顾贞观《菩萨蛮·山城夜半催金柝》' },
     { text: '“海上生明月，天涯共此时。”', source: '——【唐代】张九龄《望月怀远》' },
@@ -1151,7 +1152,13 @@
     { text: '“春风得意马蹄疾，一日看尽长安花。”', source: '——【唐代】孟郊《登科后》' },
     { text: '“醉后不知天在水，满船清梦压星河。”', source: '——【元代】唐珙《题龙阳县青草湖》' },
     { text: '“今夜月明人尽望，不知秋思落谁家。”', source: '——【唐代】王建《十五夜望月寄杜郎中》' },
-    { text: '“千磨万击还坚劲，任尔东西南北风。”', source: '——【清代】郑燮《竹石》' }
+    { text: '“千磨万击还坚劲，任尔东西南北风。”', source: '——【清代】郑燮《竹石》' },
+    { text: '“一缕清风，轻拂过窗前竹影。”', source: '—— GreenBox' },
+    { text: '“书页轻翻，墨香在空气中蔓延。”', source: '—— GreenBox' },
+    { text: '“晨雾缭绕，世界在朦胧中醒来。”', source: '—— GreenBox' },
+    { text: '“一抹夕阳，洒满归途的温暖。”', source: '—— GreenBox' },
+    { text: '“公园小径，踏着落叶声。”', source: '—— GreenBox' },
+    { text: '“午后阳光，窗台上猫儿懒散。”', source: '—— GreenBox' }
   ];
   var DAILY_QUOTE_ANCHOR_DAY = Date.UTC(2027, 0, 2);
   function getDailyQuoteIndex(date) {
