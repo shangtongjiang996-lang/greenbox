@@ -1,9 +1,9 @@
 (function () {
   'use strict';
   var LANGS = [
-    ['zh-CN', '简体中文'], ['en', 'English'], ['es', 'Español'],
-    ['fr', 'Français'], ['de', 'Deutsch'], ['ja', '日本語'],
-    ['ko', '한국어'], ['pt-BR', 'Português (Brasil)'], ['ar', 'العربية']
+    ['zh-CN', '中', '简体中文'], ['en', 'EN', 'English'], ['es', 'ES', 'Español'],
+    ['fr', 'FR', 'Français'], ['de', 'DE', 'Deutsch'], ['ja', '日', '日本語'],
+    ['ko', '한', '한국어'], ['pt-BR', 'PT', 'Português (Brasil)'], ['ar', 'ع', 'العربية']
   ];
   var DICT = {
     en: {'首页':'Home','工具':'Tools','创作中心':'Create','论坛':'Community','消息':'Messages','资源中心':'Resources','个人中心':'Profile','切换主题':'Toggle theme','消息中心':'Notifications','登录':'Log in','注册':'Sign up','退出登录':'Log out','返回资源中心':'Back to resources','当前分区资源':'Resources in this category','可用存储分区':'Available storage regions','上传断点续传':'Resumable uploads','配额加载中...':'Loading quota...','电影、音乐、软件与文件，一处浏览、在线播放和下载。所有资源由社区共同分享。':'Browse, stream, and download movies, music, software, and files shared by the community.','电影':'Movies','音乐':'Music','软件':'Software','其他':'Other','搜索':'Search','搜索工具':'Search tools','加载中...':'Loading...','全部':'All','上传':'Upload','下载':'Download','打开':'Open','收藏':'Save','取消':'Cancel','在线工具箱':'Online toolbox','热门工具':'Popular tools','每日简报':'Daily briefing','难度':'Difficulty','语言':'Language','简体中文':'Simplified Chinese','返回':'Back','保存':'Save','确认':'Confirm'},
@@ -170,12 +170,13 @@
     select.setAttribute('aria-label', 'Language');
     select.title = 'Language';
     var style = document.createElement('style');
-    style.textContent = '.gb-language-wrap{display:inline-flex;align-items:center;margin-inline:4px}.gb-language-float{position:fixed;top:12px;right:12px;z-index:10000}.gb-language-float select{box-shadow:0 3px 14px rgba(0,0,0,.12)}html[dir=rtl] .gb-language-float{right:auto;left:12px}.gb-language-wrap select{max-width:145px;min-height:34px;padding:5px 24px 5px 9px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--card-bg,#fff);color:var(--text,#111827);font:inherit;font-size:12px;cursor:pointer}.gb-language-wrap select:focus-visible{outline:2px solid var(--primary,#16a34a);outline-offset:2px}@media(max-width:520px){.gb-language-wrap select{max-width:112px;font-size:11px;padding-inline:5px}}';
+    style.textContent = '.gb-language-wrap{display:inline-flex;align-items:center;justify-content:center;flex:0 0 48px;width:48px;min-width:48px;margin:0}.gb-language-float{position:fixed;top:12px;right:12px;z-index:10000}.gb-language-wrap select{box-sizing:border-box;width:48px;min-width:48px;max-width:48px;height:34px;padding:4px 3px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--card-bg,#fff);color:var(--text,#111827);font:inherit;font-size:11px;text-align:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.08)}.gb-language-wrap select:focus-visible{outline:2px solid var(--primary,#16a34a);outline-offset:2px}.navbar-right .gb-language-wrap{flex-shrink:0}@media(max-width:520px){.gb-language-wrap{flex-basis:42px;width:42px;min-width:42px}.gb-language-wrap select{width:42px;min-width:42px;max-width:42px;height:32px}}';
     document.head.appendChild(style);
     LANGS.forEach(function (entry) {
       var option = document.createElement('option');
       option.value = entry[0];
       option.textContent = entry[1];
+      option.title = entry[2] || entry[1];
       if (entry[0] === lang) option.selected = true;
       select.appendChild(option);
     });
@@ -190,7 +191,7 @@
   function boot() {
     var lang = currentLocale(), dict = DICT[lang] || null;
     document.documentElement.lang = lang;
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.dir = 'ltr';
     addSwitcher(lang);
     translate(document.body, dict);
     if (dict && window.MutationObserver) {
